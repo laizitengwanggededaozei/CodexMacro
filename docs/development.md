@@ -1,0 +1,52 @@
+# Development and delivery
+
+Keep user-visible behavior, source and build receipts separate. This fork extends the original Codex Macro controller with Windows support and experimental phone microphone streaming. The released beta remains fixed at its original tag and artifacts.
+
+## Source and task scope
+
+- Use `main` for new work after the source integration PR lands. The historical `ble-throughput-probe` branch is what powered `v0.3.0-beta.1`; it is not a separate ongoing product. The earlier `audio-integration` LAN prototype (draft PR #1) is not part of the BLE release.
+- Start a small branch from the current main. Read the code relevant to the requested behavior; define the smallest verifiable outcome. A PR should say what changed, what should remain unchanged, and what was actually tested (with run and/or device evidence). No unrelated feature expansion.
+- Preserve Layer 1's original native Codex actions. Custom keyboard layers use standard BLE HID and need separate verification. Never silently reinterpret approve, decline, or send, or submit a prompt automatically.
+
+## Build and verify
+
+Android (JDK 17 and Android SDK 37; use the committed Gradle wrapper):
+
+```sh
+./gradlew -Pandroid.builder.sdkDownload=true :app:testDebugUnitTest :app:assembleDebug
+```
+
+Windows (Windows 10/11 x64, .NET SDK 8):
+
+```powershell
+dotnet publish receiver/CodexMacro.Receiver.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=None -o publish
+$result = Start-Process -FilePath (Resolve-Path publish/CodexMacro.Receiver.exe).Path -ArgumentList '--self-test' -Wait -PassThru
+if ($result.ExitCode -ne 0) { throw "Receiver self-test failed: $($result.ExitCode)" }
+```
+
+The Build and verify GitHub Actions workflow runs both jobs for main PRs and main pushes. It exposes the Android unit-test XML, binary SHA-256 hashes, and the tested APK and self-contained EXE. Inspect the run associated with the actual PR/commit instead of relying on a green run from another ref. A PR run tests the prospective merge; the main push run is the release source.
+
+## Real-device acceptance
+
+CI checks framing/decoding, unit behavior and packaging, **not** physical Bluetooth, Windows input endpoints, or native ChatGPT behavior. Record the exact commit or both artifact SHA-256 hashes, model, Android and Windows versions, and pass/fail/not-tested per relevant row. Use a harmless test chat.
+
+| User path | Pass condition |
+|---|---|
+| Pair and start | Desktop detects Micro, and all six agent slots can switch between test sessions and show host status |
+| Native actions | Previously supported commands still act once on the intended test chat (approve/decline/send only with explicit test content) |
+| Phone voice | With receiver ready, VB-CABLE selected and Desktop Mic configured for hold-to-talk dictation, say a short phrase ending in a distinct word; release, confirm the last word is present and the text is not submitted automatically |
+| Idle/disconnect | No capture when idle; releasing or breaking the link stops capture; reconnect and repeat |
+| Missing VB-CABLE | Receiver gives the official setup guidance, and native control remains usable without phone audio |
+| Fresh install/upgrade | Both packages start; pairing and microphone permissions are clear. Confirm whether APK signature matches existing install; do not promise update-in-place with debug APKs |
+
+Beta.1 evidence: [released source](https://github.com/laizitengwanggededaozei/CodexMacro/tree/277cb521cdb66f7898d717709f53590262208b93) and [CI run 51548743138](https://github.com/laizitengwanggededaozei/CodexMacro/actions/runs/51548743138). Native switch/status and BLE transport tests on one Android/Windows combination were observed earlier. Successful Bluetooth probe packets are not a successful real microphone transcription. Do not claim the final BLE mic/first-install path has been verified until the actual entry point is tested.
+
+## Beta release (separate decision)
+
+1. Merge reviewed work after the applicable automated tests pass. Specify unverified physical behavior. Do not treat a merge as a release.
+2. Write English and optional separate Chinese release notes under `docs/release-notes/<tag>.md`; check package version/versionCode, limitations, licenses/notices and dependency changes. Stable Android signing requires separately secured maintainer-owned signing material; do not commit keys or credentials.
+3. Obtain a successful **main push** Build and verify run for the intended commit. Trigger **Prepare beta release draft** on that same main ref, entering the new beta tag and run ID. It checks the exact SHA, downloads the existing APK/EXE rather than rebuilding, adds notices and SHA256SUMS, and creates an unpublished prerelease draft. A failed run or missing artifact stops the draft preparation.
+4. Confirm the draft still points to that SHA, hashes match the actual device-tested binaries, notes state known gaps, and the human maintainer explicitly approves publication. Publish the draft once. Never overwrite an existing published version or move its tag. Verify release assets afterward.
+5. Record acceptance and open issues for discovered regressions. Do not put private conversations, recordings or personal credentials in this public repository.
+
+The historical APK-only tag-trigger workflow and fixed one-shot beta publishing workflow are intentionally retired on the integrated main: neither validates the new two-platform artifact pair. Existing beta assets and source tag are unaffected.

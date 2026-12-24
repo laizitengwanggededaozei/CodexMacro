@@ -44,6 +44,7 @@ fun CodexMicroApp(
     onShortcut: (CustomKeyBinding, Boolean) -> Unit,
     onJoystick: (Double, Double) -> Unit,
     onCycleLayer: () -> Unit,
+    onOpenMicSettings: (() -> Unit)? = null,
 ) {
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var showLayerEditor by rememberSaveable { mutableStateOf(false) }
@@ -91,6 +92,7 @@ fun CodexMicroApp(
                         showLayerEditor = true
                     },
                     onDismiss = { showSettings = false },
+                    onOpenMicSettings = onOpenMicSettings?.let { open -> { showSettings = false; open() } },
                 )
             }
         }

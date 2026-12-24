@@ -33,6 +33,8 @@
 
 源码及构建参见 [0.3.0 测试版源码](https://github.com/laizitengwanggededaozei/CodexMacro/tree/277cb521cdb66f7898d717709f53590262208b93) 和[音频集成说明](https://github.com/laizitengwanggededaozei/CodexMacro/blob/277cb521cdb66f7898d717709f53590262208b93/docs/audio-integration.md)。原版 macOS 用法及完整控制说明参见 [Patchself/CodexMacro](https://github.com/Patchself/CodexMacro)。
 
+开发、验证与发布流程：[开发维护说明](docs/development.md)（英文）。
+
 ## 致谢
 
 基于 [Patchself/CodexMacro](https://github.com/Patchself/CodexMacro) 与参考协议 [imliubo/codex-micro-4-core2](https://github.com/imliubo/codex-micro-4-core2)，感谢原作者。
