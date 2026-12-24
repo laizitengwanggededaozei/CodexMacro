@@ -38,6 +38,7 @@ fun ControllerSettingsDialog(
     onSettingsChange: (ControllerSettings) -> Unit,
     onOpenLayerEditor: () -> Unit,
     onDismiss: () -> Unit,
+    onOpenMicSettings: (() -> Unit)? = null,
 ) {
     Dialog(onDismissRequest = onDismiss) {
         Surface(
@@ -51,6 +52,7 @@ fun ControllerSettingsDialog(
                 onSettingsChange = onSettingsChange,
                 onDismiss = onDismiss,
                 onOpenLayerEditor = onOpenLayerEditor,
+                onOpenMicSettings = onOpenMicSettings,
             )
         }
     }
@@ -63,6 +65,7 @@ internal fun SettingsContent(
     onDismiss: () -> Unit,
     onOpenLayerEditor: () -> Unit,
     modifier: Modifier = Modifier,
+    onOpenMicSettings: (() -> Unit)? = null,
 ) {
     Column(
         modifier = modifier.padding(22.dp).verticalScroll(rememberScrollState()),
@@ -104,6 +107,11 @@ internal fun SettingsContent(
             shape = RoundedCornerShape(12.dp),
         ) {
             Text(stringResource(R.string.action_customize_layers), fontWeight = FontWeight.Bold)
+        }
+        if (onOpenMicSettings != null) {
+            OutlinedButton(onClick = onOpenMicSettings, modifier = Modifier.fillMaxWidth()) {
+                Text(stringResource(R.string.phone_mic_settings))
+            }
         }
         Spacer(Modifier.padding(top = 2.dp))
         Button(
