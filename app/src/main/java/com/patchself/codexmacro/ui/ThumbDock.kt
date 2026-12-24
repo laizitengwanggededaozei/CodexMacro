@@ -4,6 +4,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
@@ -62,35 +64,39 @@ internal fun ThumbDock(
     val caps = CommandKeycap.normalizeLayout(settings.codexKeycaps)
     val gap = if (compact) 6.dp else 8.dp
     Column(modifier, verticalArrangement = Arrangement.spacedBy(gap)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(stringResource(R.string.layer_codex_title), color = Ink, fontWeight = FontWeight.SemiBold,
-                fontSize = 15.sp, modifier = Modifier.weight(1f))
-            val next = stringResource(R.string.thumb_next_layer)
-            DockKey(next, true, Modifier.height(48.dp).widthIn(min = 98.dp), onTap = callbacks.onCycleLayer) {
-                Text(next, color = Ink, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 10.dp))
+        // Only the upper, discrete-action region scrolls on compact screens.
+        // Held dial, direction controls and PTT never double as a scroll surface.
+        Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(gap)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(R.string.layer_codex_title), color = Ink, fontWeight = FontWeight.SemiBold,
+                    fontSize = 15.sp, modifier = Modifier.weight(1f))
+                val next = stringResource(R.string.thumb_next_layer)
+                DockKey(next, state.isConnected, Modifier.height(48.dp).widthIn(min = 98.dp), onTap = callbacks.onCycleLayer) {
+                    Text(next, color = Ink, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 10.dp))
+                }
             }
-        }
-        repeat(2) { row ->
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap)) {
-                repeat(3) { col ->
-                    val index = row * 3 + col
-                    val description = stringResource(R.string.agent_description, index + 1)
-                    val glow = agentKeyGlow(index, state.threads.getOrElse(index) { ThreadLight() })
-                    DockKey(description, native, Modifier.weight(1f).height(54.dp),
-                        onPress = { ThumbDeckInput.agent(index, true, callbacks.onKey) },
-                        onRelease = { ThumbDeckInput.agent(index, false, callbacks.onKey) }) {
-                        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Text((index + 1).toString().padStart(2, '0'), color = Ink,
-                                    fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                                if (settings.showKeyLabels) Text(stringResource(R.string.thumb_agent_label),
-                                    color = Muted, fontSize = 10.sp, maxLines = 1)
-                            }
-                            Box(Modifier.size(6.dp, 18.dp).background(Edge, KeyShape)) {
-                                // Reflect the host's real thread light, not an inferred agent state.
-                                if (native && glow.alpha > 0f) {
-                                    Box(Modifier.fillMaxSize().background(glow, KeyShape))
+            repeat(2) { row ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap)) {
+                    repeat(3) { col ->
+                        val index = row * 3 + col
+                        val description = stringResource(R.string.agent_description, index + 1)
+                        val glow = agentKeyGlow(index, state.threads.getOrElse(index) { ThreadLight() })
+                        DockKey(description, native, Modifier.weight(1f).height(54.dp),
+                            onTap = { ThumbDeckInput.pulse { pressed -> ThumbDeckInput.agent(index, pressed, callbacks.onKey) } }) {
+                            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text((index + 1).toString().padStart(2, '0'), color = Ink,
+                                        fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                                    if (settings.showKeyLabels) Text(stringResource(R.string.thumb_agent_label),
+                                        color = Muted, fontSize = 10.sp, maxLines = 1)
+                                }
+                                Box(Modifier.size(6.dp, 18.dp).background(Edge, KeyShape)) {
+                                    // Reflect the host's real thread light, not an inferred agent state.
+                                    if (native && glow.alpha > 0f) {
+                                        Box(Modifier.fillMaxSize().background(glow, KeyShape))
+                                    }
                                 }
                             }
                         }
@@ -185,7 +191,10 @@ private fun DockCommand(
     }
     DockKey(if (hint == null) label else "$label · $hint", enabled, modifier, face = face,
         pressedFace = if (primary) Color(0xFF246348) else PressFace,
-        semanticTap = index != 4,
+        semanticTap = false,
+        onTap = if (index == 4) null else ({ ThumbDeckInput.pulse { pressed ->
+            ThumbDeckInput.command(index, pressed, callbacks.onKey)
+        } }),
         onPress = { ThumbDeckInput.command(index, true, callbacks.onKey) },
         onRelease = { ThumbDeckInput.command(index, false, callbacks.onKey) }) {
         if (hint == null) {

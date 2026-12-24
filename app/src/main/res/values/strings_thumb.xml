@@ -10,7 +10,7 @@
     <string name="thumb_direction_up">Up</string>
     <string name="thumb_direction_down">Down</string>
     <string name="thumb_direction_right">Right</string>
-    <string name="thumb_tab_hint">Host keyboard action</string>
+    <string name="thumb_tab_hint">Prediction · context matters</string>
     <string name="thumb_tab_unavailable">Keyboard unavailable</string>
     <string name="thumb_desktop_mapping">Desktop mapping</string>
     <string name="thumb_mic_hint">Hold to talk · release to stop</string>

@@ -36,13 +36,14 @@ internal object ThumbDeckInput {
         if (pressed) emit(direction.angle, 1.0) else emit(0.0, 0.0)
     }
 
+    /** Discrete commands fire only from a completed tap, never touch-down while scrolling. */
+    fun pulse(emit: (Boolean) -> Unit) {
+        try { emit(true) } finally { emit(false) }
+    }
+
     /** One ordinary keyboard Tab; no Enter, submit or prediction-state claim. */
     fun tab(emit: (CustomKeyBinding, Boolean) -> Unit) {
         val binding = CustomKeyBinding(key = KeyboardKey.Tab, modifiers = 0)
-        try {
-            emit(binding, true)
-        } finally {
-            emit(binding, false)
-        }
+        pulse { pressed -> emit(binding, pressed) }
     }
 }

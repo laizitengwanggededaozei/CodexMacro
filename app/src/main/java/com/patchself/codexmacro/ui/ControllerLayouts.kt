@@ -1,8 +1,6 @@
 package com.patchself.codexmacro.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -69,7 +67,6 @@ internal fun PortraitController(
                 val compact = maxHeight < 570.dp
                 ThumbDock(state, settings, callbacks, compact,
                     Modifier.widthIn(max = 480.dp).fillMaxWidth()
-                        .verticalScroll(rememberScrollState(), reverseScrolling = true)
                         .padding(bottom = 6.dp))
             }
         } else {

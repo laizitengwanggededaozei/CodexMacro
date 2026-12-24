@@ -57,6 +57,18 @@ class ThumbDeckInputTest {
     }
 
     @Test
+    fun discretePulseReleasesEvenIfPressThrows() {
+        val states = mutableListOf<Boolean>()
+        runCatching {
+            ThumbDeckInput.pulse { pressed ->
+                states.add(pressed)
+                if (pressed) error("transport error")
+            }
+        }
+        assertEquals(listOf(true, false), states)
+    }
+
+    @Test
     fun tabIsExactlyOneModifierFreePressAndRelease() {
         val events = mutableListOf<Pair<CustomKeyBinding, Boolean>>()
         ThumbDeckInput.tab { binding, pressed -> events.add(binding to pressed) }
