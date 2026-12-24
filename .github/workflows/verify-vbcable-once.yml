@@ -1,0 +1,36 @@
+name: One-time official VB-CABLE verification
+on:
+  push:
+    branches: [verify-vbcable-pack46-once]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Publish the exact receiver candidate
+        run: dotnet publish receiver/CodexMacro.Receiver.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=None -o publish
+      - name: Verify official package through production preparation code (no installation)
+        shell: pwsh
+        run: |
+          $exe = (Resolve-Path publish/CodexMacro.Receiver.exe).Path
+          $stdout = Join-Path $env:RUNNER_TEMP "vbcable-verification.txt"
+          $stderr = Join-Path $env:RUNNER_TEMP "vbcable-verification-error.txt"
+          $p = Start-Process -FilePath $exe -ArgumentList '--verify-driver-package' -Wait -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+          Get-Content $stdout
+          Get-Content $stderr
+          if ($p.ExitCode -ne 0) { throw "Driver package verification failed ($($p.ExitCode))" }
+          if ((Get-Content $stdout -Raw) -notmatch 'Extracted 29 files; verified VBCABLE_Setup_x64.exe hash and valid VB-Audio Authenticode signature') { throw "Missing verification receipt" }
+      - name: Upload verification receipt
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vbcable-verification-receipt
+          path: ${{ runner.temp }}/vbcable-verification*.txt
+          if-no-files-found: error
+          retention-days: 7
