@@ -102,13 +102,16 @@ internal static class CableInstaller
         // presence of an embedded certificate. Require the reviewed vendor signer.
         const string script = "$ErrorActionPreference='Stop'; " +
             "$s=Get-AuthenticodeSignature -LiteralPath $env:CODEXMACRO_VBCABLE_SETUP; " +
-            "if ($s.Status -ne 'Valid' -or $null -eq $s.SignerCertificate -or " +
-            "$s.SignerCertificate.GetNameInfo([System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName,$false) -ne 'BUREL VINCENT Entrepreneur individuel') { exit 1 }; exit 0";
+            "$name=if ($null -ne $s.SignerCertificate) { $s.SignerCertificate.GetNameInfo([System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName,$false) }; " +
+            "Write-Output ('Status={0}; Publisher={1}; Message={2}' -f $s.Status,$name,$s.StatusMessage); " +
+            "if ($s.Status -ne 'Valid' -or $name -ne 'BUREL VINCENT Entrepreneur individuel') { exit 1 }; exit 0";
         var start = new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System),
             @"WindowsPowerShell\v1.0\powershell.exe"))
         {
             UseShellExecute = false,
-            CreateNoWindow = true
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true
         };
         start.ArgumentList.Add("-NoProfile");
         start.ArgumentList.Add("-NonInteractive");
@@ -116,6 +119,8 @@ internal static class CableInstaller
         start.ArgumentList.Add(Convert.ToBase64String(System.Text.Encoding.Unicode.GetBytes(script)));
         start.Environment["CODEXMACRO_VBCABLE_SETUP"] = path;
         using var process = Process.Start(start) ?? throw new IOException("无法验证驱动签名。");
+        var output = process.StandardOutput.ReadToEndAsync();
+        var error = process.StandardError.ReadToEndAsync();
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop);
         timeout.CancelAfter(TimeSpan.FromSeconds(45));
         try { await process.WaitForExitAsync(timeout.Token); }
@@ -125,7 +130,10 @@ internal static class CableInstaller
             stop.ThrowIfCancellationRequested();
             throw new IOException("驱动签名验证超时。");
         }
-        if (process.ExitCode != 0) throw new InvalidDataException("无法确认 VB-Audio 的安装程序签名。请从官网手动安装。");
+        var receipt = (await output).Trim();
+        var detail = (await error).Trim();
+        if (process.ExitCode != 0)
+            throw new InvalidDataException($"无法确认 VB-Audio 的安装程序签名，请从官网手动安装。 ({receipt} {detail})");
     }
 
     internal static async Task PrepareAsync(string directory, IProgress<int> progress, CancellationToken stop)
