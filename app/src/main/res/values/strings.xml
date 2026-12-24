@@ -104,4 +104,15 @@
     <string name="service_waiting_keyboard_subscription">Waiting for host keyboard subscription</string>
     <string name="service_waiting_handshake">Waiting for Codex handshake</string>
     <string name="service_waiting_input_subscription">Waiting for host input subscription</string>
+    <string name="phone_mic_settings">Microphone source</string>
+    <string name="phone_mic_host">Computer microphone (original)</string>
+    <string name="phone_mic_phone">Phone microphone (Wi-Fi)</string>
+    <string name="phone_mic_connecting">Connecting to audio receiver…</string>
+    <string name="phone_mic_recording">Phone microphone recording — release to stop</string>
+    <string name="phone_mic_pair">Pair your audio receiver in Settings</string>
+    <string name="phone_mic_permission">Microphone permission required</string>
+    <string name="phone_mic_error">Audio link failed — release and retry</string>
+    <string name="phone_mic_pair_action">Pair audio receiver</string>
+    <string name="phone_mic_pair_help">Paste the private pairing code shown by your Windows receiver. Keep this code private.</string>
+    <string name="phone_mic_bad_code">Invalid pairing code</string>
 </resources>
