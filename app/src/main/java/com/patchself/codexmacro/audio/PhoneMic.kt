@@ -38,7 +38,7 @@ class PhoneMic(private val context: Context, private val status: (String) -> Uni
     private val preferences = context.getSharedPreferences("phone_mic", Context.MODE_PRIVATE)
     private val pairFile = java.io.File(context.noBackupFilesDir, "phone-mic-pairing")
     var enabled: Boolean
-        get() = preferences.getBoolean("enabled", false)
+        get() = preferences.getBoolean("enabled", true)
         set(value) { preferences.edit().putBoolean("enabled", value).apply() }
     fun pairing(): MicPairing? = runCatching { MicPairing.parse(pairFile.readText()) }.getOrNull()
     fun configure(code: String) {
@@ -81,17 +81,26 @@ class PhoneMic(private val context: Context, private val status: (String) -> Uni
         runCatching { s.recorder?.stop() }
         if (s.down) { s.key(0); s.down = false }
     }
-    private fun run(s: Session, pair: MicPairing) {
-        var recorder: AudioRecord? = null
-        var result = "idle"
-        try {
-            val raw = Socket()
-            s.socket = raw
-            if (s.cancelled || !s.held) return
-            raw.connect(InetSocketAddress(pair.host, 58328), 2500)
-            raw.soTimeout = 3000
-            raw.tcpNoDelay = true
-            val trust = object : X509TrustManager {
+    fun pair(receiver: AudioReceiver, nonce: String) {
+        Socket().use { raw ->
+            raw.connect(InetSocketAddress(receiver.host, 58328), 2500)
+            raw.soTimeout = 45_000
+            pinnedSocket(raw, receiver.host, receiver.fingerprint).use { ssl ->
+                val out = DataOutputStream(ssl.outputStream)
+                val input = DataInputStream(ssl.inputStream)
+                out.write("CM2 PAIR!\n".toByteArray(Charsets.US_ASCII))
+                out.write(nonce.toByteArray(Charsets.US_ASCII))
+                out.flush()
+                check(input.readUnsignedByte() == 3) { "Pairing denied" }
+                val secret = ByteArray(64)
+                input.readFully(secret)
+                configure("CM2|${receiver.host}|${receiver.fingerprint}|${String(secret, Charsets.US_ASCII)}")
+            }
+        }
+    }
+
+    private fun pinnedSocket(raw: Socket, host: String, fingerprint: String): SSLSocket {
+        val trust = object : X509TrustManager {
                 override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
                 override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String) =
                     throw java.security.cert.CertificateException("Not a client trust store")
@@ -99,15 +108,43 @@ class PhoneMic(private val context: Context, private val status: (String) -> Uni
                     if (chain.isEmpty()) throw java.security.cert.CertificateException("No server certificate")
                     val digest = MessageDigest.getInstance("SHA-256").digest(chain[0].encoded)
                         .joinToString("") { "%02x".format(it.toInt() and 255) }
-                    if (digest != pair.fingerprint) throw java.security.cert.CertificateException("Pairing fingerprint mismatch")
+                    if (digest != fingerprint) throw java.security.cert.CertificateException("Pairing fingerprint mismatch")
                     chain[0].checkValidity()
                 }
             }
             val sslContext = SSLContext.getInstance("TLS").apply { init(null, arrayOf(trust), null) }
-            val ssl = sslContext.socketFactory.createSocket(raw, pair.host, 58328, true) as SSLSocket
-            s.socket = ssl
+            val ssl = sslContext.socketFactory.createSocket(raw, host, 58328, true) as SSLSocket
             ssl.enabledProtocols = ssl.supportedProtocols.filter { it == "TLSv1.2" || it == "TLSv1.3" }.toTypedArray()
             ssl.startHandshake()
+            return ssl
+    }
+
+    private fun run(s: Session, pair: MicPairing) {
+        var recorder: AudioRecord? = null
+        var result = "idle"
+        try {
+            var target = pair
+            var raw = Socket()
+            s.socket = raw
+            if (s.cancelled || !s.held) return
+            try {
+                raw.connect(InetSocketAddress(target.host, 58328), 1200)
+            } catch (_: java.io.IOException) {
+                raw.close()
+                if (s.cancelled || !s.held) return
+                val match = ReceiverDiscovery.scan().firstOrNull { it.fingerprint == pair.fingerprint }
+                    ?: error("Paired receiver not found")
+                if (s.cancelled || !s.held) return
+                target = pair.copy(host = match.host)
+                raw = Socket()
+                s.socket = raw
+                raw.connect(InetSocketAddress(target.host, 58328), 2000)
+            }
+            raw.soTimeout = 3000
+            raw.tcpNoDelay = true
+            val ssl = pinnedSocket(raw, target.host, target.fingerprint)
+            if (target.host != pair.host) configure("CM2|${target.host}|${target.fingerprint}|${target.token}")
+            s.socket = ssl
             val output = DataOutputStream(ssl.outputStream)
             val input = DataInputStream(ssl.inputStream)
             output.write("CM2 AUDIO\n".toByteArray(Charsets.US_ASCII))

@@ -2,9 +2,10 @@ package com.patchself.codexmacro
 
 import android.Manifest
 import android.app.AlertDialog
-import android.widget.EditText
 import android.widget.Toast
 import com.patchself.codexmacro.audio.PhoneMic
+import com.patchself.codexmacro.audio.ReceiverDiscovery
+import com.patchself.codexmacro.audio.AudioReceiver
 import android.app.Activity
 import android.bluetooth.BluetoothAdapter
 import android.content.ComponentName
@@ -38,7 +39,12 @@ class MainActivity : ComponentActivity() {
     private lateinit var phoneMic: PhoneMic
     private val micStatus = mutableStateOf("idle")
     private var micPress = false
-    private val micPermissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { }
+    private var pendingDiscovery = false
+    private var discovering = false
+    private val micPermissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
+        if (pendingDiscovery && granted.isNotEmpty() && granted.values.all { it }) discoverMicReceiver()
+        pendingDiscovery = false
+    }
 
     private val serviceConnection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
@@ -103,8 +109,11 @@ class MainActivity : ComponentActivity() {
                         if (key == "ACT10" && (phoneMic.enabled || micPress)) {
                             if (action == 1) {
                                 micPress = true
+                                pendingDiscovery = phoneMic.pairing() == null
                                 if (requestMicPermissions()) {
-                                    phoneMic.press({ act -> service?.sendKey(key, act, agent) }, { service?.state?.value?.isConnected == true })
+                                    pendingDiscovery = false
+                                    if (phoneMic.pairing() == null) discoverMicReceiver()
+                                    else phoneMic.press({ act -> service?.sendKey(key, act, agent) }, { service?.state?.value?.isConnected == true })
                                 }
                             } else if (action == 0) { micPress = false; phoneMic.release() }
                         } else service?.sendKey(key, action, agent)
@@ -163,24 +172,65 @@ class MainActivity : ComponentActivity() {
             .setSingleChoiceItems(choices, if (phoneMic.enabled) 1 else 0) { dialog, which ->
                 dialog.dismiss()
                 if (which == 0) { phoneMic.enabled = false; micStatus.value = "idle" }
-                else if (phoneMic.pairing() == null) enterMicPairing()
+                else if (phoneMic.pairing() == null) discoverWithPermission()
                 else { phoneMic.enabled = true; requestMicPermissions() }
             }
-            .setNeutralButton(R.string.phone_mic_pair_action) { _, _ -> enterMicPairing() }
+            .setNeutralButton(R.string.phone_mic_pair_action) { _, _ -> discoverWithPermission() }
             .setNegativeButton(android.R.string.cancel, null).show()
     }
 
-    private fun enterMicPairing() {
-        val input = EditText(this).apply {
-            hint = "CM2|..."
-            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+    private fun discoverWithPermission() {
+        pendingDiscovery = true
+        if (requestMicPermissions()) {
+            pendingDiscovery = false
+            discoverMicReceiver()
         }
-        AlertDialog.Builder(this).setTitle(R.string.phone_mic_pair_action)
-            .setMessage(R.string.phone_mic_pair_help).setView(input)
-            .setPositiveButton(android.R.string.ok) { _, _ ->
-                try { phoneMic.configure(input.text.toString()); micStatus.value = "idle"; requestMicPermissions() }
-                catch (_: Exception) { Toast.makeText(this, R.string.phone_mic_bad_code, Toast.LENGTH_LONG).show() }
-            }.setNegativeButton(android.R.string.cancel, null).show()
+    }
+
+    private fun discoverMicReceiver() {
+        if (discovering || isFinishing || isDestroyed) return
+        discovering = true
+        micStatus.value = "connecting"
+        val host = boundService.value?.state?.value?.hostName
+        Thread {
+            val receivers = runCatching { ReceiverDiscovery.scan() }.getOrDefault(emptyList())
+                .sortedByDescending { it.name.equals(host, ignoreCase = true) }
+            runOnUiThread {
+                discovering = false
+                micStatus.value = "idle"
+                if (isFinishing || isDestroyed || !lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) return@runOnUiThread
+                if (receivers.isEmpty()) {
+                    AlertDialog.Builder(this).setMessage(R.string.phone_mic_not_found)
+                        .setPositiveButton(R.string.phone_mic_retry) { _, _ -> discoverMicReceiver() }
+                        .setNegativeButton(android.R.string.cancel, null).show()
+                } else {
+                    AlertDialog.Builder(this).setTitle(R.string.phone_mic_select)
+                        .setItems(receivers.map { it.name }.toTypedArray()) { _, which -> confirmReceiver(receivers[which]) }
+                        .setNegativeButton(android.R.string.cancel, null).show()
+                }
+            }
+        }.start()
+    }
+
+    private fun confirmReceiver(receiver: AudioReceiver) {
+        if (discovering) return
+        discovering = true
+        val nonce = ReceiverDiscovery.randomHex()
+        val code = ReceiverDiscovery.matchCode(receiver.fingerprint, nonce)
+        val dialog = AlertDialog.Builder(this).setTitle(R.string.phone_mic_pair_action)
+            .setMessage(getString(R.string.phone_mic_confirm, receiver.name, code))
+            .setCancelable(false).create()
+        dialog.show()
+        Thread {
+            val success = runCatching { phoneMic.pair(receiver, nonce) }.isSuccess
+            runOnUiThread {
+                discovering = false
+                if (!isFinishing && !isDestroyed) {
+                    dialog.dismiss()
+                    Toast.makeText(this, if (success) R.string.phone_mic_ready else R.string.phone_mic_error, Toast.LENGTH_LONG).show()
+                }
+            }
+        }.start()
     }
 
     private fun ensureReadyAndStart() {
