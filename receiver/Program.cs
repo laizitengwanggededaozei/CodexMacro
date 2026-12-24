@@ -8,11 +8,28 @@ internal static class Program
     static int Main(string[] args)
     {
         if (args.Contains("--self-test")) { ReceiverSelfTest.Run().GetAwaiter().GetResult(); return 0; }
+        if (args.Contains("--verify-driver-package")) return VerifyDriverPackage().GetAwaiter().GetResult();
         using var mutex = new Mutex(true, @"Local\CodexMacroAudioReceiver", out bool first);
         if (!first) { MessageBox.Show("CodexMacro audio receiver is already running."); return 0; }
         ApplicationConfiguration.Initialize();
         Application.Run(new ReceiverForm());
         return 0;
+    }
+
+    private static async Task<int> VerifyDriverPackage()
+    {
+        string? directory = null;
+        try
+        {
+            directory = Directory.CreateTempSubdirectory("CodexMacro-VBCABLE-Verify-").FullName;
+            await CableInstaller.PrepareAsync(directory, new Progress<int>(), CancellationToken.None);
+            Console.WriteLine($"Verified official Pack46 {CableInstaller.PackageSize} bytes, SHA256 {CableInstaller.PackageSha256}");
+            Console.WriteLine($"Extracted {Directory.GetFiles(directory).Length} files; verified {CableInstaller.SetupName} hash and valid VB-Audio Authenticode signature.");
+            Console.WriteLine("Installer NOT launched.");
+            return 0;
+        }
+        catch (Exception ex) { Console.Error.WriteLine(ex); return 1; }
+        finally { if (directory != null) Directory.Delete(directory, true); }
     }
 }
 
