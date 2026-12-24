@@ -168,7 +168,7 @@ internal sealed class ReceiverForm : Form
         catch (OperationCanceledException) { ShowDriverResult("已取消下载，可以重试。"); }
         catch (System.ComponentModel.Win32Exception ex) when (ex.NativeErrorCode == 1223)
         { ShowDriverResult("已取消安装，可以重试。"); }
-        catch (Exception ex) { ShowDriverResult("未完成安装：" + ex.Message); }
+        catch (Exception ex) { ShowDriverResult("未完成安装：" + ex.Message.Split(new[] { '\r', '\n' }, 2)[0]); }
         finally
         {
             // Do not delete the extracted files until the vendor's setup has exited.
