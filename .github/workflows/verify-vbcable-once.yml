@@ -13,6 +13,21 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '8.0.x'
+      - name: Inspect official Windows trust and signer (no installation)
+        shell: powershell
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP 'vbcable-inspect.zip'
+          $dir = Join-Path $env:RUNNER_TEMP 'vbcable-inspect'
+          Invoke-WebRequest -UseBasicParsing -Uri 'https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack46.zip' -OutFile $zip
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne 'bc44e8974191a5a2427d6c979e2dab08dbb09925f3f435dfa2f0ba3e45b6eb90') { throw 'Archive hash mismatch' }
+          Expand-Archive $zip $dir
+          $setup = Join-Path $dir 'VBCABLE_Setup_x64.exe'
+          $s = Get-AuthenticodeSignature -LiteralPath $setup
+          $s | Format-List Status,StatusMessage,SignatureType,IsOSBinary
+          $s.SignerCertificate | Format-List Subject,Issuer,Thumbprint,NotBefore,NotAfter
+          if ($s.SignerCertificate) { "SimpleName=$($s.SignerCertificate.GetNameInfo([System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName,$false))" }
+          $s.TimeStamperCertificate | Format-List Subject,Issuer,NotBefore,NotAfter
+          Remove-Item $zip,$dir -Recurse -Force
       - name: Publish the exact receiver candidate
         run: dotnet publish receiver/CodexMacro.Receiver.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=None -o publish
       - name: Verify official package through production preparation code (no installation)
