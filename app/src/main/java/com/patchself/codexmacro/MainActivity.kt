@@ -1,6 +1,8 @@
 package com.patchself.codexmacro
 
 import android.Manifest
+import android.app.AlertDialog
+import com.patchself.codexmacro.audio.PhoneMic
 import android.app.Activity
 import android.bluetooth.BluetoothAdapter
 import android.content.ComponentName
@@ -31,6 +33,12 @@ class MainActivity : ComponentActivity() {
     private val boundService = mutableStateOf<CodexMicroService?>(null)
     private var isBound = false
     private var pendingStart = false
+    private lateinit var phoneMic: PhoneMic
+    private val micStatus = mutableStateOf("idle")
+    private var micPress = false
+    private val micPermissions = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+        micStatus.value = if (it) "idle" else "permission"
+    }
 
     private val serviceConnection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
@@ -58,6 +66,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        phoneMic = PhoneMic(this) { micStatus.value = it }
         enableEdgeToEdge()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             window.isNavigationBarContrastEnforced = false
@@ -79,18 +88,28 @@ class MainActivity : ComponentActivity() {
                     ControllerSettings()
                 }
                 CodexMicroApp(
-                    state = state,
+                    state = if (micStatus.value != "idle") state.copy(message = micMessage(micStatus.value)) else state,
                     settings = settings,
                     onSettingsChange = { service?.updateSettings(it) },
                     onStart = {
                         pendingStart = true
                         ensureReadyAndStart()
                     },
-                    onStop = { service?.stopController() },
+                    onStop = { phoneMic.cancel(); service?.stopController() },
                     onOpenBluetoothSettings = {
                         startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
                     },
-                    onKey = { key, action, agent -> service?.sendKey(key, action, agent) },
+                    onKey = { key, action, agent ->
+                        if (key == "ACT10" && (phoneMic.enabled || micPress)) {
+                            if (action == 1) {
+                                micPress = true
+                                if (requestMicPermissions() && service != null) {
+                                    phoneMic.press(service) { act -> service.sendKey(key, act, agent) }
+                                }
+                            } else if (action == 0) { micPress = false; phoneMic.release() }
+                        } else service?.sendKey(key, action, agent)
+                    },
+                    onOpenMicSettings = { openMicSettings() },
                     onShortcut = { binding, pressed -> service?.sendShortcut(binding, pressed) },
                     onJoystick = { angle, distance -> service?.sendJoystick(angle, distance) },
                     onCycleLayer = { service?.cycleLayer() },
@@ -104,13 +123,47 @@ class MainActivity : ComponentActivity() {
         bindControllerService()
     }
 
+    override fun onPause() {
+        phoneMic.cancel()
+        super.onPause()
+    }
+
     override fun onStop() {
+        phoneMic.cancel()
+        micPress = false
         if (isBound) {
             unbindService(serviceConnection)
             isBound = false
             boundService.value = null
         }
         super.onStop()
+    }
+
+    private fun micMessage(status: String): String = getString(when (status) {
+        "connecting" -> R.string.phone_mic_connecting
+        "recording" -> R.string.phone_mic_recording
+        "pair" -> R.string.phone_mic_pair
+        "permission" -> R.string.phone_mic_permission
+        else -> R.string.phone_mic_error
+    })
+
+    private fun requestMicPermissions(): Boolean {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) return true
+        micPermissions.launch(Manifest.permission.RECORD_AUDIO)
+        return false
+    }
+
+    private fun openMicSettings() {
+        phoneMic.cancel()
+        val choices = arrayOf(getString(R.string.phone_mic_host), getString(R.string.phone_mic_phone))
+        AlertDialog.Builder(this).setTitle(R.string.phone_mic_settings)
+            .setSingleChoiceItems(choices, if (phoneMic.enabled) 1 else 0) { dialog, which ->
+                dialog.dismiss()
+                phoneMic.enabled = which == 1
+                micStatus.value = "idle"
+                if (phoneMic.enabled) requestMicPermissions()
+            }
+            .setNegativeButton(android.R.string.cancel, null).show()
     }
 
     private fun ensureReadyAndStart() {

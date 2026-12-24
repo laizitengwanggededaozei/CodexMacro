@@ -82,6 +82,23 @@ class CodexMicroService : Service() {
     private var inputReport: BluetoothGattCharacteristic? = null
     private var outputReport: BluetoothGattCharacteristic? = null
     private var batteryLevel: BluetoothGattCharacteristic? = null
+    private var micNotify: BluetoothGattCharacteristic? = null
+    private var micCommand: BluetoothGattCharacteristic? = null
+    private var micSubscribed = false
+    var micPayloadLimit = 0
+        private set
+    var micAckListener: ((ByteArray) -> Unit)? = null
+    var micFailureListener: (() -> Unit)? = null
+    private var micGeneration = 0
+    private data class QueuedGattNotification(
+        val device: BluetoothDevice,
+        val characteristic: BluetoothGattCharacteristic,
+        val value: ByteArray,
+        val audioGeneration: Int? = null,
+    )
+    private val controlNotifications = ArrayDeque<QueuedGattNotification>()
+    private val audioNotifications = ArrayDeque<QueuedGattNotification>()
+    private var notificationInFlight: QueuedGattNotification? = null
     private var keyboardNotificationsEnabled = false
     private var inputNotificationsEnabled = false
     private var batteryNotificationsEnabled = false
@@ -122,6 +139,7 @@ class CodexMicroService : Service() {
     private val advertiseCallback = object : AdvertiseCallback() {
         override fun onStartSuccess(settingsInEffect: AdvertiseSettings?) {
             advertising = true
+            traceLink("advertising started")
             if (connectedDevice != null) {
                 stopAdvertising()
                 updateHostPhase()
@@ -131,12 +149,14 @@ class CodexMicroService : Service() {
         }
 
         override fun onStartFailure(errorCode: Int) {
+            traceLink("advertising failed status=$errorCode")
             fail(getString(R.string.service_advertising_failed, errorCode))
         }
     }
 
     private val gattCallback = object : BluetoothGattServerCallback() {
         override fun onServiceAdded(status: Int, service: BluetoothGattService?) {
+            traceLink("service added uuid=${service?.uuid} status=$status")
             if (status != BluetoothGatt.GATT_SUCCESS) {
                 fail(getString(R.string.service_registration_failed, status))
                 return
@@ -145,11 +165,31 @@ class CodexMicroService : Service() {
         }
 
         override fun onConnectionStateChange(device: BluetoothDevice, status: Int, newState: Int) {
+            traceLink("connection status=$status state=$newState bond=${device.bondState}")
             handler.post {
                 when (newState) {
                     BluetoothProfile.STATE_CONNECTED -> onHostConnected(device)
                     BluetoothProfile.STATE_DISCONNECTED -> onHostDisconnected(device)
                 }
+            }
+        }
+
+        override fun onMtuChanged(device: BluetoothDevice, mtu: Int) {
+            // ATT notifications with a 63-byte report body need at least 66 bytes.
+            // The central negotiates the MTU; observing it does not change the link.
+            traceLink("MTU=$mtu required=${CodexProtocol.reportBodySize + 3}")
+        }
+
+        override fun onNotificationSent(device: BluetoothDevice, status: Int) {
+            handler.post {
+                val current = notificationInFlight ?: return@post
+                if (current.device.address != device.address) return@post
+                notificationInFlight = null
+                if (status != BluetoothGatt.GATT_SUCCESS) {
+                    traceLink("notification completion failed status=$status")
+                    if (current.audioGeneration == micGeneration) micFailureListener?.invoke()
+                }
+                pumpNotifications()
             }
         }
 
@@ -159,6 +199,9 @@ class CodexMicroService : Service() {
             offset: Int,
             characteristic: BluetoothGattCharacteristic,
         ) {
+            if (characteristic.uuid == reportMapUuid || characteristic.uuid == pnpIdUuid) {
+                traceLink("discovery read uuid=${characteristic.uuid} offset=$offset")
+            }
             sendReadResponse(device, requestId, offset, characteristicValue(characteristic))
         }
 
@@ -171,7 +214,25 @@ class CodexMicroService : Service() {
             offset: Int,
             value: ByteArray,
         ) {
+            if (characteristic === micCommand) {
+                val valid = device.address == connectedDevice?.address &&
+                    device.bondState == BluetoothDevice.BOND_BONDED && !preparedWrite && offset == 0 &&
+                    ((value.size == 7 && value[0] == 0.toByte()) ||
+                        (value.size == 5 && value[0].toInt() in listOf(1, 3, 4)))
+                if (responseNeeded) gattServer?.sendResponse(device, requestId,
+                    if (valid) BluetoothGatt.GATT_SUCCESS else BluetoothGatt.GATT_REQUEST_NOT_SUPPORTED, 0, null)
+                if (valid) handler.post {
+                    if (device.address != connectedDevice?.address || !micSubscribed) return@post
+                    if (value[0] == 0.toByte()) {
+                        micPayloadLimit = ((value[5].toInt() and 255) or ((value[6].toInt() and 255) shl 8)).coerceIn(0, 512)
+                    } else micAckListener?.invoke(value.copyOf())
+                }
+                return
+            }
             if (characteristic === outputReport) {
+                if (!codexSessionActive || preparedWrite) {
+                    traceLink("host output bytes=${value.size} prepared=$preparedWrite offset=$offset")
+                }
                 handleOutputWrite(device, requestId, preparedWrite, responseNeeded, offset, value)
                 return
             }
@@ -209,6 +270,11 @@ class CodexMicroService : Service() {
                     } else {
                         BluetoothGattDescriptor.DISABLE_NOTIFICATION_VALUE
                     }
+                    micNotify -> if (micSubscribed) {
+                        BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+                    } else {
+                        BluetoothGattDescriptor.DISABLE_NOTIFICATION_VALUE
+                    }
                     batteryLevel -> if (batteryNotificationsEnabled) {
                         BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
                     } else {
@@ -232,6 +298,30 @@ class CodexMicroService : Service() {
         ) {
             if (descriptor.uuid == clientConfigUuid && offset == 0 && !preparedWrite) {
                 val enabled = value.contentEquals(BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)
+                if (descriptor.characteristic === micNotify) {
+                    if (device.address != connectedDevice?.address || device.bondState != BluetoothDevice.BOND_BONDED) {
+                        if (responseNeeded) gattServer?.sendResponse(device, requestId, BluetoothGatt.GATT_INSUFFICIENT_AUTHENTICATION, 0, null)
+                        return
+                    }
+                    descriptor.value = value
+                    if (responseNeeded) gattServer?.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, 0, null)
+                    handler.post {
+                        if (device.address != connectedDevice?.address) return@post
+                        if (!enabled) resetMicLink()
+                        else {
+                            if (micSubscribed) resetMicLink()
+                            micSubscribed = true
+                        }
+                    }
+                    return
+                }
+                val report = when (descriptor.characteristic) {
+                    keyboardInputReport -> "keyboard"
+                    inputReport -> "vendor"
+                    batteryLevel -> "battery"
+                    else -> "other"
+                }
+                traceLink("subscription report=$report enabled=$enabled")
                 when (descriptor.characteristic) {
                     keyboardInputReport -> {
                         keyboardNotificationsEnabled = enabled
@@ -546,7 +636,23 @@ class CodexMicroService : Service() {
             )
         }
         battery.addCharacteristic(batteryLevel)
-        return listOf(deviceInfo, hid, battery)
+        val audio = BluetoothGattService(UUID.fromString("9e6d01b0-b42b-47f4-b688-214b513a1000"), BluetoothGattService.SERVICE_TYPE_PRIMARY)
+        micNotify = BluetoothGattCharacteristic(
+            UUID.fromString("9e6d01b0-b42b-47f4-b688-214b513a1001"),
+            BluetoothGattCharacteristic.PROPERTY_NOTIFY,
+            BluetoothGattCharacteristic.PERMISSION_READ_ENCRYPTED,
+        ).apply {
+            addDescriptor(BluetoothGattDescriptor(clientConfigUuid,
+                BluetoothGattDescriptor.PERMISSION_READ_ENCRYPTED or BluetoothGattDescriptor.PERMISSION_WRITE_ENCRYPTED))
+        }
+        micCommand = BluetoothGattCharacteristic(
+            UUID.fromString("9e6d01b0-b42b-47f4-b688-214b513a1002"),
+            BluetoothGattCharacteristic.PROPERTY_WRITE,
+            BluetoothGattCharacteristic.PERMISSION_WRITE_ENCRYPTED,
+        )
+        audio.addCharacteristic(micNotify)
+        audio.addCharacteristic(micCommand)
+        return listOf(deviceInfo, hid, battery, audio)
     }
 
     private fun addNextService() {
@@ -586,8 +692,11 @@ class CodexMicroService : Service() {
     }
 
     private fun onHostConnected(device: BluetoothDevice) {
+        resetNotifications()
+        resetMicLink()
         connectedDevice = device
         codexSessionActive = false
+        preparedOutput.reset()
         decoder.reset()
         pendingReports.clear()
         pendingJoystickJson = null
@@ -598,11 +707,14 @@ class CodexMicroService : Service() {
 
     private fun onHostDisconnected(device: BluetoothDevice) {
         if (connectedDevice?.address != device.address) return
+        resetMicLink()
+        resetNotifications()
         connectedDevice = null
         keyboardNotificationsEnabled = false
         inputNotificationsEnabled = false
         batteryNotificationsEnabled = false
         codexSessionActive = false
+        preparedOutput.reset()
         decoder.reset()
         pendingReports.clear()
         pendingJoystickJson = null
@@ -674,6 +786,9 @@ class CodexMicroService : Service() {
         when (val result = decoder.consume(value)) {
             is DecodeResult.Complete -> {
                 logBluetoothReceive(result.json.toString())
+                if (!codexSessionActive) {
+                    traceLink("first valid JSON RPC vendorSubscribed=$inputNotificationsEnabled")
+                }
                 codexSessionActive = true
                 if (controllerStarted) updateHostPhase()
                 rpcEngine.handle(result.json)?.let(::sendJson)
@@ -684,7 +799,14 @@ class CodexMicroService : Service() {
     }
 
     private fun sendJson(json: String) {
-        if (!_state.value.isConnected) return
+        if (Looper.myLooper() != handler.looper) {
+            handler.post { sendJson(json) }
+            return
+        }
+        if (!_state.value.isConnected) {
+            traceLink("RPC reply/event not sent: controller is not connected")
+            return
+        }
         logBluetoothSend(json)
         pendingReports.addAll(CodexProtocol.frame(json))
         if (!sendingReports) sendNextReport()
@@ -704,6 +826,7 @@ class CodexMicroService : Service() {
             pendingReports.clear()
             pendingJoystickJson = null
             sendingReports = false
+            pumpNotifications()
             return
         }
         sendingReports = true
@@ -713,6 +836,73 @@ class CodexMicroService : Service() {
         handler.postDelayed(::sendNextReport, reportDelayMs)
     }
 
+    // Called on the main thread. A full queue is backpressure, not a dropped audio frame.
+    fun enqueueMic(value: ByteArray): Boolean {
+        val device = connectedDevice ?: return false
+        val characteristic = micNotify ?: return false
+        if (!micSubscribed || micPayloadLimit < value.size || !state.value.isConnected ||
+            device.bondState != BluetoothDevice.BOND_BONDED || audioNotifications.size >= 4) return false
+        audioNotifications.addLast(QueuedGattNotification(device, characteristic, value.copyOf(), micGeneration))
+        pumpNotifications()
+        return true
+    }
+
+    fun clearMicQueue() {
+        audioNotifications.clear()
+    }
+
+    private fun resetMicLink() {
+        micSubscribed = false
+        micPayloadLimit = 0
+        micGeneration++
+        audioNotifications.clear()
+        micFailureListener?.invoke()
+    }
+
+    private fun resetNotifications() {
+        controlNotifications.clear()
+        audioNotifications.clear()
+        notificationInFlight = null
+    }
+
+    // Shared Android GATT server: control messages take precedence over audio.
+    private fun pumpNotifications() {
+        if (notificationInFlight != null) return
+        while (true) {
+            val next = controlNotifications.pollFirst() ?: run {
+                if (!micSubscribed || sendingReports || pendingReports.isNotEmpty() || pendingJoystickJson != null) return
+                audioNotifications.pollFirst() ?: return
+            }
+            if (next.device.address != connectedDevice?.address) continue
+            if (next.audioGeneration != null && next.audioGeneration != micGeneration) continue
+            notificationInFlight = next
+            if (sendNotificationNow(next)) {
+                handler.postDelayed({
+                    if (notificationInFlight === next) {
+                        traceLink("notification completion timeout")
+                        resetMicLink()
+                        gattServer?.cancelConnection(next.device)
+                    }
+                }, 2000L)
+                return
+            }
+            notificationInFlight = null
+            if (next.audioGeneration == micGeneration) micFailureListener?.invoke()
+        }
+    }
+
+    private fun sendNotificationNow(notification: QueuedGattNotification): Boolean {
+        val server = gattServer ?: return false
+        val success = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            server.notifyCharacteristicChanged(notification.device, notification.characteristic, false, notification.value) == BluetoothStatusCodes.SUCCESS
+        } else {
+            notification.characteristic.value = notification.value
+            server.notifyCharacteristicChanged(notification.device, notification.characteristic, false)
+        }
+        if (!success) traceLink("notification enqueue failed")
+        return success
+    }
+
     private fun notifyBatteryLevel() {
         val device = connectedDevice ?: return
         val characteristic = batteryLevel ?: return
@@ -720,6 +910,12 @@ class CodexMicroService : Service() {
         val value = byteArrayOf(_state.value.battery.toByte())
         characteristic.value = value
         notifyCharacteristic(device, characteristic, value)
+    }
+
+    // Metadata only; unlike optional raw BLE logging, never include names,
+    // addresses, RPC contents, or user text in diagnostic events.
+    private fun traceLink(message: String) {
+        Log.i(logTag, "BLE link: $message")
     }
 
     private fun logBluetoothReceive(value: ByteArray) {
@@ -745,12 +941,14 @@ class CodexMicroService : Service() {
         characteristic: BluetoothGattCharacteristic,
         value: ByteArray,
     ) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            val status = gattServer?.notifyCharacteristicChanged(device, characteristic, false, value)
-            if (status != BluetoothStatusCodes.SUCCESS) Log.w(logTag, "notification failed: $status")
-        } else {
-            gattServer?.notifyCharacteristicChanged(device, characteristic, false)
+        val notification = QueuedGattNotification(device, characteristic, value.copyOf())
+        val enqueue = {
+            if (device.address == connectedDevice?.address) {
+                controlNotifications.addLast(notification)
+                pumpNotifications()
+            }
         }
+        if (Looper.myLooper() == handler.looper) enqueue() else handler.post { enqueue() }
     }
 
     private fun updateThreadLights(updates: List<Pair<Int, ThreadLight>>) {
@@ -801,6 +999,10 @@ class CodexMicroService : Service() {
     ).apply { this.value = value }
 
     private fun stopTransport() {
+        resetMicLink()
+        resetNotifications()
+        micNotify = null
+        micCommand = null
         handler.removeCallbacksAndMessages(null)
         stopAdvertising()
         connectedDevice?.let { gattServer?.cancelConnection(it) }
@@ -815,6 +1017,7 @@ class CodexMicroService : Service() {
         pendingReports.clear()
         pendingJoystickJson = null
         pendingServices.clear()
+        preparedOutput.reset()
         decoder.reset()
         sendingReports = false
         keyboardNotificationsEnabled = false

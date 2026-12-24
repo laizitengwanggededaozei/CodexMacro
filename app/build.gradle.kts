@@ -29,8 +29,8 @@ android {
         applicationId = "com.patchself.codexmacro"
         minSdk = 28
         targetSdk = 37
-        versionCode = 1
-        versionName = "0.0.2"
+        versionCode = 4
+        versionName = "0.3.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

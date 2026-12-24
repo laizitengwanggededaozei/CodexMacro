@@ -33,6 +33,8 @@ Found a rough edge? An [issue](https://github.com/laizitengwanggededaozei/CodexM
 
 For source and build instructions, see the [0.3.0 beta source](https://github.com/laizitengwanggededaozei/CodexMacro/tree/277cb521cdb66f7898d717709f53590262208b93) and its [audio integration notes](https://github.com/laizitengwanggededaozei/CodexMacro/blob/277cb521cdb66f7898d717709f53590262208b93/docs/audio-integration.md). For the original macOS controller and complete control guide, see [Patchself/CodexMacro](https://github.com/Patchself/CodexMacro).
 
+Developer build, verification and release workflow: [Development and delivery](docs/development.md).
+
 ## Credits
 
 Built on [Patchself/CodexMacro](https://github.com/Patchself/CodexMacro) and the reference protocol [imliubo/codex-micro-4-core2](https://github.com/imliubo/codex-micro-4-core2). Thank you to the original authors.

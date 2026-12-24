@@ -1,0 +1,85 @@
+name: Build and verify
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: platform-tools
+      - name: Unit tests and debug APK
+        run: ./gradlew -Pandroid.builder.sdkDownload=true :app:testDebugUnitTest :app:assembleDebug
+      - name: Verify APK signature and summarize tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk=app/build/outputs/apk/debug/app-debug.apk
+          apksigner="$(find "$ANDROID_HOME/build-tools" -maxdepth 2 -type f -name apksigner | sort -V | tail -1)"
+          test -n "$apksigner"
+          "$apksigner" verify --print-certs "$apk"
+          python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import glob
+          import os
+          import xml.etree.ElementTree as ET
+
+          reports = glob.glob("app/build/test-results/testDebugUnitTest/TEST-*.xml")
+          assert reports, "No Android JUnit reports"
+          totals = {k: 0 for k in ("tests", "failures", "errors", "skipped")}
+          for report in reports:
+              suite = ET.parse(report).getroot()
+              for key in totals:
+                  totals[key] += int(suite.get(key, "0"))
+          assert totals["tests"] > totals["skipped"], "No executed Android tests"
+          assert totals["failures"] == totals["errors"] == 0, totals
+          print(f"Android @ `{os.environ['GITHUB_SHA']}`")
+          print(" | ".join(f"{k}: {v}" for k, v in totals.items()))
+          PY
+          sha256sum "$apk" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-unit-test-results
+          path: app/build/test-results/testDebugUnitTest/TEST-*.xml
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CodexMacro-android
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Publish Windows receiver
+        run: dotnet publish receiver/CodexMacro.Receiver.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=None -o publish
+      - name: Self-test packaged receiver
+        shell: pwsh
+        run: |
+          $exe = (Resolve-Path publish/CodexMacro.Receiver.exe).Path
+          $result = Start-Process -FilePath $exe -ArgumentList '--self-test' -Wait -PassThru
+          if ($result.ExitCode -ne 0) { throw "Receiver self-test failed: $($result.ExitCode)" }
+          "Windows receiver self-test passed at $env:GITHUB_SHA" >> $env:GITHUB_STEP_SUMMARY
+          (Get-FileHash -Algorithm SHA256 $exe).Hash >> $env:GITHUB_STEP_SUMMARY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CodexMacro-receiver-win-x64
+          path: publish/CodexMacro.Receiver.exe
+          if-no-files-found: error
