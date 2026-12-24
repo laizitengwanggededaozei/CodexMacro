@@ -40,7 +40,7 @@ jobs:
           Get-Content $stdout
           Get-Content $stderr
           if ($p.ExitCode -ne 0) { throw "Driver package verification failed ($($p.ExitCode))" }
-          if ((Get-Content $stdout -Raw) -notmatch 'Extracted 29 files; verified VBCABLE_Setup_x64.exe hash and valid VB-Audio Authenticode signature') { throw "Missing verification receipt" }
+          if ((Get-Content $stdout -Raw) -notmatch 'Extracted 31 files; verified VBCABLE_Setup_x64.exe hash and valid VB-Audio Authenticode signature') { throw "Missing verification receipt" }
       - name: Upload verification receipt
         if: always()
         uses: actions/upload-artifact@v4
