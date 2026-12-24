@@ -1,5 +1,6 @@
 package com.patchself.codexmacro.bluetooth
 
+import com.patchself.codexmacro.protocol.CodexProtocol
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
@@ -34,6 +35,12 @@ data class CustomKeyBinding(
             if (modifiers and KeyboardModifier.Command.mask != 0) add("Command")
             add(key.label)
         }.joinToString(" + ")
+
+    internal fun inputReport(pressed: Boolean): ByteArray = if (pressed) {
+        CodexProtocol.keyboardReport(modifiers, key.usage)
+    } else {
+        CodexProtocol.keyboardReport(0, 0)
+    }
 
     companion object {
         const val keyCount = 12

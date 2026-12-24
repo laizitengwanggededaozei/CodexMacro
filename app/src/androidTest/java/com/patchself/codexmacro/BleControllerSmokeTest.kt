@@ -48,7 +48,9 @@ class BleControllerSmokeTest {
             composeRule.onNodeWithText("Start").performClick()
             composeRule.waitUntil(timeoutMillis = 15_000) {
                 composeRule.onAllNodesWithText("PAIRING").fetchSemanticsNodes().isNotEmpty() ||
-                    composeRule.onAllNodesWithText("CONNECTED").fetchSemanticsNodes().isNotEmpty()
+                    composeRule.onAllNodesWithText("BLUETOOTH LINKED").fetchSemanticsNodes().isNotEmpty() ||
+                    composeRule.onAllNodesWithText("CONTROLS READY").fetchSemanticsNodes().isNotEmpty() ||
+                    composeRule.onAllNodesWithText("KEYBOARD READY").fetchSemanticsNodes().isNotEmpty()
             }
             assertEquals("Codex Micro", adapter.name)
 
@@ -62,7 +64,9 @@ class BleControllerSmokeTest {
             composeRule.onNodeWithText("Start").performClick()
             composeRule.waitUntil(timeoutMillis = 10_000) {
                 composeRule.onAllNodesWithText("PAIRING").fetchSemanticsNodes().isNotEmpty() ||
-                    composeRule.onAllNodesWithText("CONNECTED").fetchSemanticsNodes().isNotEmpty()
+                    composeRule.onAllNodesWithText("BLUETOOTH LINKED").fetchSemanticsNodes().isNotEmpty() ||
+                    composeRule.onAllNodesWithText("CONTROLS READY").fetchSemanticsNodes().isNotEmpty() ||
+                    composeRule.onAllNodesWithText("KEYBOARD READY").fetchSemanticsNodes().isNotEmpty()
             }
             assertEquals("Codex Micro", adapter.name)
         } finally {

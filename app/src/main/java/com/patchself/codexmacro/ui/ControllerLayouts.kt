@@ -47,6 +47,7 @@ internal fun PortraitController(
     ) {
         ControllerStatus(
             state = state,
+            activeLayer = settings.activeLayer,
             onStart = callbacks.onStart,
             onStop = callbacks.onStop,
             onOpenBluetoothSettings = callbacks.onOpenBluetoothSettings,
@@ -71,6 +72,7 @@ internal fun LandscapeController(
         Column(Modifier.width(190.dp).fillMaxHeight()) {
             ControllerStatus(
                 state = state,
+                activeLayer = settings.activeLayer,
                 onStart = callbacks.onStart,
                 onStop = callbacks.onStop,
                 onOpenBluetoothSettings = callbacks.onOpenBluetoothSettings,
@@ -118,7 +120,7 @@ private fun ControllerMessage(state: ControllerState) {
             color = if (state.phase == ControllerPhase.ERROR) MaterialTheme.colorScheme.error else Color(0xFF5E5A53),
             style = MaterialTheme.typography.labelSmall,
             modifier = Modifier.padding(top = 6.dp),
-            maxLines = 1,
+            maxLines = 3,
         )
     }
 }

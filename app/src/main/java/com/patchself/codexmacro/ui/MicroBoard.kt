@@ -47,6 +47,7 @@ import com.patchself.codexmacro.bluetooth.CustomKeyBinding
 import com.patchself.codexmacro.protocol.CodexProtocol
 import com.patchself.codexmacro.protocol.ControllerPhase
 import com.patchself.codexmacro.protocol.ControllerState
+import com.patchself.codexmacro.protocol.ControllerReadiness
 import com.patchself.codexmacro.protocol.LightingSide
 import com.patchself.codexmacro.protocol.ThreadLight
 import com.patchself.codexmacro.ui.components.AgentKey
@@ -77,6 +78,7 @@ internal fun MicroBoard(
 ) {
     val activeLayer = settings.activeLayer.coerceIn(0, CommandKeycap.layerCount - 1)
     val isCodexLayer = activeLayer == 0
+    val controlsReady = onEditSlot != null || state.readiness.layerReady(activeLayer)
     val commandKeycaps = CommandKeycap.normalizeLayout(settings.codexKeycaps)
     val customKeys = if (isCodexLayer) null else CustomKeyBinding.normalizeLayers(settings.customLayers)[activeLayer - 1]
     val ambientNeedsAnimation = state.ambient.effect == CodexProtocol.effectSnake ||
@@ -120,7 +122,7 @@ internal fun MicroBoard(
         modifier = modifier,
         shape = RoundedCornerShape(32.dp),
         color = Color(0xFFD6F4E3),
-        shadowElevation = if (state.isConnected) 18.dp else 0.dp,
+        shadowElevation = if (controlsReady) 18.dp else 0.dp,
         tonalElevation = 0.dp,
     ) {
         Box(Modifier.fillMaxSize()) {
@@ -138,13 +140,13 @@ internal fun MicroBoard(
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                DialControl(state.isConnected && isCodexLayer, Modifier.weight(1f).fillMaxSize(), onKey)
+                                DialControl(controlsReady && isCodexLayer, Modifier.weight(1f).fillMaxSize(), onKey)
                                 repeat(2) { index ->
                                     if (isCodexLayer) {
                                         AgentKey(
                                             index,
                                             state.threads[index],
-                                            state.isConnected,
+                                            controlsReady,
                                             settings.showKeyLabels,
                                             Modifier.weight(1f).fillMaxSize(),
                                             onKey,
@@ -152,7 +154,7 @@ internal fun MicroBoard(
                                     } else {
                                         CustomKey(
                                             customKeys!![index],
-                                            state.isConnected,
+                                            controlsReady,
                                             settings.showKeyLabels,
                                             lightingColor(state.keys, lightingPhase - index * 30f, lightingPulse, true),
                                             Modifier.weight(1f).fillMaxSize(),
@@ -168,7 +170,7 @@ internal fun MicroBoard(
                                         )
                                     }
                                 }
-                                JoystickControl(state.isConnected && isCodexLayer, Modifier.weight(1f).fillMaxSize(), onJoystick)
+                                JoystickControl(controlsReady && isCodexLayer, Modifier.weight(1f).fillMaxSize(), onJoystick)
                             }
                             Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 repeat(4) { offset ->
@@ -177,7 +179,7 @@ internal fun MicroBoard(
                                         AgentKey(
                                             index,
                                             state.threads[index],
-                                            state.isConnected,
+                                            controlsReady,
                                             settings.showKeyLabels,
                                             Modifier.weight(1f).fillMaxSize(),
                                             onKey,
@@ -185,7 +187,7 @@ internal fun MicroBoard(
                                     } else {
                                         CustomKey(
                                             customKeys!![index],
-                                            state.isConnected,
+                                            controlsReady,
                                             settings.showKeyLabels,
                                             lightingColor(state.keys, lightingPhase - index * 30f, lightingPulse, true),
                                             Modifier.weight(1f).fillMaxSize(),
@@ -208,7 +210,7 @@ internal fun MicroBoard(
                                         CommandKey(
                                             commandKeycaps[index],
                                             "ACT${(index + 6).toString().padStart(2, '0')}",
-                                            state.isConnected,
+                                            controlsReady,
                                             settings.showKeyLabels,
                                             lightingColor(state.keys, lightingPhase - index * 60f, lightingPulse, true),
                                             Modifier.weight(1f).fillMaxSize(),
@@ -225,7 +227,7 @@ internal fun MicroBoard(
                                     } else {
                                         CustomKey(
                                             customKeys!![index + 6],
-                                            state.isConnected,
+                                            controlsReady,
                                             settings.showKeyLabels,
                                             lightingColor(state.keys, lightingPhase - index * 60f, lightingPulse, true),
                                             Modifier.weight(1f).fillMaxSize(),
@@ -245,7 +247,7 @@ internal fun MicroBoard(
                             Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 LayerControl(
                                     activeLayer,
-                                    state.isConnected,
+                                    onEditSlot != null || state.isRunning && state.readiness.bluetoothLinked,
                                     onCycleLayer,
                                     Modifier.weight(1f).fillMaxSize(),
                                 )
@@ -254,7 +256,7 @@ internal fun MicroBoard(
                                         CommandKey(
                                             commandKeycaps[index],
                                             if (index == 4) "ACT10" else "ACT12",
-                                            state.isConnected,
+                                            controlsReady,
                                             settings.showKeyLabels,
                                             lightingColor(state.keys, lightingPhase - index * 60f, lightingPulse, true),
                                             Modifier.weight(weight).fillMaxSize(),
@@ -271,7 +273,7 @@ internal fun MicroBoard(
                                     } else {
                                         CustomKey(
                                             customKeys!![index + 6],
-                                            state.isConnected,
+                                            controlsReady,
                                             settings.showKeyLabels,
                                             lightingColor(state.keys, lightingPhase - index * 60f, lightingPulse, true),
                                             Modifier.weight(weight).fillMaxSize(),
@@ -498,6 +500,7 @@ private fun MicroBoardPreview() {
         MicroBoard(
             state = ControllerState(
                 phase = ControllerPhase.CONNECTED,
+                readiness = ControllerReadiness(bluetoothLinked = true, nativeControlReady = true),
                 threads = List(6) { index ->
                     ThreadLight(color = 0x8ADDBBL + index * 0x080808L, brightness = 1f)
                 },

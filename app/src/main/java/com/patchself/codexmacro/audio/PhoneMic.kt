@@ -40,7 +40,7 @@ class PhoneMic(private val context: Context, private val status: (String) -> Uni
     private var active: Session? = null
     fun press(service: CodexMicroService, key: (Int) -> Unit) {
         if (active != null) return
-        if (!service.state.value.isConnected || service.micPayloadLimit < 120) { status("pair"); return }
+        if (!service.state.value.isConnected || service.micPayloadLimit < MicPackets.MIN_LINK_PAYLOAD) { status("pair"); return }
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             status("permission"); return
         }
@@ -63,6 +63,7 @@ class PhoneMic(private val context: Context, private val status: (String) -> Uni
     fun release() {
         val s = active ?: return
         s.held = false
+        if (s.down) status("draining")
         runCatching { s.recorder?.stop() }
         main.postDelayed({ if (active === s) cancel() }, 4000)
     }

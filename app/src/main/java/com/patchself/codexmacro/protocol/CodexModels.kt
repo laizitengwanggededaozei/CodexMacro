@@ -31,6 +31,35 @@ enum class ControllerPhase {
     UNSUPPORTED,
 }
 
+/** Observed link capabilities, separate from the legacy vendor transport phase. */
+data class ControllerReadiness(
+    val bluetoothLinked: Boolean = false,
+    val nativeControlReady: Boolean = false,
+    val keyboardReady: Boolean = false,
+    val receiverLinked: Boolean = false,
+) {
+    fun layerReady(activeLayer: Int): Boolean = if (activeLayer == 0) nativeControlReady else keyboardReady
+
+    companion object {
+        fun fromLink(
+            controllerStarted: Boolean,
+            bluetoothLinked: Boolean,
+            vendorSubscribed: Boolean,
+            codexHandshake: Boolean,
+            keyboardSubscribed: Boolean,
+            receiverHandshake: Boolean,
+        ): ControllerReadiness {
+            val controlsEnabled = controllerStarted && bluetoothLinked
+            return ControllerReadiness(
+                bluetoothLinked = bluetoothLinked,
+                nativeControlReady = controlsEnabled && vendorSubscribed && codexHandshake,
+                keyboardReady = controlsEnabled && keyboardSubscribed,
+                receiverLinked = bluetoothLinked && receiverHandshake,
+            )
+        }
+    }
+}
+
 data class ControllerState(
     val phase: ControllerPhase = ControllerPhase.STOPPED,
     val hostName: String? = null,
@@ -40,6 +69,7 @@ data class ControllerState(
     val ambient: LightingSide = LightingSide(),
     val keys: LightingSide = LightingSide(),
     val message: String? = null,
+    val readiness: ControllerReadiness = ControllerReadiness(),
 ) {
     val isConnected: Boolean
         get() = phase == ControllerPhase.CONNECTED

@@ -38,11 +38,13 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.edit
 import com.patchself.codexmacro.MainActivity
 import com.patchself.codexmacro.R
+import com.patchself.codexmacro.audio.MicPackets
 import com.patchself.codexmacro.protocol.CodexFrameDecoder
 import com.patchself.codexmacro.protocol.CodexProtocol
 import com.patchself.codexmacro.protocol.CodexRpcEngine
 import com.patchself.codexmacro.protocol.ControllerPhase
 import com.patchself.codexmacro.protocol.ControllerState
+import com.patchself.codexmacro.protocol.ControllerReadiness
 import com.patchself.codexmacro.protocol.DecodeResult
 import com.patchself.codexmacro.protocol.DeviceStatus
 import com.patchself.codexmacro.protocol.LightingSide
@@ -225,6 +227,7 @@ class CodexMicroService : Service() {
                     if (device.address != connectedDevice?.address || !micSubscribed) return@post
                     if (value[0] == 0.toByte()) {
                         micPayloadLimit = ((value[5].toInt() and 255) or ((value[6].toInt() and 255) shl 8)).coerceIn(0, 512)
+                        refreshReadiness()
                     } else micAckListener?.invoke(value.copyOf())
                 }
                 return
@@ -312,6 +315,7 @@ class CodexMicroService : Service() {
                             if (micSubscribed) resetMicLink()
                             micSubscribed = true
                         }
+                        refreshReadiness()
                     }
                     return
                 }
@@ -398,11 +402,7 @@ class CodexMicroService : Service() {
         val device = connectedDevice ?: return
         val characteristic = keyboardInputReport ?: return
         if (!keyboardNotificationsEnabled) return
-        val report = if (pressed) {
-            CodexProtocol.keyboardReport(binding.modifiers, binding.key.usage)
-        } else {
-            CodexProtocol.keyboardReport(0, 0)
-        }
+        val report = binding.inputReport(pressed)
         characteristic.value = report
         logBluetoothSend(report)
         notifyCharacteristic(device, characteristic, report)
@@ -702,7 +702,10 @@ class CodexMicroService : Service() {
         pendingJoystickJson = null
         sendingReports = false
         stopAdvertising()
-        updateHostPhase()
+        if (controllerStarted) updateHostPhase() else {
+            setPhase(ControllerPhase.STOPPED, device.name ?: getString(R.string.default_host_name),
+                getString(R.string.service_paused))
+        }
     }
 
     private fun onHostDisconnected(device: BluetoothDevice) {
@@ -726,35 +729,32 @@ class CodexMicroService : Service() {
                 message = getString(R.string.service_pair_from_settings),
             )
             startAdvertising()
+        } else {
+            setPhase(ControllerPhase.STOPPED, hostName = null, message = getString(R.string.service_paused))
         }
     }
 
     private fun updateHostPhase() {
         val device = connectedDevice ?: return
-        val customLayerReady = _settings.value.activeLayer > 0 && keyboardNotificationsEnabled
-        if (customLayerReady || inputNotificationsEnabled && codexSessionActive) {
-            setPhase(
-                ControllerPhase.CONNECTED,
-                hostName = device.name ?: getString(R.string.default_host_name),
-                message = if (customLayerReady) {
-                    getString(R.string.service_custom_layer_connected)
-                } else {
-                    getString(R.string.service_connected)
-                },
-            )
-        } else {
-            setPhase(
-                ControllerPhase.ADVERTISING,
-                hostName = device.name ?: getString(R.string.default_host_name),
-                message = if (_settings.value.activeLayer > 0 && !keyboardNotificationsEnabled) {
-                    getString(R.string.service_waiting_keyboard_subscription)
-                } else if (inputNotificationsEnabled) {
-                    getString(R.string.service_waiting_handshake)
-                } else {
-                    getString(R.string.service_waiting_input_subscription)
-                },
-            )
+        val customLayer = _settings.value.activeLayer > 0
+        val readiness = currentReadiness()
+        val messageId = when {
+            customLayer && readiness.keyboardReady -> R.string.service_custom_layer_connected
+            customLayer -> R.string.service_waiting_keyboard_subscription
+            readiness.nativeControlReady -> R.string.service_connected
+            inputNotificationsEnabled -> R.string.service_waiting_handshake
+            else -> R.string.service_waiting_input_subscription
         }
+        // Preserve native RPC replies while a custom keyboard layer waits for its own subscription.
+        setPhase(
+            if (customLayer && readiness.keyboardReady || readiness.nativeControlReady) {
+                ControllerPhase.CONNECTED
+            } else {
+                ControllerPhase.ADVERTISING
+            },
+            hostName = device.name ?: getString(R.string.default_host_name),
+            message = getString(messageId),
+        )
     }
 
     private fun handleOutputWrite(
@@ -856,6 +856,7 @@ class CodexMicroService : Service() {
         micPayloadLimit = 0
         micGeneration++
         audioNotifications.clear()
+        refreshReadiness()
         micFailureListener?.invoke()
     }
 
@@ -1032,12 +1033,25 @@ class CodexMicroService : Service() {
         advertising = false
     }
 
+    private fun currentReadiness(): ControllerReadiness = ControllerReadiness.fromLink(
+        controllerStarted = controllerStarted,
+        bluetoothLinked = connectedDevice != null,
+        vendorSubscribed = inputNotificationsEnabled,
+        codexHandshake = codexSessionActive,
+        keyboardSubscribed = keyboardNotificationsEnabled,
+        receiverHandshake = micSubscribed && micPayloadLimit >= MicPackets.MIN_LINK_PAYLOAD,
+    )
+
+    private fun refreshReadiness() {
+        _state.value = _state.value.copy(readiness = currentReadiness())
+    }
+
     private fun setPhase(
         phase: ControllerPhase,
         hostName: String? = _state.value.hostName,
         message: String? = null,
     ) {
-        _state.value = _state.value.copy(phase = phase, hostName = hostName, message = message)
+        _state.value = _state.value.copy(phase = phase, hostName = hostName, message = message, readiness = currentReadiness())
         updateNotification()
     }
 
