@@ -82,6 +82,9 @@ class CodexMicroService : Service() {
     private var inputReport: BluetoothGattCharacteristic? = null
     private var outputReport: BluetoothGattCharacteristic? = null
     private var batteryLevel: BluetoothGattCharacteristic? = null
+    private var throughputProbe: BluetoothGattCharacteristic? = null
+    private var throughputEnabled = false
+    private var throughputGeneration = 0
     private var keyboardNotificationsEnabled = false
     private var inputNotificationsEnabled = false
     private var batteryNotificationsEnabled = false
@@ -229,6 +232,11 @@ class CodexMicroService : Service() {
                     } else {
                         BluetoothGattDescriptor.DISABLE_NOTIFICATION_VALUE
                     }
+                    throughputProbe -> if (throughputEnabled) {
+                        BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+                    } else {
+                        BluetoothGattDescriptor.DISABLE_NOTIFICATION_VALUE
+                    }
                     batteryLevel -> if (batteryNotificationsEnabled) {
                         BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
                     } else {
@@ -252,6 +260,16 @@ class CodexMicroService : Service() {
         ) {
             if (descriptor.uuid == clientConfigUuid && offset == 0 && !preparedWrite) {
                 val enabled = value.contentEquals(BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)
+                if (descriptor.characteristic === throughputProbe) {
+                    if (device.address != connectedDevice?.address || device.bondState != BluetoothDevice.BOND_BONDED) {
+                        if (responseNeeded) gattServer?.sendResponse(device, requestId, BluetoothGatt.GATT_INSUFFICIENT_AUTHENTICATION, 0, null)
+                        return
+                    }
+                    descriptor.value = value
+                    if (responseNeeded) gattServer?.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, 0, null)
+                    handler.post { if (enabled) startThroughputProbe(device) else stopThroughputProbe() }
+                    return
+                }
                 val report = when (descriptor.characteristic) {
                     keyboardInputReport -> "keyboard"
                     inputReport -> "vendor"
@@ -573,7 +591,19 @@ class CodexMicroService : Service() {
             )
         }
         battery.addCharacteristic(batteryLevel)
-        return listOf(deviceInfo, hid, battery)
+        val probe = BluetoothGattService(java.util.UUID.fromString("9e6d01a0-b42b-47f4-b688-214b513a1000"), BluetoothGattService.SERVICE_TYPE_PRIMARY)
+        throughputProbe = BluetoothGattCharacteristic(
+            java.util.UUID.fromString("9e6d01a0-b42b-47f4-b688-214b513a1001"),
+            BluetoothGattCharacteristic.PROPERTY_NOTIFY,
+            BluetoothGattCharacteristic.PERMISSION_READ_ENCRYPTED,
+        ).apply {
+            addDescriptor(BluetoothGattDescriptor(
+                clientConfigUuid,
+                BluetoothGattDescriptor.PERMISSION_READ_ENCRYPTED or BluetoothGattDescriptor.PERMISSION_WRITE_ENCRYPTED,
+            ))
+        }
+        probe.addCharacteristic(throughputProbe)
+        return listOf(deviceInfo, hid, battery, probe)
     }
 
     private fun addNextService() {
@@ -625,6 +655,7 @@ class CodexMicroService : Service() {
     }
 
     private fun onHostDisconnected(device: BluetoothDevice) {
+        stopThroughputProbe()
         if (connectedDevice?.address != device.address) return
         connectedDevice = null
         keyboardNotificationsEnabled = false
@@ -748,6 +779,45 @@ class CodexMicroService : Service() {
         handler.postDelayed(::sendNextReport, reportDelayMs)
     }
 
+    // Isolated, finite synthetic traffic experiment. Never records audio.
+    private fun stopThroughputProbe() {
+        throughputEnabled = false
+        throughputGeneration++
+    }
+
+    private fun startThroughputProbe(device: BluetoothDevice) {
+        if (!_state.value.isConnected || device.address != connectedDevice?.address) return
+        throughputEnabled = true
+        val generation = ++throughputGeneration
+        val start = android.os.SystemClock.uptimeMillis() + 250L
+        var seq = 0
+        var accepted = 0
+        fun tick() {
+            if (!throughputEnabled || generation != throughputGeneration || device.address != connectedDevice?.address) return
+            if (seq >= 500) {
+                traceLink("BLE probe attempted=500 accepted=$accepted")
+                stopThroughputProbe()
+                return
+            }
+            val characteristic = throughputProbe ?: return
+            // HID traffic always takes priority. A skipped/busy packet is counted as missing on Windows.
+            if (!sendingReports && pendingReports.isEmpty() && pendingJoystickJson == null) {
+                val payload = ByteArray(60) { 0x5A.toByte() }
+                java.nio.ByteBuffer.wrap(payload).order(java.nio.ByteOrder.LITTLE_ENDIAN).putInt(seq)
+                val success = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    gattServer?.notifyCharacteristicChanged(device, characteristic, false, payload) == BluetoothStatusCodes.SUCCESS
+                } else {
+                    characteristic.value = payload
+                    gattServer?.notifyCharacteristicChanged(device, characteristic, false) == true
+                }
+                if (success) accepted++
+            }
+            seq++
+            handler.postAtTime({ tick() }, start + seq * 20L)
+        }
+        handler.postAtTime({ tick() }, start)
+    }
+
     private fun notifyBatteryLevel() {
         val device = connectedDevice ?: return
         val characteristic = batteryLevel ?: return
@@ -844,6 +914,8 @@ class CodexMicroService : Service() {
     ).apply { this.value = value }
 
     private fun stopTransport() {
+        stopThroughputProbe()
+        throughputProbe = null
         handler.removeCallbacksAndMessages(null)
         stopAdvertising()
         connectedDevice?.let { gattServer?.cancelConnection(it) }
