@@ -24,6 +24,12 @@ internal sealed class ReceiverForm : Form
     private readonly BleReceiver server;
     private readonly System.Windows.Forms.Timer driverCheck = new() { Interval = 5000 };
     private readonly Panel driverSetup = new() { AutoSize = true, Visible = false };
+    private readonly Label driverResult = new() { AutoSize = true, MaximumSize = new Size(386, 0), Visible = false };
+    private readonly Button install = new() { Text = "下载并安装 VB-CABLE", AutoSize = true };
+    private readonly Button cancelDownload = new() { Text = "取消下载", AutoSize = true, Visible = false };
+    private readonly ProgressBar downloadProgress = new() { Width = 360, Height = 16, Visible = false };
+    private CancellationTokenSource? downloadCancellation;
+    private bool setupRunning;
 
     public ReceiverForm()
     {
@@ -37,15 +43,22 @@ internal sealed class ReceiverForm : Form
         panel.Controls.Add(new Label { AutoSize = true, Text = "Windows 输入：CABLE Output (VB-Audio Virtual Cable)" });
         var setup = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false };
         setup.Controls.Add(new Label { AutoSize = true, Text = "未检测到 VB-CABLE。请先安装官方虚拟声卡。" });
-        var install = new Button { Text = "获取官方驱动", AutoSize = true };
-        install.Click += (_, _) => {
+        setup.Controls.Add(new Label { AutoSize = true, Text = "VB-CABLE 来源：VB-Audio · Donationware（捐赠软件）" });
+        var official = new LinkLabel { AutoSize = true, Text = "官网 / 手动安装 / 支持作者" };
+        official.LinkClicked += (_, _) => {
             try {
-                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("https://vb-audio.com/Cable/") { UseShellExecute = true });
-                MessageBox.Show("在官网下载 Windows VB-CABLE，解压全部文件，以管理员身份运行 Setup。按安装程序要求重启；本程序会自动复查驱动。", "安装虚拟麦克风");
-            } catch { MessageBox.Show("无法打开浏览器，请访问 https://vb-audio.com/Cable/"); }
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(CableInstaller.Website) { UseShellExecute = true });
+            } catch { MessageBox.Show("无法打开浏览器，请访问 " + CableInstaller.Website); }
         };
+        setup.Controls.Add(official);
+        install.Enabled = CableInstaller.Supported;
+        install.Click += async (_, _) => await InstallDriverAsync();
+        cancelDownload.Click += (_, _) => downloadCancellation?.Cancel();
         setup.Controls.Add(install);
+        setup.Controls.Add(cancelDownload);
+        setup.Controls.Add(downloadProgress);
         driverSetup.Controls.Add(setup);
+        panel.Controls.Add(driverResult);
         panel.Controls.Add(driverSetup);
         server = new BleReceiver(SetStatus);
         var menu = new ContextMenuStrip();
@@ -54,6 +67,17 @@ internal sealed class ReceiverForm : Form
         tray = new NotifyIcon { Icon = SystemIcons.Application, Text = "CodexMacro 音频接收器", Visible = true, ContextMenuStrip = menu };
         tray.DoubleClick += (_, _) => { Show(); WindowState = FormWindowState.Normal; Activate(); };
         Resize += (_, _) => { if (WindowState == FormWindowState.Minimized) Hide(); };
+        FormClosing += (_, e) => {
+            if (setupRunning && e.CloseReason == CloseReason.UserClosing) {
+                e.Cancel = true;
+                MessageBox.Show("请先完成或关闭 VB-Audio 自带的安装程序。");
+            }
+            else if (downloadCancellation != null && e.CloseReason == CloseReason.UserClosing) {
+                e.Cancel = true;
+                downloadCancellation.Cancel();
+            }
+            else downloadCancellation?.Cancel();
+        };
         FormClosed += (_, _) => { driverCheck.Stop(); driverCheck.Dispose(); shutdown.Cancel(); tray.Dispose(); };
         driverCheck.Tick += (_, _) => CheckDriver();
         Shown += (_, _) => {
@@ -63,14 +87,83 @@ internal sealed class ReceiverForm : Form
         };
     }
 
+    private bool DriverPresent()
+    {
+        try { return WaveSink.CableAvailable(); } catch { return false; }
+    }
+
+    private void ShowDriverResult(string message)
+    {
+        if (IsDisposed || Disposing) return;
+        driverResult.Text = message;
+        driverResult.Visible = message.Length != 0;
+    }
+
     private void CheckDriver()
     {
-        bool present;
-        try { present = WaveSink.CableAvailable(); } catch { present = false; }
-        bool missing = !present;
-        if (driverSetup.Visible == missing) return;
-        driverSetup.Visible = missing;
-        ClientSize = new Size(420, missing ? 250 : 164);
+        if (IsDisposed || Disposing) return;
+        bool missing = !DriverPresent();
+        bool showSetup = missing || downloadCancellation != null || setupRunning;
+        driverSetup.Visible = showSetup;
+        install.Enabled = CableInstaller.Supported && missing && downloadCancellation == null && !setupRunning;
+        var size = new Size(420, showSetup ? 350 : driverResult.Visible ? 215 : 164);
+        if (ClientSize != size) ClientSize = size;
+    }
+
+    private async Task InstallDriverAsync()
+    {
+        // Also recheck on click: the user may have installed it since the last timer tick.
+        if (!CableInstaller.Supported || downloadCancellation != null || setupRunning || DriverPresent()) {
+            CheckDriver();
+            return;
+        }
+        using var cancellation = new CancellationTokenSource();
+        downloadCancellation = cancellation;
+        string? directory = null;
+        try
+        {
+            ShowDriverResult("从 VB-Audio 官方下载 Pack46…");
+            install.Enabled = false;
+            cancelDownload.Visible = true;
+            downloadProgress.Value = 0;
+            downloadProgress.Visible = true;
+            directory = Directory.CreateTempSubdirectory("CodexMacro-VBCABLE-").FullName;
+            var progress = new Progress<int>(value => {
+                if (!IsDisposed && !Disposing && downloadCancellation == cancellation && !setupRunning) {
+                    downloadProgress.Value = value;
+                    if (value == 100) ShowDriverResult("下载完成，校验文件和安装程序签名…");
+                }
+            });
+            await CableInstaller.PrepareAsync(directory, progress, cancellation.Token);
+            cancellation.Token.ThrowIfCancellationRequested();
+            if (IsDisposed || Disposing) return;
+            if (DriverPresent()) {
+                ShowDriverResult("已检测到 VB-CABLE，无需重复安装。");
+                return;
+            }
+            setupRunning = true;
+            cancelDownload.Visible = false;
+            downloadProgress.Visible = false;
+            ShowDriverResult("请在 Windows 权限提示和 VB-Audio 安装窗口中确认安装。");
+            await CableInstaller.LaunchSetupAsync(directory);
+            ShowDriverResult("安装窗口已关闭。若已完成安装，请重启 Windows，然后在 Windows 和 Codex 的麦克风设置中选择 CABLE Output。");
+        }
+        catch (OperationCanceledException) { ShowDriverResult("已取消下载，可以重试。"); }
+        catch (System.ComponentModel.Win32Exception ex) when (ex.NativeErrorCode == 1223)
+        { ShowDriverResult("已取消安装，可以重试。"); }
+        catch (Exception ex) { ShowDriverResult("未完成安装：" + ex.Message); }
+        finally
+        {
+            // Do not delete the extracted files until the vendor's setup has exited.
+            if (directory != null) try { Directory.Delete(directory, true); } catch { }
+            setupRunning = false;
+            downloadCancellation = null;
+            if (!IsDisposed && !Disposing) {
+                cancelDownload.Visible = false;
+                downloadProgress.Visible = false;
+                CheckDriver();
+            }
+        }
     }
 
     private void SetStatus(string message)
