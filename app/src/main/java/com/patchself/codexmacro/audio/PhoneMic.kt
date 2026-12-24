@@ -5,203 +5,244 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.media.AudioFormat
 import android.media.AudioRecord
+import android.media.MediaCodec
+import android.media.MediaFormat
 import android.media.MediaRecorder
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
+import android.util.Log
 import androidx.core.content.ContextCompat
-import java.io.DataInputStream
-import java.io.DataOutputStream
-import java.net.InetSocketAddress
-import java.net.Socket
-import java.security.MessageDigest
-import java.security.cert.X509Certificate
+import com.patchself.codexmacro.bluetooth.CodexMicroService
+import java.security.SecureRandom
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
-import javax.net.ssl.SSLContext
-import javax.net.ssl.SSLSocket
-import javax.net.ssl.X509TrustManager
+import java.util.concurrent.atomic.AtomicBoolean
 
-/** A pairing code is transferred out-of-band from the local receiver. No network discovery or cloud. */
-data class MicPairing(val host: String, val fingerprint: String, val token: String) {
-    companion object {
-        fun parse(code: String): MicPairing {
-            val parts = code.trim().split('|')
-            require(parts.size == 4 && parts[0] == "CM2")
-            require(parts[1].length in 1..253 && parts[1].matches(Regex("[A-Za-z0-9.-]+")))
-            require(parts[2].matches(Regex("[0-9a-fA-F]{64}")) && parts[3].matches(Regex("[0-9a-fA-F]{64}")))
-            return MicPairing(parts[1], parts[2].lowercase(), parts[3].lowercase())
-        }
-    }
-}
+/** Foreground-only microphone. The existing bonded GATT connection is the only transport. */
 class PhoneMic(private val context: Context, private val status: (String) -> Unit) {
     private val main = Handler(Looper.getMainLooper())
     private val preferences = context.getSharedPreferences("phone_mic", Context.MODE_PRIVATE)
-    private val pairFile = java.io.File(context.noBackupFilesDir, "phone-mic-pairing")
     var enabled: Boolean
         get() = preferences.getBoolean("enabled", true)
         set(value) { preferences.edit().putBoolean("enabled", value).apply() }
-    fun pairing(): MicPairing? = runCatching { MicPairing.parse(pairFile.readText()) }.getOrNull()
-    fun configure(code: String) {
-        MicPairing.parse(code)
-        pairFile.writeText(code.trim())
-        enabled = true
-    }
-    private class Session(val key: (Int) -> Unit, val connected: () -> Boolean) {
+
+    private class Session(val service: CodexMicroService, val key: (Int) -> Unit, val limit: Int) {
+        val id = SecureRandom().nextInt()
+        val acknowledgements = LinkedBlockingQueue<Int>()
         @Volatile var held = true
         @Volatile var cancelled = false
-        @Volatile var socket: Socket? = null
+        @Volatile var failed = false
         @Volatile var recorder: AudioRecord? = null
-        var down = false // main thread only
+        var down = false // Main thread only
     }
-    private var active: Session? = null // main thread only
-    fun press(key: (Int) -> Unit, connected: () -> Boolean) {
+    private var active: Session? = null
+    fun press(service: CodexMicroService, key: (Int) -> Unit) {
         if (active != null) return
-        val pair = pairing()
-        if (pair == null) { status("pair"); return }
+        if (!service.state.value.isConnected || service.micPayloadLimit < 120) { status("pair"); return }
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             status("permission"); return
         }
-        val session = Session(key, connected)
-        active = session
+        val s = Session(service, key, service.micPayloadLimit)
+        active = s
+        service.micAckListener = { value ->
+            if (value.size == 5 && MicPackets.session(value) == s.id) s.acknowledgements.offer(value[0].toInt())
+        }
+        service.micFailureListener = {
+            s.failed = true
+            s.cancelled = true
+            s.held = false
+            runCatching { s.recorder?.stop() }
+            if (s.down) { s.key(0); s.down = false }
+        }
         status("connecting")
-        Thread({ run(session, pair) }, "phone-mic").start()
+        Thread({ run(s) }, "ble-microphone").start()
     }
+
     fun release() {
         val s = active ?: return
         s.held = false
         runCatching { s.recorder?.stop() }
-        // Normally the worker drains the last frame; a blocked socket must not keep a session alive.
-        main.postDelayed({ if (active == s) cancel() }, 3500)
+        main.postDelayed({ if (active === s) cancel() }, 4000)
     }
+
     fun cancel() {
         val s = active ?: return
         s.held = false
         s.cancelled = true
-        runCatching { s.socket?.close() }
         runCatching { s.recorder?.stop() }
+        s.service.clearMicQueue()
         if (s.down) { s.key(0); s.down = false }
     }
-    fun pair(receiver: AudioReceiver, nonce: String) {
-        Socket().use { raw ->
-            raw.connect(InetSocketAddress(receiver.host, 58328), 2500)
-            raw.soTimeout = 45_000
-            pinnedSocket(raw, receiver.host, receiver.fingerprint).use { ssl ->
-                val out = DataOutputStream(ssl.outputStream)
-                val input = DataInputStream(ssl.inputStream)
-                out.write("CM2 PAIR!\n".toByteArray(Charsets.US_ASCII))
-                out.write(nonce.toByteArray(Charsets.US_ASCII))
-                out.flush()
-                check(input.readUnsignedByte() == 3) { "Pairing denied" }
-                val secret = ByteArray(64)
-                input.readFully(secret)
-                configure("CM2|${receiver.host}|${receiver.fingerprint}|${String(secret, Charsets.US_ASCII)}")
+
+    private fun enqueue(s: Session, packet: ByteArray, allowCancelled: Boolean = false): Boolean {
+        val deadline = SystemClock.elapsedRealtime() + 700L
+        do {
+            if (!allowCancelled && s.cancelled || !s.service.state.value.isConnected) return false
+            val accepted = AtomicBoolean(false)
+            val latch = CountDownLatch(1)
+            main.post {
+                try {
+                    if (active === s && (allowCancelled || !s.cancelled)) accepted.set(s.service.enqueueMic(packet))
+                } finally { latch.countDown() }
             }
+            if (!latch.await(300, TimeUnit.MILLISECONDS)) return false
+            if (accepted.get()) return true
+            Thread.sleep(10)
+        } while (SystemClock.elapsedRealtime() < deadline)
+        return false
+    }
+
+    private fun awaitAck(s: Session, expected: Int, timeout: Long): Boolean {
+        val deadline = SystemClock.elapsedRealtime() + timeout
+        while (!s.cancelled && SystemClock.elapsedRealtime() < deadline) {
+            val result = s.acknowledgements.poll(50, TimeUnit.MILLISECONDS)
+            if (result == expected) return true
+            if (result == MicPackets.CANCEL) return false
         }
+        return false
     }
 
-    private fun pinnedSocket(raw: Socket, host: String, fingerprint: String): SSLSocket {
-        val trust = object : X509TrustManager {
-                override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
-                override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String) =
-                    throw java.security.cert.CertificateException("Not a client trust store")
-                override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) {
-                    if (chain.isEmpty()) throw java.security.cert.CertificateException("No server certificate")
-                    val digest = MessageDigest.getInstance("SHA-256").digest(chain[0].encoded)
-                        .joinToString("") { "%02x".format(it.toInt() and 255) }
-                    if (digest != fingerprint) throw java.security.cert.CertificateException("Pairing fingerprint mismatch")
-                    chain[0].checkValidity()
-                }
-            }
-            val sslContext = SSLContext.getInstance("TLS").apply { init(null, arrayOf(trust), null) }
-            val ssl = sslContext.socketFactory.createSocket(raw, host, 58328, true) as SSLSocket
-            ssl.enabledProtocols = ssl.supportedProtocols.filter { it == "TLSv1.2" || it == "TLSv1.3" }.toTypedArray()
-            ssl.startHandshake()
-            return ssl
-    }
-
-    private fun run(s: Session, pair: MicPairing) {
+    private fun run(s: Session) {
         var recorder: AudioRecord? = null
+        var codec: MediaCodec? = null
+        var complete = false
+        var started = false
         var result = "idle"
         try {
-            var target = pair
-            var raw = Socket()
-            s.socket = raw
-            if (s.cancelled || !s.held) return
-            try {
-                raw.connect(InetSocketAddress(target.host, 58328), 1200)
-            } catch (_: java.io.IOException) {
-                raw.close()
-                if (s.cancelled || !s.held) return
-                val match = ReceiverDiscovery.scan().firstOrNull { it.fingerprint == pair.fingerprint }
-                    ?: error("Paired receiver not found")
-                if (s.cancelled || !s.held) return
-                target = pair.copy(host = match.host)
-                raw = Socket()
-                s.socket = raw
-                raw.connect(InetSocketAddress(target.host, 58328), 2000)
-            }
-            raw.soTimeout = 3000
-            raw.tcpNoDelay = true
-            val ssl = pinnedSocket(raw, target.host, target.fingerprint)
-            if (target.host != pair.host) configure("CM2|${target.host}|${target.fingerprint}|${target.token}")
-            s.socket = ssl
-            val output = DataOutputStream(ssl.outputStream)
-            val input = DataInputStream(ssl.inputStream)
-            output.write("CM2 AUDIO\n".toByteArray(Charsets.US_ASCII))
-            output.write(pair.token.toByteArray(Charsets.US_ASCII))
-            output.flush()
-            check(input.readUnsignedByte() == 1) { "Receiver not ready" }
-            if (!s.held || s.cancelled) return
             val minimum = AudioRecord.getMinBufferSize(48000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
             check(minimum > 0)
             recorder = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, 48000,
-                AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(minimum, 3840))
+                AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(minimum, 7680))
             check(recorder.state == AudioRecord.STATE_INITIALIZED)
-            // Start native Codex PTT only once the authenticated receiver can play audio.
+            codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_OPUS)
+            val encoder = codec!!
+            encoder.configure(MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_OPUS, 48000, 1).apply {
+                setInteger(MediaFormat.KEY_BIT_RATE, 16000)
+                setInteger(MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
+                setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 1920)
+            }, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            encoder.start()
+            if (!s.held || s.cancelled) return
+            check(enqueue(s, MicPackets.packet(MicPackets.START, s.id)))
+            started = true
+            check(awaitAck(s, MicPackets.START, 1800)) { "Receiver not ready" }
+            if (!s.held || s.cancelled) return
             val latch = CountDownLatch(1)
             main.post {
-                if (active == s && s.held && !s.cancelled && s.connected()) {
-                    s.key(1)
-                    s.down = true
-                    status("connecting")
-                } else s.cancelled = true
-                latch.countDown()
+                try {
+                    if (active === s && s.held && !s.cancelled && s.service.state.value.isConnected) {
+                        s.key(1); s.down = true
+                    } else s.cancelled = true
+                } finally { latch.countDown() }
             }
-            if (!latch.await(1, TimeUnit.SECONDS)) { s.cancelled = true; error("UI not ready") }
-            if (s.cancelled || !s.held) return
-            recorder.startRecording()
-            s.recorder = recorder
+            check(latch.await(800, TimeUnit.MILLISECONDS))
+            if (!s.held || s.cancelled) return
+            recorder.startRecording(); s.recorder = recorder
             check(recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING)
-            if (s.cancelled || !s.held) return
-            main.post { if (active == s && s.held && !s.cancelled) status("recording") }
-            val data = ByteArray(1920) // 20 ms, 48 kHz, mono PCM16 little endian
-            val start = android.os.SystemClock.elapsedRealtime()
-            while (s.held && !s.cancelled && s.connected() && android.os.SystemClock.elapsedRealtime() - start < 120_000L) {
-                val n = recorder.read(data, 0, data.size)
-                if (n <= 0) { if (!s.held || s.cancelled) break else error("Audio read failed") }
+            main.post { if (active === s && s.held && !s.cancelled) status("recording") }
+            var sequence = 0
+            val pending = mutableListOf<ByteArray>()
+            var pendingSize = MicPackets.HEADER
+            fun flush() {
+                if (pending.isEmpty()) return
+                check(enqueue(s, MicPackets.packet(MicPackets.DATA, s.id, sequence, pending))) { "BLE audio backpressure timeout" }
+                sequence++
+                pending.clear()
+                pendingSize = MicPackets.HEADER
+            }
+            fun append(frame: ByteArray) {
+                check(frame.size + MicPackets.HEADER + 2 <= s.limit) { "Opus frame exceeds link capacity" }
+                if (pendingSize + frame.size + 2 > s.limit) flush()
+                pending.add(frame)
+                pendingSize += frame.size + 2
+                if (pending.size == 4) flush()
+            }
+            val info = MediaCodec.BufferInfo()
+            var eosSeen = false
+            fun drain(waitUs: Long): Boolean {
+                while (!s.cancelled) {
+                    val index = encoder.dequeueOutputBuffer(info, waitUs)
+                    if (index == MediaCodec.INFO_TRY_AGAIN_LATER) return false
+                    if (index < 0) continue
+                    val eos = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
+                    try {
+                        if (info.size > 0 && info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0) {
+                            val output = requireNotNull(encoder.getOutputBuffer(index))
+                            output.position(info.offset)
+                            output.limit(info.offset + info.size)
+                            append(ByteArray(info.size).also { output.get(it) })
+                        }
+                    } finally { encoder.releaseOutputBuffer(index, false) }
+                    if (eos) { eosSeen = true; return true }
+                }
+                return false
+            }
+            val pcm = ByteArray(1920)
+            var pts = 0L
+            fun submit(count: Int, flags: Int) {
+                val deadline = SystemClock.elapsedRealtime() + 900
+                while (!s.cancelled && SystemClock.elapsedRealtime() < deadline) {
+                    val index = encoder.dequeueInputBuffer(10000)
+                    if (index >= 0) {
+                        requireNotNull(encoder.getInputBuffer(index)).apply { clear(); if (count > 0) put(pcm, 0, count) }
+                        encoder.queueInputBuffer(index, 0, count, pts, flags)
+                        if (count > 0) pts += 20_000L
+                        drain(0)
+                        return
+                    }
+                    drain(0)
+                }
+                error("Opus encoder input unavailable")
+            }
+            val limit = SystemClock.elapsedRealtime() + 120_000
+            while (s.held && !s.cancelled && s.service.state.value.isConnected && SystemClock.elapsedRealtime() < limit) {
+                var count = 0
+                while (count < pcm.size && s.held && !s.cancelled) {
+                    val n = recorder.read(pcm, count, pcm.size - count)
+                    if (n <= 0) { if (!s.held || s.cancelled) break else error("Microphone read failed") }
+                    count += n
+                }
                 if (s.cancelled) break
-                output.writeInt(n)
-                output.write(data, 0, n)
-                output.flush()
+                if (count > 0) {
+                    if (count < pcm.size) pcm.fill(0, count)
+                    submit(pcm.size, 0)
+                }
             }
-            runCatching { recorder?.stop() }
-            if (!s.cancelled && s.connected()) {
-                output.writeInt(0)
-                output.flush()
-                check(input.readUnsignedByte() == 2) { "Audio drain failed" }
+            runCatching { recorder.stop() }
+            if (!s.cancelled && s.service.state.value.isConnected) {
+                submit(0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                val deadline = SystemClock.elapsedRealtime() + 1000
+                while (!eosSeen && SystemClock.elapsedRealtime() < deadline && !s.cancelled) drain(10000)
+                check(eosSeen) { "Opus encoder did not finish" }
+                flush()
+                check(enqueue(s, MicPackets.packet(MicPackets.END, s.id, sequence)))
+                check(awaitAck(s, MicPackets.END, 3000)) { "Receiver did not drain" }
+                complete = true
             }
-        } catch (_: Exception) {
-            if (!s.cancelled) result = "error"
+        } catch (e: Exception) {
+            if (!s.cancelled || s.failed) { result = "error"; Log.w("PhoneMic", "BLE audio failed: ${e.javaClass.simpleName}: ${e.message}") }
         } finally {
             s.recorder = null
             runCatching { recorder?.release() }
-            runCatching { s.socket?.close() }
+            runCatching { codec?.stop() }; runCatching { codec?.release() }
+            if (started && !complete) {
+                val cleared = CountDownLatch(1)
+                main.post { if (active === s) s.service.clearMicQueue(); cleared.countDown() }
+                runCatching {
+                    cleared.await(300, TimeUnit.MILLISECONDS)
+                    enqueue(s, MicPackets.packet(MicPackets.CANCEL, s.id), allowCancelled = true)
+                }
+            }
             main.post {
-                if (active == s) {
+                if (active === s) {
                     if (s.down) s.key(0)
                     s.down = false
+                    s.service.micAckListener = null
+                    s.service.micFailureListener = null
                     active = null
-                    status(if (s.cancelled) "idle" else result)
+                    status(if (s.failed) "error" else if (s.cancelled) "idle" else result)
                 }
             }
         }

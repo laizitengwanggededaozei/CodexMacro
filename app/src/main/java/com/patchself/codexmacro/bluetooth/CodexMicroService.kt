@@ -82,24 +82,23 @@ class CodexMicroService : Service() {
     private var inputReport: BluetoothGattCharacteristic? = null
     private var outputReport: BluetoothGattCharacteristic? = null
     private var batteryLevel: BluetoothGattCharacteristic? = null
-    private var throughputProbe: BluetoothGattCharacteristic? = null
-    private var throughputEnabled = false
-    private var throughputGeneration = 0
+    private var micNotify: BluetoothGattCharacteristic? = null
+    private var micCommand: BluetoothGattCharacteristic? = null
+    private var micSubscribed = false
+    var micPayloadLimit = 0
+        private set
+    var micAckListener: ((ByteArray) -> Unit)? = null
+    var micFailureListener: (() -> Unit)? = null
+    private var micGeneration = 0
     private data class QueuedGattNotification(
         val device: BluetoothDevice,
         val characteristic: BluetoothGattCharacteristic,
         val value: ByteArray,
-        val probeGeneration: Int? = null,
-        val summary: Boolean = false,
+        val audioGeneration: Int? = null,
     )
     private val controlNotifications = ArrayDeque<QueuedGattNotification>()
-    private val probeNotifications = ArrayDeque<QueuedGattNotification>()
+    private val audioNotifications = ArrayDeque<QueuedGattNotification>()
     private var notificationInFlight: QueuedGattNotification? = null
-    private var probeFinishing = false
-    private var probeDropped = 0
-    private var probeRejected = 0
-    private var probeFailed = 0
-    private var probeHighWater = 0
     private var keyboardNotificationsEnabled = false
     private var inputNotificationsEnabled = false
     private var batteryNotificationsEnabled = false
@@ -188,7 +187,7 @@ class CodexMicroService : Service() {
                 notificationInFlight = null
                 if (status != BluetoothGatt.GATT_SUCCESS) {
                     traceLink("notification completion failed status=$status")
-                    if (current.probeGeneration == throughputGeneration && !current.summary) probeFailed++
+                    if (current.audioGeneration == micGeneration) micFailureListener?.invoke()
                 }
                 pumpNotifications()
             }
@@ -215,6 +214,21 @@ class CodexMicroService : Service() {
             offset: Int,
             value: ByteArray,
         ) {
+            if (characteristic === micCommand) {
+                val valid = device.address == connectedDevice?.address &&
+                    device.bondState == BluetoothDevice.BOND_BONDED && !preparedWrite && offset == 0 &&
+                    ((value.size == 7 && value[0] == 0.toByte()) ||
+                        (value.size == 5 && value[0].toInt() in listOf(1, 3, 4)))
+                if (responseNeeded) gattServer?.sendResponse(device, requestId,
+                    if (valid) BluetoothGatt.GATT_SUCCESS else BluetoothGatt.GATT_REQUEST_NOT_SUPPORTED, 0, null)
+                if (valid) handler.post {
+                    if (device.address != connectedDevice?.address || !micSubscribed) return@post
+                    if (value[0] == 0.toByte()) {
+                        micPayloadLimit = ((value[5].toInt() and 255) or ((value[6].toInt() and 255) shl 8)).coerceIn(0, 512)
+                    } else micAckListener?.invoke(value.copyOf())
+                }
+                return
+            }
             if (characteristic === outputReport) {
                 if (!codexSessionActive || preparedWrite) {
                     traceLink("host output bytes=${value.size} prepared=$preparedWrite offset=$offset")
@@ -256,7 +270,7 @@ class CodexMicroService : Service() {
                     } else {
                         BluetoothGattDescriptor.DISABLE_NOTIFICATION_VALUE
                     }
-                    throughputProbe -> if (throughputEnabled) {
+                    micNotify -> if (micSubscribed) {
                         BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
                     } else {
                         BluetoothGattDescriptor.DISABLE_NOTIFICATION_VALUE
@@ -284,14 +298,21 @@ class CodexMicroService : Service() {
         ) {
             if (descriptor.uuid == clientConfigUuid && offset == 0 && !preparedWrite) {
                 val enabled = value.contentEquals(BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)
-                if (descriptor.characteristic === throughputProbe) {
+                if (descriptor.characteristic === micNotify) {
                     if (device.address != connectedDevice?.address || device.bondState != BluetoothDevice.BOND_BONDED) {
                         if (responseNeeded) gattServer?.sendResponse(device, requestId, BluetoothGatt.GATT_INSUFFICIENT_AUTHENTICATION, 0, null)
                         return
                     }
                     descriptor.value = value
                     if (responseNeeded) gattServer?.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, 0, null)
-                    handler.post { if (enabled) startThroughputProbe(device) else stopThroughputProbe() }
+                    handler.post {
+                        if (device.address != connectedDevice?.address) return@post
+                        if (!enabled) resetMicLink()
+                        else {
+                            if (micSubscribed) resetMicLink()
+                            micSubscribed = true
+                        }
+                    }
                     return
                 }
                 val report = when (descriptor.characteristic) {
@@ -615,19 +636,23 @@ class CodexMicroService : Service() {
             )
         }
         battery.addCharacteristic(batteryLevel)
-        val probe = BluetoothGattService(java.util.UUID.fromString("9e6d01a0-b42b-47f4-b688-214b513a1000"), BluetoothGattService.SERVICE_TYPE_PRIMARY)
-        throughputProbe = BluetoothGattCharacteristic(
-            java.util.UUID.fromString("9e6d01a0-b42b-47f4-b688-214b513a1001"),
+        val audio = BluetoothGattService(UUID.fromString("9e6d01b0-b42b-47f4-b688-214b513a1000"), BluetoothGattService.SERVICE_TYPE_PRIMARY)
+        micNotify = BluetoothGattCharacteristic(
+            UUID.fromString("9e6d01b0-b42b-47f4-b688-214b513a1001"),
             BluetoothGattCharacteristic.PROPERTY_NOTIFY,
             BluetoothGattCharacteristic.PERMISSION_READ_ENCRYPTED,
         ).apply {
-            addDescriptor(BluetoothGattDescriptor(
-                clientConfigUuid,
-                BluetoothGattDescriptor.PERMISSION_READ_ENCRYPTED or BluetoothGattDescriptor.PERMISSION_WRITE_ENCRYPTED,
-            ))
+            addDescriptor(BluetoothGattDescriptor(clientConfigUuid,
+                BluetoothGattDescriptor.PERMISSION_READ_ENCRYPTED or BluetoothGattDescriptor.PERMISSION_WRITE_ENCRYPTED))
         }
-        probe.addCharacteristic(throughputProbe)
-        return listOf(deviceInfo, hid, battery, probe)
+        micCommand = BluetoothGattCharacteristic(
+            UUID.fromString("9e6d01b0-b42b-47f4-b688-214b513a1002"),
+            BluetoothGattCharacteristic.PROPERTY_WRITE,
+            BluetoothGattCharacteristic.PERMISSION_WRITE_ENCRYPTED,
+        )
+        audio.addCharacteristic(micNotify)
+        audio.addCharacteristic(micCommand)
+        return listOf(deviceInfo, hid, battery, audio)
     }
 
     private fun addNextService() {
@@ -668,7 +693,7 @@ class CodexMicroService : Service() {
 
     private fun onHostConnected(device: BluetoothDevice) {
         resetNotifications()
-        stopThroughputProbe()
+        resetMicLink()
         connectedDevice = device
         codexSessionActive = false
         preparedOutput.reset()
@@ -682,7 +707,7 @@ class CodexMicroService : Service() {
 
     private fun onHostDisconnected(device: BluetoothDevice) {
         if (connectedDevice?.address != device.address) return
-        stopThroughputProbe()
+        resetMicLink()
         resetNotifications()
         connectedDevice = null
         keyboardNotificationsEnabled = false
@@ -811,77 +836,58 @@ class CodexMicroService : Service() {
         handler.postDelayed(::sendNextReport, reportDelayMs)
     }
 
-    // Finite synthetic experiment: 250 x 120-byte packets at 40ms, no microphone.
-    private fun stopThroughputProbe() {
-        throughputEnabled = false
-        throughputGeneration++
-        probeFinishing = false
-        probeNotifications.clear()
+    // Called on the main thread. A full queue is backpressure, not a dropped audio frame.
+    fun enqueueMic(value: ByteArray): Boolean {
+        val device = connectedDevice ?: return false
+        val characteristic = micNotify ?: return false
+        if (!micSubscribed || micPayloadLimit < value.size || !state.value.isConnected ||
+            device.bondState != BluetoothDevice.BOND_BONDED || audioNotifications.size >= 4) return false
+        audioNotifications.addLast(QueuedGattNotification(device, characteristic, value.copyOf(), micGeneration))
+        pumpNotifications()
+        return true
     }
 
-    private fun startThroughputProbe(device: BluetoothDevice) {
-        if (!_state.value.isConnected || device.address != connectedDevice?.address) return
-        stopThroughputProbe()
-        throughputEnabled = true
-        val generation = throughputGeneration
-        probeDropped = 0
-        probeRejected = 0
-        probeFailed = 0
-        probeHighWater = 0
-        val start = android.os.SystemClock.uptimeMillis() + 250L
-        var seq = 0
-        fun tick() {
-            if (!throughputEnabled || generation != throughputGeneration || device.address != connectedDevice?.address) return
-            if (seq >= 250) {
-                probeFinishing = true
-                pumpNotifications()
-                return
-            }
-            val characteristic = throughputProbe ?: return
-            if (probeNotifications.size >= 4) {
-                probeDropped++
-            } else {
-                val payload = ByteArray(120) { 0x5A.toByte() }
-                java.nio.ByteBuffer.wrap(payload).order(java.nio.ByteOrder.LITTLE_ENDIAN).putInt(seq)
-                probeNotifications.addLast(QueuedGattNotification(device, characteristic, payload, generation))
-                probeHighWater = maxOf(probeHighWater, probeNotifications.size)
-                pumpNotifications()
-            }
-            seq++
-            handler.postAtTime({ tick() }, start + seq * 40L)
-        }
-        handler.postAtTime({ tick() }, start)
+    fun clearMicQueue() {
+        audioNotifications.clear()
+    }
+
+    private fun resetMicLink() {
+        micSubscribed = false
+        micPayloadLimit = 0
+        micGeneration++
+        audioNotifications.clear()
+        micFailureListener?.invoke()
     }
 
     private fun resetNotifications() {
         controlNotifications.clear()
-        probeNotifications.clear()
+        audioNotifications.clear()
         notificationInFlight = null
     }
 
-    // One in-flight GATT notification; control traffic precedes probe data.
+    // Shared Android GATT server: control messages take precedence over audio.
     private fun pumpNotifications() {
         if (notificationInFlight != null) return
         while (true) {
             val next = controlNotifications.pollFirst() ?: run {
-                if (!throughputEnabled || sendingReports || pendingReports.isNotEmpty() || pendingJoystickJson != null) return
-                probeNotifications.pollFirst() ?: run {
-                    if (!probeFinishing) return
-                    probeFinishing = false
-                    val device = connectedDevice ?: return
-                    val characteristic = throughputProbe ?: return
-                    val summary = ByteArray(120)
-                    java.nio.ByteBuffer.wrap(summary).order(java.nio.ByteOrder.LITTLE_ENDIAN)
-                        .putInt(-1).putInt(probeDropped).putInt(probeRejected).putInt(probeFailed).putInt(probeHighWater)
-                    QueuedGattNotification(device, characteristic, summary, throughputGeneration, summary = true)
-                }
+                if (!micSubscribed || sendingReports || pendingReports.isNotEmpty() || pendingJoystickJson != null) return
+                audioNotifications.pollFirst() ?: return
             }
             if (next.device.address != connectedDevice?.address) continue
-            if (next.probeGeneration != null && next.probeGeneration != throughputGeneration) continue
+            if (next.audioGeneration != null && next.audioGeneration != micGeneration) continue
             notificationInFlight = next
-            if (sendNotificationNow(next)) return
+            if (sendNotificationNow(next)) {
+                handler.postDelayed({
+                    if (notificationInFlight === next) {
+                        traceLink("notification completion timeout")
+                        resetMicLink()
+                        gattServer?.cancelConnection(next.device)
+                    }
+                }, 2000L)
+                return
+            }
             notificationInFlight = null
-            if (next.probeGeneration == throughputGeneration && !next.summary) probeRejected++
+            if (next.audioGeneration == micGeneration) micFailureListener?.invoke()
         }
     }
 
@@ -993,9 +999,10 @@ class CodexMicroService : Service() {
     ).apply { this.value = value }
 
     private fun stopTransport() {
-        stopThroughputProbe()
+        resetMicLink()
         resetNotifications()
-        throughputProbe = null
+        micNotify = null
+        micCommand = null
         handler.removeCallbacksAndMessages(null)
         stopAdvertising()
         connectedDevice?.let { gattServer?.cancelConnection(it) }

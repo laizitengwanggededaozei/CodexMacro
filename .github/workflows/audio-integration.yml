@@ -1,5 +1,7 @@
 name: Audio integration
 on:
+  push:
+    branches: [ble-throughput-probe]
   pull_request:
     branches: [windows-support]
   workflow_dispatch:
@@ -21,7 +23,7 @@ jobs:
       - run: ./gradlew -Pandroid.builder.sdkDownload=true :app:testDebugUnitTest :app:assembleDebug
       - uses: actions/upload-artifact@v4
         with:
-          name: CodexMacro-v2-android
+          name: CodexMacro-v3-BLE-android
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
   windows:
@@ -35,6 +37,6 @@ jobs:
       - run: dotnet publish receiver/CodexMacro.Receiver.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=None -o publish
       - uses: actions/upload-artifact@v4
         with:
-          name: CodexMacro-v2-receiver-win-x64
+          name: CodexMacro-v3-BLE-receiver-win-x64
           path: publish/CodexMacro.Receiver.exe
           if-no-files-found: error
