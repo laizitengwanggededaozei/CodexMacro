@@ -101,6 +101,7 @@ internal static class CableInstaller
         // Windows trust policy verifies the Authenticode signature, not merely the
         // presence of an embedded certificate. Require the reviewed vendor signer.
         const string script = "$ErrorActionPreference='Stop'; " +
+            "Import-Module (Join-Path $PSHOME 'Modules\\Microsoft.PowerShell.Security\\Microsoft.PowerShell.Security.psd1') -ErrorAction Stop; " +
             "$s=Get-AuthenticodeSignature -LiteralPath $env:CODEXMACRO_VBCABLE_SETUP; " +
             "$name=if ($null -ne $s.SignerCertificate) { $s.SignerCertificate.GetNameInfo([System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName,$false) }; " +
             "Write-Output ('Status={0}; Publisher={1}; Message={2}' -f $s.Status,$name,$s.StatusMessage); " +
@@ -117,6 +118,10 @@ internal static class CableInstaller
         start.ArgumentList.Add("-NonInteractive");
         start.ArgumentList.Add("-EncodedCommand");
         start.ArgumentList.Add(Convert.ToBase64String(System.Text.Encoding.Unicode.GetBytes(script)));
+        // Do not let a PowerShell 7 caller or user module path redirect Windows
+        // PowerShell 5.1 to a module built for another runtime.
+        start.Environment["PSModulePath"] = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System),
+            @"WindowsPowerShell\v1.0\Modules");
         start.Environment["CODEXMACRO_VBCABLE_SETUP"] = path;
         using var process = Process.Start(start) ?? throw new IOException("无法验证驱动签名。");
         var output = process.StandardOutput.ReadToEndAsync();
