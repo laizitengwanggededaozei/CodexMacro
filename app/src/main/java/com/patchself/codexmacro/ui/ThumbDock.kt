@@ -132,7 +132,8 @@ internal fun ThumbDock(
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap)) {
             val tabHint = stringResource(if (keyboard) R.string.thumb_tab_hint else R.string.thumb_tab_unavailable)
-            DockKey("Tab · $tabHint", keyboard, Modifier.weight(1f).height(54.dp),
+            val tabDescription = stringResource(if (keyboard) R.string.thumb_tab_description else R.string.thumb_tab_unavailable)
+            DockKey("Tab · $tabDescription", keyboard, Modifier.weight(1f).height(54.dp),
                 onTap = { ThumbDeckInput.tab(callbacks.onShortcut) }) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text("Tab", color = Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)

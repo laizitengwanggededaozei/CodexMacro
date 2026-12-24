@@ -10,9 +10,10 @@
     <string name="thumb_direction_up">向上</string>
     <string name="thumb_direction_down">向下</string>
     <string name="thumb_direction_right">向右</string>
-    <string name="thumb_tab_hint">采纳预测 · 不发送</string>
+    <string name="thumb_tab_hint">遵循主机键盘行为</string>
     <string name="thumb_tab_unavailable">键盘未就绪</string>
     <string name="thumb_desktop_mapping">桌面映射</string>
     <string name="thumb_mic_hint">按住说话 · 松手停止</string>
     <string name="thumb_hold_hint">按下 · 松开</string>
+    <string name="thumb_tab_description">聊天输入框聚焦且有灰字预测时采纳；其他界面遵循主机键盘行为。</string>
 </resources>

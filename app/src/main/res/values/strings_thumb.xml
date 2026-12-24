@@ -10,9 +10,10 @@
     <string name="thumb_direction_up">Up</string>
     <string name="thumb_direction_down">Down</string>
     <string name="thumb_direction_right">Right</string>
-    <string name="thumb_tab_hint">Accept suggestion · no send</string>
+    <string name="thumb_tab_hint">Host keyboard action</string>
     <string name="thumb_tab_unavailable">Keyboard unavailable</string>
     <string name="thumb_desktop_mapping">Desktop mapping</string>
     <string name="thumb_mic_hint">Hold to talk · release to stop</string>
     <string name="thumb_hold_hint">Press and release</string>
+    <string name="thumb_tab_description">Accept a prediction only when the Codex chat composer is focused and a prediction is visible; otherwise follows the host keyboard behavior.</string>
 </resources>
