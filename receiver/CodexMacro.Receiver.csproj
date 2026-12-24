@@ -7,5 +7,5 @@
     <Nullable>enable</Nullable>
     <AssemblyName>CodexMacro.Receiver</AssemblyName>
   </PropertyGroup>
-  <ItemGroup><PackageReference Include="NAudio.WinMM" Version="2.2.1" /></ItemGroup>
+  <ItemGroup><PackageReference Include="NAudio.WinForms" Version="2.2.1" /></ItemGroup>
 </Project>
