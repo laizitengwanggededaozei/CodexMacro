@@ -2,12 +2,17 @@ package com.patchself.codexmacro.ui
 
 import com.patchself.codexmacro.bluetooth.CustomKeyBinding
 import com.patchself.codexmacro.bluetooth.KeyboardKey
+import com.patchself.codexmacro.protocol.ControllerState
 
 /**
  * The touch layout changes geometry, not the hardware protocol. Keep its command
  * slots in the same order as the original board (ACT11 is not a command key).
  */
 internal object ThumbDeckInput {
+    // Same local layer gate as the legacy board, even before vendor readiness.
+    fun canCycleLayer(state: ControllerState): Boolean =
+        state.isRunning && state.readiness.bluetoothLinked
+
     val commandIds = listOf("ACT06", "ACT07", "ACT08", "ACT09", "ACT10", "ACT12")
 
     fun agent(index: Int, pressed: Boolean, emit: (String, Int, Int?) -> Unit) {

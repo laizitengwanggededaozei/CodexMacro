@@ -2,10 +2,24 @@ package com.patchself.codexmacro.ui
 
 import com.patchself.codexmacro.bluetooth.CustomKeyBinding
 import com.patchself.codexmacro.bluetooth.KeyboardKey
+import com.patchself.codexmacro.protocol.ControllerPhase
+import com.patchself.codexmacro.protocol.ControllerReadiness
+import com.patchself.codexmacro.protocol.ControllerState
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Assert.assertFalse
 import org.junit.Test
 
 class ThumbDeckInputTest {
+    @Test
+    fun keyboardOnlyLinkCanCycleToCustomLayerBeforeVendorHandshake() {
+        assertTrue(ThumbDeckInput.canCycleLayer(ControllerState(
+            phase = ControllerPhase.ADVERTISING,
+            readiness = ControllerReadiness(bluetoothLinked = true, keyboardReady = true),
+        )))
+        assertFalse(ThumbDeckInput.canCycleLayer(ControllerState()))
+    }
+
     @Test
     fun sixAgentSlotsKeepTheirNativeIdsAndIndices() {
         val events = mutableListOf<Triple<String, Int, Int?>>()

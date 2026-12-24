@@ -72,7 +72,7 @@ internal fun ThumbDock(
                 Text(stringResource(R.string.layer_codex_title), color = Ink, fontWeight = FontWeight.SemiBold,
                     fontSize = 15.sp, modifier = Modifier.weight(1f))
                 val next = stringResource(R.string.thumb_next_layer)
-                DockKey(next, state.isConnected, Modifier.height(48.dp).widthIn(min = 98.dp), onTap = callbacks.onCycleLayer) {
+                DockKey(next, ThumbDeckInput.canCycleLayer(state), Modifier.height(48.dp).widthIn(min = 98.dp), onTap = callbacks.onCycleLayer) {
                     Text(next, color = Ink, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 10.dp))
                 }
             }
