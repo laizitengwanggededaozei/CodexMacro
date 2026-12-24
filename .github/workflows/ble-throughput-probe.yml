@@ -2,6 +2,7 @@ name: BLE throughput probe
 on:
   push:
     branches: [ble-throughput-probe]
+    paths: ['app/**', 'gradle/**', 'build.gradle.kts', 'settings.gradle.kts']
 permissions:
   contents: read
 jobs:
