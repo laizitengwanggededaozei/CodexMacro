@@ -30,17 +30,31 @@ internal sealed class ReceiverForm : Form
     private readonly CancellationTokenSource shutdown = new();
     private readonly NotifyIcon tray;
     private readonly Receiver server;
+    private readonly System.Windows.Forms.Timer driverCheck = new() { Interval = 5000 };
+    private readonly Panel driverSetup = new() { AutoSize = true, Visible = false };
 
     public ReceiverForm()
     {
         Text = "CodexMacro 音频接收器";
-        ClientSize = new Size(400, 144);
+        ClientSize = new Size(420, 164);
         var panel = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = new Padding(18) };
         Controls.Add(panel);
         panel.Controls.Add(new Label { AutoSize = true, Font = new Font(FontFamily.GenericSansSerif, 13, FontStyle.Bold), Text = Environment.MachineName });
         panel.Controls.Add(status);
         panel.Controls.Add(new Label { AutoSize = true, Text = "手机与电脑处于同一局域网。在手机按麦克风键连接。" });
         panel.Controls.Add(new Label { AutoSize = true, Text = "Windows 输入：CABLE Output (VB-Audio Virtual Cable)" });
+        var setup = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false };
+        setup.Controls.Add(new Label { AutoSize = true, Text = "未检测到 VB-CABLE。请先安装官方虚拟声卡。" });
+        var install = new Button { Text = "获取官方驱动", AutoSize = true };
+        install.Click += (_, _) => {
+            try {
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("https://vb-audio.com/Cable/") { UseShellExecute = true });
+                MessageBox.Show("在官网下载 Windows VB-CABLE，解压全部文件，以管理员身份运行 Setup。按安装程序要求重启；本程序会自动复查驱动。", "安装虚拟麦克风");
+            } catch { MessageBox.Show("无法打开浏览器，请访问 https://vb-audio.com/Cable/"); }
+        };
+        setup.Controls.Add(install);
+        driverSetup.Controls.Add(setup);
+        panel.Controls.Add(driverSetup);
         server = new Receiver(SetStatus, approval: ApprovePairing);
         var menu = new ContextMenuStrip();
         menu.Items.Add("打开", null, (_, _) => { Show(); WindowState = FormWindowState.Normal; Activate(); });
@@ -48,8 +62,23 @@ internal sealed class ReceiverForm : Form
         tray = new NotifyIcon { Icon = SystemIcons.Application, Text = "CodexMacro 音频接收器", Visible = true, ContextMenuStrip = menu };
         tray.DoubleClick += (_, _) => { Show(); WindowState = FormWindowState.Normal; Activate(); };
         Resize += (_, _) => { if (WindowState == FormWindowState.Minimized) Hide(); };
-        FormClosed += (_, _) => { shutdown.Cancel(); tray.Dispose(); };
-        Shown += (_, _) => _ = Task.Run(() => server.Run(shutdown.Token));
+        FormClosed += (_, _) => { driverCheck.Stop(); driverCheck.Dispose(); shutdown.Cancel(); tray.Dispose(); };
+        driverCheck.Tick += (_, _) => CheckDriver();
+        Shown += (_, _) => {
+            CheckDriver();
+            driverCheck.Start();
+            _ = Task.Run(() => server.Run(shutdown.Token));
+        };
+    }
+
+    private void CheckDriver()
+    {
+        bool present;
+        try { present = WaveSink.CableAvailable(); } catch { present = false; }
+        bool missing = !present;
+        if (driverSetup.Visible == missing) return;
+        driverSetup.Visible = missing;
+        ClientSize = new Size(420, missing ? 250 : 164);
     }
 
     private Task<bool> ApprovePairing(string code, CancellationToken stop)
@@ -240,13 +269,27 @@ internal sealed class WaveSink : IAudioSink
         try { wave.Init(buffer); wave.Play(); }
         catch { wave.Dispose(); throw; }
     }
+    private static int FindCableOutputDevice()
+    {
+        for (int i = 0; i < WaveOut.DeviceCount; i++)
+            if (WaveOut.GetCapabilities(i).ProductName.StartsWith("CABLE Input", StringComparison.OrdinalIgnoreCase))
+                return i;
+        return -1;
+    }
+    public static bool CableAvailable()
+    {
+        if (FindCableOutputDevice() < 0) return false;
+        for (int i = 0; i < WaveIn.DeviceCount; i++)
+            if (WaveIn.GetCapabilities(i).ProductName.StartsWith("CABLE Output", StringComparison.OrdinalIgnoreCase))
+                return true;
+        return false;
+    }
     public static IAudioSink? Open()
     {
         // Never output to physical speakers or alter system defaults.
-        for (int i = 0; i < WaveOut.DeviceCount; i++)
-            if (WaveOut.GetCapabilities(i).ProductName.StartsWith("CABLE Input", StringComparison.OrdinalIgnoreCase))
-                return new WaveSink(i);
-        return null;
+        if (!CableAvailable()) return null;
+        int device = FindCableOutputDevice();
+        return device >= 0 ? new WaveSink(device) : null;
     }
     public void Write(byte[] data, int count) => buffer.AddSamples(data, 0, count);
     public async Task Drain(CancellationToken stop)
