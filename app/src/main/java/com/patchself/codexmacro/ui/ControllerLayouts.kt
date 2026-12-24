@@ -1,5 +1,9 @@
 package com.patchself.codexmacro.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -41,8 +45,11 @@ internal fun PortraitController(
     settings: ControllerSettings,
     callbacks: ControllerCallbacks,
 ) {
+    val touchDeck = settings.activeLayer == 0
     Column(
-        modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 10.dp),
+        modifier = Modifier.fillMaxSize()
+            .then(if (touchDeck) Modifier.background(ThumbBackground) else Modifier)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         ControllerStatus(
@@ -53,9 +60,23 @@ internal fun PortraitController(
             onOpenBluetoothSettings = callbacks.onOpenBluetoothSettings,
             onOpenSettings = callbacks.onOpenSettings,
         )
-        Spacer(Modifier.weight(1f))
-        ControllerBoard(state, settings, callbacks, Modifier.fillMaxWidth().weight(12f))
-        ControllerMessage(state)
+        if (touchDeck) {
+            ControllerMessage(state)
+            BoxWithConstraints(
+                Modifier.fillMaxWidth().weight(1f),
+                contentAlignment = Alignment.BottomCenter,
+            ) {
+                val compact = maxHeight < 570.dp
+                ThumbDock(state, settings, callbacks, compact,
+                    Modifier.widthIn(max = 480.dp).fillMaxWidth()
+                        .verticalScroll(rememberScrollState(), reverseScrolling = true)
+                        .padding(bottom = 6.dp))
+            }
+        } else {
+            Spacer(Modifier.weight(1f))
+            ControllerBoard(state, settings, callbacks, Modifier.fillMaxWidth().weight(12f))
+            ControllerMessage(state)
+        }
     }
 }
 

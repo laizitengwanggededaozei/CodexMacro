@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="thumb_next_layer">下一层</string>
+    <string name="thumb_agent_label">智能体</string>
+    <string name="thumb_dial_left">左转</string>
+    <string name="thumb_dial_center">按下</string>
+    <string name="thumb_dial_right">右转</string>
+    <string name="thumb_direction_pad">方向板</string>
+    <string name="thumb_direction_left">向左</string>
+    <string name="thumb_direction_up">向上</string>
+    <string name="thumb_direction_down">向下</string>
+    <string name="thumb_direction_right">向右</string>
+    <string name="thumb_tab_hint">采纳预测 · 不发送</string>
+    <string name="thumb_tab_unavailable">键盘未就绪</string>
+    <string name="thumb_desktop_mapping">桌面映射</string>
+    <string name="thumb_mic_hint">按住说话 · 松手停止</string>
+    <string name="thumb_hold_hint">按下 · 松开</string>
+</resources>
