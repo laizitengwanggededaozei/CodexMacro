@@ -1,98 +1,40 @@
-# Codex Macro
+<div align="center">
+  <img src="docs/assets/codex-macro-mark.svg" width="88" alt="Codex Macro"/>
+  <h1>Codex Macro</h1>
+  <p><b>Your phone. Your Codex controls.</b></p>
+  <p>Tap to switch agents · Hold to talk · Keep building.</p>
+  <p>English · <a href="README.zh-CN.md">简体中文</a></p>
+  <p><a href="https://github.com/laizitengwanggededaozei/CodexMacro/releases/tag/v0.3.0-beta.1"><b>↓ Download Windows Beta</b></a> &nbsp;·&nbsp; <a href="https://github.com/Patchself/CodexMacro">Original project</a></p>
+</div>
 
-[简体中文](README.zh-CN.md)
+## A little controller for a big workflow
 
-Codex Macro is an experimental Android BLE controller compatible with the Codex Micro integration in ChatGPT Desktop for macOS. It presents the phone as a BLE HID-over-GATT peripheral and implements the vendor report protocol used by the reference Core2 firmware.
+Turn an Android phone into a companion for the **Codex Micro** integration in ChatGPT Desktop. No extra keypad needed.
 
-This project is unofficial and is not affiliated with or endorsed by OpenAI, Work Louder, Google, or Apple. The compatibility protocol is undocumented and may stop working after a ChatGPT Desktop update.
+- **Six agent keys:** switch between sessions and see their status at a glance.
+- **Quick actions:** approve, decline, fork, and send from the familiar controller layout.
+- **Push to talk:** use your phone's built-in microphone over the same Bluetooth connection (Windows beta).
+- **One pairing:** no separate Wi-Fi connection, IP address, or audio pairing code.
 
-## Screenshot
+## Try it
 
-![Codex Macro connected to ChatGPT Desktop](docs/assets/codex-macro-connected.png)
+1. Download the [Android APK and Windows receiver](https://github.com/laizitengwanggededaozei/CodexMacro/releases/tag/v0.3.0-beta.1).
+2. Open Codex Macro on Android, grant Bluetooth permission, and pair it in Windows Bluetooth settings.
+3. Start the receiver. If VB-CABLE is missing, follow its link to the [official driver](https://vb-audio.com/Cable/).
+4. In ChatGPT's microphone settings, choose **CABLE Output**. Hold the mic key on your phone, speak when it shows recording, and release.
 
-## Requirements
+Uses Android 10+ for phone audio (Opus encoder and BLE peripheral support required), a Windows PC with Bluetooth LE, and ChatGPT Desktop with Codex Micro support. VB-CABLE and the receiver are still required for phone audio. The APK is a debug-signed public test build; future upgrades may require reinstalling.
 
-- Android 9 or newer
-- A phone with Bluetooth LE peripheral advertising support
-- macOS with ChatGPT Desktop and Codex Micro support
-- Nearby devices permission
+## Beta, with room to grow
 
-## Build
+Native agent keys and continuous BLE notifications have been tested on a Redmi K70 Ultra with Windows. Android and Windows builds and automated tests passed. **Real phone-microphone transcription on this build still needs device testing.** Compatibility varies with the phone and Bluetooth adapter.
 
-```shell
-./gradlew assembleDebug
-```
+Found a rough edge? An [issue](https://github.com/laizitengwanggededaozei/CodexMacro/issues/new) with your Android version, phone model, Windows version and what happened is plenty. Please don't include private recordings, API keys or conversation contents.
 
-The APK is generated at `app/build/outputs/apk/debug/app-debug.apk`.
+For source and build instructions, see the [0.3.0 beta source](https://github.com/laizitengwanggededaozei/CodexMacro/tree/277cb521cdb66f7898d717709f53590262208b93) and its [audio integration notes](https://github.com/laizitengwanggededaozei/CodexMacro/blob/277cb521cdb66f7898d717709f53590262208b93/docs/audio-integration.md). For the original macOS controller and complete control guide, see [Patchself/CodexMacro](https://github.com/Patchself/CodexMacro).
 
-## Pairing
+## Credits
 
-1. Open Codex Macro and tap **Start**.
-2. Approve the Nearby devices permission and allow Bluetooth to turn on if requested.
-3. On the Mac, open Bluetooth settings and pair with **Codex Micro**.
-4. Open ChatGPT Desktop and configure the controller under **Settings > Codex Micro**.
-5. If macOS cached an older descriptor, forget the device and pair it again.
+Built on [Patchself/CodexMacro](https://github.com/Patchself/CodexMacro) and the reference protocol [imliubo/codex-micro-4-core2](https://github.com/imliubo/codex-micro-4-core2). Thank you to the original authors.
 
-By default, the app temporarily changes the Android Bluetooth name to `Codex Micro` while the controller is running and restores the previous name after **Stop**. Enable **Stable connection mode** in the app settings to keep the name, GATT services, and host connection active while controller input is paused. **Auto resume** restores a controller that was still running after process recovery or a device reboot. Both compatibility options are disabled by default.
-
-## Controls
-
-- **Agent Keys:** Agent 1 through Agent 6 with host-provided status colors and breathing effects.
-- **Command Keys:** Fast, Approve, Decline, Fork, Mic, and Codex Send.
-- **Analog stick:** Continuous radial input selected by dragging from the center.
-- **Dial:** Press and hold the center, or drag around the outer ring for continuous rotation steps.
-- **Layer:** Tap the bottom-left touch control to cycle through six layers; the three adjacent indicators show the active layer.
-
-Layer 1 is the dedicated Codex layer. Its six Agent Keys and six fixed Codex command actions use the
-vendor protocol; only the six command icons can be changed. Layers 2 through 6 are independent custom
-keyboard layers. All twelve keys on each custom layer can choose a built-in icon or uploaded image and
-map to a key or modifier shortcut. The active layer and custom layouts are restored after restart.
-
-Custom layers use a standard BLE keyboard report, while Layer 1 keeps the Codex Micro vendor report.
-After installing a build that adds custom layers, remove the cached **Codex Micro** pairing on macOS and
-pair again so the host reads the updated HID descriptor.
-
-## Q&A
-
-### Q: macOS can see the device, but it does not connect or ChatGPT does not detect Codex Micro. What happened?
-
-macOS may cache the Bluetooth identity, GATT services, and HID report descriptor for a device address. This was encountered during development: macOS could discover the Android device and its Human Interface Device service, but an older cached descriptor or device name prevented a clean Codex Micro connection. Reinstalling the APK does not clear the Mac's Bluetooth cache.
-
-Use this recovery sequence:
-
-1. Tap **Stop** in Codex Macro.
-2. In macOS Bluetooth settings, forget every stale **Codex Micro** or corresponding Android device entry.
-3. Turn Bluetooth off and on on the Mac. If the stale entry remains, restart the Mac.
-4. Reopen Codex Macro, tap **Start**, and wait until it shows **PAIRING**.
-5. Confirm the advertised name is **Codex Micro**, then pair it again from macOS.
-6. Quit and reopen ChatGPT Desktop after pairing.
-7. In macOS **System Settings > Privacy & Security > Input Monitoring**, allow ChatGPT when prompted.
-
-### Q: The app shows PAIRING even though the device is visible on the Mac. Is that connected?
-
-No. **PAIRING** means Android is advertising the BLE HID service or waiting for the host and Codex handshake. **CONNECTED** appears only after the host subscribes to controller input and sends a valid Codex protocol request. A Bluetooth entry being visible in macOS does not mean ChatGPT is ready to receive reports.
-
-### Q: macOS pairs successfully, but Codex Micro is missing from ChatGPT settings. What should I check?
-
-- Use a ChatGPT Desktop build that includes Codex Micro support.
-- Restart ChatGPT after Bluetooth pairing completes.
-- Grant ChatGPT **Input Monitoring** permission on macOS.
-- Forget and pair the device again if it was previously paired while advertising under the Android device's original name.
-
-### Q: Why does the device sometimes appear as the phone or tablet name instead of Codex Micro?
-
-Android and macOS may take time to refresh the advertised name, and macOS may continue showing a cached name. Enable **Stable connection mode** if the host repeatedly loses the BLE identity after Stop and Start; while enabled, the adapter remains named **Codex Micro** until the option is disabled.
-
-### Q: The device is discoverable but never reaches CONNECTED. Is every Android device supported?
-
-No. The Android device must support BLE peripheral advertising, and vendor Bluetooth stacks differ in how completely they expose app-owned HID-over-GATT services. Discoverable advertising alone does not guarantee that macOS will enumerate the device as compatible HOGP hardware. Try the cache-reset sequence first; if it still fails, test with another Android device.
-
-## Compatibility notes
-
-Android exposes the HID service through an app-owned GATT server. Bluetooth controller implementations vary by device vendor, so successful advertising does not guarantee that macOS will enumerate every phone as HOGP hardware. The first compatibility target is macOS with ChatGPT Desktop; Windows, USB HID, and generic keyboard hosts are out of scope.
-
-Protocol behavior is based on [imliubo/codex-micro-4-core2](https://github.com/imliubo/codex-micro-4-core2). See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for attribution.
-
-## License
-
-Codex Macro is licensed under the [GNU Lesser General Public License v3.0 only](LICENSE) (`LGPL-3.0-only`).
+Unofficial and experimental. Not affiliated with or endorsed by OpenAI, Work Louder, Google, or Apple. Desktop updates may affect compatibility. [LGPL-3.0-only](LICENSE).

@@ -1,98 +1,40 @@
-# Codex Macro
+<div align="center">
+  <img src="docs/assets/codex-macro-mark.svg" width="88" alt="Codex Macro"/>
+  <h1>Codex Macro</h1>
+  <p><b>让手机成为你的 Codex 小键盘。</b></p>
+  <p>轻点切换会话 · 长按说话 · 继续创造。</p>
+  <p><a href="README.md">English</a> · 简体中文</p>
+  <p><a href="https://github.com/laizitengwanggededaozei/CodexMacro/releases/tag/v0.3.0-beta.1"><b>↓ 下载 Windows 测试版</b></a> &nbsp;·&nbsp; <a href="https://github.com/Patchself/CodexMacro">原始项目</a></p>
+</div>
 
-[English](README.md)
+## 小小的控制器，大大的工作流
 
-Codex Macro 是一个实验性的 Android BLE 控制器，可配合 macOS 版 ChatGPT Desktop 的 Codex Micro 功能使用。它会把 Android 设备模拟成 BLE HID-over-GATT 外设，并实现参考 Core2 固件使用的厂商报告协议。
+将 Android 手机变成 ChatGPT 桌面版 **Codex Micro** 的无线控制器。不用再买一个小键盘。
 
-本项目为非官方项目，与 OpenAI、Work Louder、Google 或 Apple 无隶属或背书关系。兼容协议没有公开文档，ChatGPT Desktop 更新后可能失效。
+- **六个智能体键**：一键切换会话，一眼看到工作状态。
+- **快捷操作**：确认、拒绝、分叉、发送，触手可及。
+- **长按说话**：使用手机内置麦克风，同一蓝牙连接传输语音（Windows 测试版）。
+- **只配对一次**：无需额外 Wi-Fi、IP 地址或音频配对码。
 
-## 截图
+## 试试看
 
-![Codex Macro 已连接到 ChatGPT Desktop](docs/assets/codex-macro-connected.png)
+1. [下载手机 APK 和 Windows 接收器](https://github.com/laizitengwanggededaozei/CodexMacro/releases/tag/v0.3.0-beta.1)。
+2. 打开手机上的 Codex Macro，授予蓝牙权限，在 Windows 蓝牙设置里配对。
+3. 启动接收器。缺少 VB-CABLE 时，按照提示获取[官方驱动](https://vb-audio.com/Cable/)。
+4. 在 ChatGPT 的麦克风设置中选择 **CABLE Output**，长按手机语音键，出现收音提示后说话，松开结束。
 
-## 环境要求
+手机语音需要 Android 10 或以上、支持 Opus 编码与 BLE 外设，以及具备蓝牙 LE 和 Codex Micro 功能的 Windows 电脑。手机语音仍需接收器与 VB-CABLE。APK 为调试签名测试版，后续升级可能需要重新安装。
 
-- Android 9 或更高版本
-- 支持 Bluetooth LE 外设广播的手机或平板
-- 支持 Codex Micro 的 macOS 版 ChatGPT Desktop
-- 附近设备权限
+## 一起把它变得更好
 
-## 编译
+已在 Redmi K70 至尊版与 Windows 上验证原生智能体按键和连续 BLE 数据传输，双端构建与自动测试已通过。**本版真实手机语音转写仍需实机验收。** 不同手机和蓝牙适配器的兼容性可能不同。
 
-```shell
-./gradlew assembleDebug
-```
+遇到问题，欢迎[提交 Issue](https://github.com/laizitengwanggededaozei/CodexMacro/issues/new)。告诉我们手机型号、Android 版本、Windows 版本和遇到的现象就好。请勿附上私人录音、密钥或聊天内容。
 
-APK 输出路径为 `app/build/outputs/apk/debug/app-debug.apk`。
+源码及构建参见 [0.3.0 测试版源码](https://github.com/laizitengwanggededaozei/CodexMacro/tree/277cb521cdb66f7898d717709f53590262208b93) 和[音频集成说明](https://github.com/laizitengwanggededaozei/CodexMacro/blob/277cb521cdb66f7898d717709f53590262208b93/docs/audio-integration.md)。原版 macOS 用法及完整控制说明参见 [Patchself/CodexMacro](https://github.com/Patchself/CodexMacro)。
 
-## 配对
+## 致谢
 
-1. 打开 Codex Macro，点击 **Start**。
-2. 授予附近设备权限，并在系统询问时允许开启蓝牙。
-3. 在 Mac 上打开蓝牙设置，与 **Codex Micro** 配对。
-4. 打开 ChatGPT Desktop，在 **Settings > Codex Micro** 中配置控制器。
-5. 如果 macOS 缓存过旧的描述符，请忽略旧设备后重新配对。
+基于 [Patchself/CodexMacro](https://github.com/Patchself/CodexMacro) 与参考协议 [imliubo/codex-micro-4-core2](https://github.com/imliubo/codex-micro-4-core2)，感谢原作者。
 
-默认情况下，应用仅在控制器运行时把 Android 蓝牙名称临时改为 `Codex Micro`，点击 **Stop** 后恢复原名称。可在应用设置中启用 **Stable connection mode**，暂停控制输入时继续保留名称、GATT 服务和主机连接。启用 **Auto resume** 后，进程被回收或设备重启时会恢复此前仍在运行的控制器。两个兼容性选项默认均关闭。
-
-## 控制方式
-
-- **Agent Keys：** Agent 1 至 Agent 6，显示主机下发的状态颜色与呼吸效果。
-- **Command Keys：** Fast、Approve、Decline、Fork、Mic 和 Codex Send。
-- **摇杆：** 从中心向任意方向拖动，发送连续的径向输入。
-- **旋钮：** 按住中心可触发按下/松开；沿外圈拖动可连续触发顺时针或逆时针刻度。
-- **Layer：** 点击左下角触摸区循环切换 6 层；旁边三颗指示灯显示当前层。
-
-第 1 层是专用 Codex 层：顶部 6 个 Agent Key 和底部 6 个固定 Codex 动作使用厂商协议，
-只有底部 6 个命令图标可以更换。第 2 至 6 层是相互独立的自定义键盘层，每层 12 个按键
-都可以选择内置图标或上传图片，并映射为单键或带修饰键的快捷键。当前层和所有自定义布局
-都会在重启后恢复。
-
-自定义层使用标准 BLE 键盘 Report，第 1 层继续使用 Codex Micro 厂商 Report。首次安装
-包含自定义层的版本后，需要在 macOS 中忽略已缓存的 **Codex Micro** 并重新配对，让主机
-重新读取 HID 描述符。
-
-## 常见问题 Q&A
-
-### Q：macOS 能发现设备，但无法联机，或者 ChatGPT 无法识别 Codex Micro，是什么原因？
-
-macOS 可能会按照设备地址缓存蓝牙身份、GATT 服务和 HID 报告描述符。开发过程中曾遇到过这种情况：macOS 能扫描到 Android 设备及其 Human Interface Device 服务，但旧的描述符或设备名称缓存会阻止 Codex Micro 正常联机。仅重新安装 APK 不会清除 Mac 上的蓝牙缓存。
-
-请按以下顺序恢复：
-
-1. 在 Codex Macro 中点击 **Stop**。
-2. 在 macOS 蓝牙设置中，忽略所有旧的 **Codex Micro** 以及对应的 Android 设备记录。
-3. 关闭再开启 Mac 蓝牙；如果旧记录仍然存在，再重启 Mac。
-4. 重新打开 Codex Macro，点击 **Start**，等待状态显示 **PAIRING**。
-5. 确认广播名称为 **Codex Micro**，然后从 macOS 重新配对。
-6. 配对完成后，完全退出并重新打开 ChatGPT Desktop。
-7. 在 macOS **系统设置 > 隐私与安全性 > 输入监控** 中允许 ChatGPT。
-
-### Q：Mac 上能看到设备，但应用仍显示 PAIRING，这算已经连接吗？
-
-不算。**PAIRING** 表示 Android 正在广播 BLE HID 服务，或仍在等待主机及 Codex 握手；只有主机订阅控制器输入并发来有效的 Codex 协议请求后，才会显示 **CONNECTED**。设备出现在 macOS 蓝牙列表中，不代表 ChatGPT 已准备好接收报告。
-
-### Q：macOS 已配对成功，但 ChatGPT 设置中没有 Codex Micro，应该检查什么？
-
-- 确认使用的 ChatGPT Desktop 版本包含 Codex Micro 功能。
-- 完成蓝牙配对后重启 ChatGPT Desktop。
-- 为 ChatGPT 授予 macOS **输入监控**权限。
-- 如果设备之前以手机或平板的原始名称配对过，请忽略设备后重新配对。
-
-### Q：为什么设备有时显示为手机或平板名称，而不是 Codex Micro？
-
-Android 和 macOS 刷新广播名称可能需要一点时间，macOS 也可能继续显示缓存名称。如果主机在 Stop/Start 后反复丢失 BLE 身份，请启用 **Stable connection mode**；启用期间，蓝牙适配器会持续保持名称 **Codex Micro**，直到关闭该选项。
-
-### Q：设备可以被发现，但始终无法进入 CONNECTED，是否所有 Android 设备都兼容？
-
-不是。Android 设备必须支持 BLE 外设广播，并且不同厂商的蓝牙协议栈对应用自建 HID-over-GATT 服务的支持程度不同。能够广播和被发现，不代表 macOS 一定会把它枚举为兼容的 HOGP 硬件。请先执行上述缓存清理流程；仍无法连接时，可以换一台 Android 设备测试。
-
-## 兼容性说明
-
-Android 通过应用自建的 GATT Server 暴露 HID 服务。不同设备厂商的蓝牙控制器实现存在差异，因此广播成功并不保证 macOS 一定能把所有手机枚举为 HOGP 硬件。当前优先兼容 macOS 和 ChatGPT Desktop；Windows、USB HID 及通用键盘主机暂不在支持范围内。
-
-协议行为参考 [imliubo/codex-micro-4-core2](https://github.com/imliubo/codex-micro-4-core2)。第三方归属信息请参阅 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
-
-## 开源协议
-
-Codex Macro 采用 [GNU Lesser General Public License v3.0 only](LICENSE)（`LGPL-3.0-only`）开源协议。
+本项目非官方，与 OpenAI、Work Louder、Google 或 Apple 无隶属或背书关系。桌面客户端更新可能影响兼容性。[LGPL-3.0-only](LICENSE)。

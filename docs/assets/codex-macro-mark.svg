@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-labelledby="title">
+  <title id="title">Codex Macro: six keys and a microphone</title>
+  <rect x="15" y="5" width="98" height="118" rx="24" fill="#17191f" stroke="#424852" stroke-width="2"/>
+  <rect x="22" y="12" width="84" height="104" rx="19" fill="#242830"/>
+  <rect x="35" y="24" width="16" height="16" rx="5" fill="#8cd4a8"/>
+  <rect x="56" y="24" width="16" height="16" rx="5" fill="#8fb5ee"/>
+  <rect x="77" y="24" width="16" height="16" rx="5" fill="#efbf80"/>
+  <rect x="35" y="45" width="16" height="16" rx="5" fill="#b6a6e8"/>
+  <rect x="56" y="45" width="16" height="16" rx="5" fill="#e6a4a8"/>
+  <rect x="77" y="45" width="16" height="16" rx="5" fill="#a7d9de"/>
+  <rect x="35" y="71" width="58" height="32" rx="12" fill="#12151a" stroke="#48515e"/>
+  <rect x="60" y="77" width="8" height="14" rx="4" fill="#f2f5f9"/>
+  <path d="M56 85v2a8 8 0 0 0 16 0v-2M64 95v3m-5 0h10" stroke="#f2f5f9" stroke-width="2" stroke-linecap="round" fill="none"/>
+</svg>
