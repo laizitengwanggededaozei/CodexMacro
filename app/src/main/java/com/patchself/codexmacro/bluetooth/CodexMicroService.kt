@@ -85,6 +85,21 @@ class CodexMicroService : Service() {
     private var throughputProbe: BluetoothGattCharacteristic? = null
     private var throughputEnabled = false
     private var throughputGeneration = 0
+    private data class QueuedGattNotification(
+        val device: BluetoothDevice,
+        val characteristic: BluetoothGattCharacteristic,
+        val value: ByteArray,
+        val probeGeneration: Int? = null,
+        val summary: Boolean = false,
+    )
+    private val controlNotifications = ArrayDeque<QueuedGattNotification>()
+    private val probeNotifications = ArrayDeque<QueuedGattNotification>()
+    private var notificationInFlight: QueuedGattNotification? = null
+    private var probeFinishing = false
+    private var probeDropped = 0
+    private var probeRejected = 0
+    private var probeFailed = 0
+    private var probeHighWater = 0
     private var keyboardNotificationsEnabled = false
     private var inputNotificationsEnabled = false
     private var batteryNotificationsEnabled = false
@@ -167,7 +182,16 @@ class CodexMicroService : Service() {
         }
 
         override fun onNotificationSent(device: BluetoothDevice, status: Int) {
-            if (status != BluetoothGatt.GATT_SUCCESS) traceLink("notification completion failed status=$status")
+            handler.post {
+                val current = notificationInFlight ?: return@post
+                if (current.device.address != device.address) return@post
+                notificationInFlight = null
+                if (status != BluetoothGatt.GATT_SUCCESS) {
+                    traceLink("notification completion failed status=$status")
+                    if (current.probeGeneration == throughputGeneration && !current.summary) probeFailed++
+                }
+                pumpNotifications()
+            }
         }
 
         override fun onCharacteristicReadRequest(
@@ -643,6 +667,8 @@ class CodexMicroService : Service() {
     }
 
     private fun onHostConnected(device: BluetoothDevice) {
+        resetNotifications()
+        stopThroughputProbe()
         connectedDevice = device
         codexSessionActive = false
         preparedOutput.reset()
@@ -655,8 +681,9 @@ class CodexMicroService : Service() {
     }
 
     private fun onHostDisconnected(device: BluetoothDevice) {
-        stopThroughputProbe()
         if (connectedDevice?.address != device.address) return
+        stopThroughputProbe()
+        resetNotifications()
         connectedDevice = null
         keyboardNotificationsEnabled = false
         inputNotificationsEnabled = false
@@ -747,6 +774,10 @@ class CodexMicroService : Service() {
     }
 
     private fun sendJson(json: String) {
+        if (Looper.myLooper() != handler.looper) {
+            handler.post { sendJson(json) }
+            return
+        }
         if (!_state.value.isConnected) {
             traceLink("RPC reply/event not sent: controller is not connected")
             return
@@ -770,6 +801,7 @@ class CodexMicroService : Service() {
             pendingReports.clear()
             pendingJoystickJson = null
             sendingReports = false
+            pumpNotifications()
             return
         }
         sendingReports = true
@@ -779,43 +811,90 @@ class CodexMicroService : Service() {
         handler.postDelayed(::sendNextReport, reportDelayMs)
     }
 
-    // Isolated, finite synthetic traffic experiment. Never records audio.
+    // Finite synthetic experiment: 250 x 120-byte packets at 40ms, no microphone.
     private fun stopThroughputProbe() {
         throughputEnabled = false
         throughputGeneration++
+        probeFinishing = false
+        probeNotifications.clear()
     }
 
     private fun startThroughputProbe(device: BluetoothDevice) {
         if (!_state.value.isConnected || device.address != connectedDevice?.address) return
+        stopThroughputProbe()
         throughputEnabled = true
-        val generation = ++throughputGeneration
+        val generation = throughputGeneration
+        probeDropped = 0
+        probeRejected = 0
+        probeFailed = 0
+        probeHighWater = 0
         val start = android.os.SystemClock.uptimeMillis() + 250L
         var seq = 0
-        var accepted = 0
         fun tick() {
             if (!throughputEnabled || generation != throughputGeneration || device.address != connectedDevice?.address) return
-            if (seq >= 500) {
-                traceLink("BLE probe attempted=500 accepted=$accepted")
-                stopThroughputProbe()
+            if (seq >= 250) {
+                probeFinishing = true
+                pumpNotifications()
                 return
             }
             val characteristic = throughputProbe ?: return
-            // HID traffic always takes priority. A skipped/busy packet is counted as missing on Windows.
-            if (!sendingReports && pendingReports.isEmpty() && pendingJoystickJson == null) {
-                val payload = ByteArray(60) { 0x5A.toByte() }
+            if (probeNotifications.size >= 4) {
+                probeDropped++
+            } else {
+                val payload = ByteArray(120) { 0x5A.toByte() }
                 java.nio.ByteBuffer.wrap(payload).order(java.nio.ByteOrder.LITTLE_ENDIAN).putInt(seq)
-                val success = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    gattServer?.notifyCharacteristicChanged(device, characteristic, false, payload) == BluetoothStatusCodes.SUCCESS
-                } else {
-                    characteristic.value = payload
-                    gattServer?.notifyCharacteristicChanged(device, characteristic, false) == true
-                }
-                if (success) accepted++
+                probeNotifications.addLast(QueuedGattNotification(device, characteristic, payload, generation))
+                probeHighWater = maxOf(probeHighWater, probeNotifications.size)
+                pumpNotifications()
             }
             seq++
-            handler.postAtTime({ tick() }, start + seq * 20L)
+            handler.postAtTime({ tick() }, start + seq * 40L)
         }
         handler.postAtTime({ tick() }, start)
+    }
+
+    private fun resetNotifications() {
+        controlNotifications.clear()
+        probeNotifications.clear()
+        notificationInFlight = null
+    }
+
+    // One in-flight GATT notification; control traffic precedes probe data.
+    private fun pumpNotifications() {
+        if (notificationInFlight != null) return
+        while (true) {
+            val next = controlNotifications.pollFirst() ?: run {
+                if (!throughputEnabled || sendingReports || pendingReports.isNotEmpty() || pendingJoystickJson != null) return
+                probeNotifications.pollFirst() ?: run {
+                    if (!probeFinishing) return
+                    probeFinishing = false
+                    val device = connectedDevice ?: return
+                    val characteristic = throughputProbe ?: return
+                    val summary = ByteArray(120)
+                    java.nio.ByteBuffer.wrap(summary).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                        .putInt(-1).putInt(probeDropped).putInt(probeRejected).putInt(probeFailed).putInt(probeHighWater)
+                    QueuedGattNotification(device, characteristic, summary, throughputGeneration, summary = true)
+                }
+            }
+            if (next.device.address != connectedDevice?.address) continue
+            if (next.probeGeneration != null && next.probeGeneration != throughputGeneration) continue
+            notificationInFlight = next
+            if (sendNotificationNow(next)) return
+            notificationInFlight = null
+            if (next.probeGeneration == throughputGeneration && !next.summary) probeRejected++
+        }
+    }
+
+    private fun sendNotificationNow(notification: QueuedGattNotification): Boolean {
+        val server = gattServer ?: return false
+        val success = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            server.notifyCharacteristicChanged(notification.device, notification.characteristic, false, notification.value) == BluetoothStatusCodes.SUCCESS
+        } else {
+            notification.characteristic.value = notification.value
+            server.notifyCharacteristicChanged(notification.device, notification.characteristic, false)
+        }
+        if (!success) traceLink("notification enqueue failed")
+        return success
     }
 
     private fun notifyBatteryLevel() {
@@ -856,14 +935,14 @@ class CodexMicroService : Service() {
         characteristic: BluetoothGattCharacteristic,
         value: ByteArray,
     ) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            val status = gattServer?.notifyCharacteristicChanged(device, characteristic, false, value)
-            if (status != BluetoothStatusCodes.SUCCESS) Log.w(logTag, "notification failed: $status")
-        } else {
-            if (gattServer?.notifyCharacteristicChanged(device, characteristic, false) != true) {
-                traceLink("notification enqueue failed")
+        val notification = QueuedGattNotification(device, characteristic, value.copyOf())
+        val enqueue = {
+            if (device.address == connectedDevice?.address) {
+                controlNotifications.addLast(notification)
+                pumpNotifications()
             }
         }
+        if (Looper.myLooper() == handler.looper) enqueue() else handler.post { enqueue() }
     }
 
     private fun updateThreadLights(updates: List<Pair<Int, ThreadLight>>) {
@@ -915,6 +994,7 @@ class CodexMicroService : Service() {
 
     private fun stopTransport() {
         stopThroughputProbe()
+        resetNotifications()
         throughputProbe = null
         handler.removeCallbacksAndMessages(null)
         stopAdvertising()

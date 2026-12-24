@@ -51,8 +51,10 @@ int wmain(int argc, wchar_t** argv)
         auto characteristic = chars.Characteristics().GetAt(0);
         struct Stats {
             std::mutex mutex;
-            std::array<bool,500> received{};
+            std::array<bool,250> received{};
             unsigned count = 0, duplicates = 0, invalid = 0;
+            bool summary = false;
+            unsigned dropped = 0, rejected = 0, failed = 0, highWater = 0;
             Clock::time_point first{}, last{};
             std::vector<double> gaps;
         };
@@ -61,10 +63,18 @@ int wmain(int argc, wchar_t** argv)
             try {
                 auto buf = args.CharacteristicValue();
                 std::lock_guard guard(stats->mutex);
-                if (buf.Length() != 60) { ++stats->invalid; return; }
+                if (buf.Length() != 120) { ++stats->invalid; return; }
                 auto reader = DataReader::FromBuffer(buf);
                 reader.ByteOrder(ByteOrder::LittleEndian);
                 auto seq = reader.ReadUInt32();
+                if (seq == 0xffffffffU) {
+                    stats->dropped = reader.ReadUInt32();
+                    stats->rejected = reader.ReadUInt32();
+                    stats->failed = reader.ReadUInt32();
+                    stats->highWater = reader.ReadUInt32();
+                    stats->summary = true;
+                    return;
+                }
                 if (seq >= stats->received.size()) { ++stats->invalid; return; }
                 if (stats->received[seq]) { ++stats->duplicates; return; }
                 stats->received[seq] = true;
@@ -91,11 +101,15 @@ int wmain(int argc, wchar_t** argv)
         double p95 = stats->gaps.empty() ? 0 : stats->gaps[(stats->gaps.size()-1)*95/100];
         double duration = stats->count > 1 ? std::chrono::duration<double>(stats->last-stats->first).count() : 0;
         std::wcout << std::fixed << std::setprecision(1)
-                   << L"Received=" << stats->count << L"/500 Missing=" << 500-stats->count
+                   << L"Received=" << stats->count << L"/250 Missing=" << 250-stats->count
                    << L" Duplicates=" << stats->duplicates << L" Invalid=" << stats->invalid
                    << L" P95Gap=" << p95 << L"ms MaxGap=" << maxgap << L"ms"
                    << L" Span=" << duration << L"s\n";
-        return stats->count > 0 ? 0 : 5;
+        if (stats->summary) {
+            std::wcout << L"SenderQueueDrops=" << stats->dropped << L" SenderRejected=" << stats->rejected
+                       << L" SenderCallbackErrors=" << stats->failed << L" SenderQueueHighWater=" << stats->highWater << L"\n";
+        } else std::wcout << L"Sender summary missing\n";
+        return stats->count == 250 && stats->invalid == 0 && stats->duplicates == 0 && stats->summary && stats->dropped == 0 && stats->rejected == 0 && stats->failed == 0 ? 0 : 5;
     } catch (hresult_error const& e) {
         std::wcerr << L"WinRT error: " << e.message().c_str() << L" (0x" << std::hex << uint32_t(e.code()) << L")\n";
         return 6;
