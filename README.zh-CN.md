@@ -4,7 +4,7 @@
   <p><b>让手机成为你的 Codex 小键盘。</b></p>
   <p>轻点切换会话 · 长按说话 · 继续创造。</p>
   <p><a href="README.md">English</a> · 简体中文</p>
-  <p><a href="https://github.com/laizitengwanggededaozei/CodexMacro/releases/tag/v0.3.0-beta.1"><b>↓ 下载 Windows 测试版</b></a> &nbsp;·&nbsp; <a href="https://github.com/Patchself/CodexMacro">原始项目</a></p>
+  <p><a href="https://github.com/laizitengwanggededaozei/CodexMacro/blob/main/docs/release-notes/v0.3.0-beta.1.zh-CN.md"><b>↓ 下载 Windows 测试版</b></a> &nbsp;·&nbsp; <a href="https://github.com/Patchself/CodexMacro">原始项目</a></p>
 </div>
 
 ## 小小的控制器，大大的工作流
@@ -18,7 +18,7 @@
 
 ## 试试看
 
-1. [下载手机 APK 和 Windows 接收器](https://github.com/laizitengwanggededaozei/CodexMacro/releases/tag/v0.3.0-beta.1)。
+1. [下载手机 APK 和 Windows 接收器](https://github.com/laizitengwanggededaozei/CodexMacro/blob/main/docs/release-notes/v0.3.0-beta.1.zh-CN.md)。
 2. 打开手机上的 Codex Macro，授予蓝牙权限，在 Windows 蓝牙设置里配对。
 3. 启动接收器。缺少 VB-CABLE 时，按照提示获取[官方驱动](https://vb-audio.com/Cable/)。
 4. 在 ChatGPT 的麦克风设置中选择 **CABLE Output**，长按手机语音键，出现收音提示后说话，松开结束。

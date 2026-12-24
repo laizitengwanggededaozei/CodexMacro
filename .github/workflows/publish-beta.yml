@@ -43,3 +43,20 @@ jobs:
           fi
           gh release create "$RELEASE_TAG" dist/* --repo "$GH_REPO" --target "$SOURCE_COMMIT" --prerelease --latest=false --title 'Codex Macro 0.3.0 Beta 1 · Windows Bluetooth' --notes-file docs/release-notes/v0.3.0-beta.1.md
           gh release view "$RELEASE_TAG" --repo "$GH_REPO" --json url,isPrerelease,assets
+  edit_notes:
+    if: github.repository == 'laizitengwanggededaozei/CodexMacro' && github.event.head_commit.message == 'Separate English and Chinese release notes'
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Update release description only
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh release view v0.3.0-beta.1 --json assets --jq '.assets | map({name,digest,size}) | sort_by(.name)' > /tmp/assets-before.json
+          gh release edit v0.3.0-beta.1 --notes-file docs/release-notes/v0.3.0-beta.1.md
+          gh release view v0.3.0-beta.1 --json assets --jq '.assets | map({name,digest,size}) | sort_by(.name)' > /tmp/assets-after.json
+          cmp /tmp/assets-before.json /tmp/assets-after.json
+          gh release view v0.3.0-beta.1 --json url,isPrerelease
