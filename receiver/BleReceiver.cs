@@ -44,7 +44,7 @@ internal sealed record AudioPacket(byte Type, int Id, int Sequence, List<byte[]>
         int count = decoder.Decode(frame, samples, samples.Length, false);
         if (count <= 0 || count > samples.Length) throw new InvalidDataException("Opus decode");
         var pcm = new byte[count * 2];
-        Buffer.BlockCopy(samples, 0, pcm, 0, pcm.Length);
+        System.Buffer.BlockCopy(samples, 0, pcm, 0, pcm.Length);
         return pcm;
     }
 }
