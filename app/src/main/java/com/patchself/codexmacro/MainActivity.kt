@@ -19,6 +19,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -87,15 +88,29 @@ class MainActivity : ComponentActivity() {
                 } else {
                     ControllerSettings()
                 }
+                val audioPayload = if (service != null) {
+                    val value by service.micReadiness.collectAsState()
+                    value
+                } else 0
+                LaunchedEffect(audioPayload >= 120) {
+                    if (audioPayload >= 120 && micStatus.value in listOf("pair", "error")) micStatus.value = "idle"
+                }
+                val shownState = when {
+                    !state.isConnected || !phoneMic.enabled -> state
+                    micStatus.value in listOf("connecting", "recording", "error", "permission") ->
+                        state.copy(message = micMessage(micStatus.value))
+                    audioPayload >= 120 -> state.copy(message = getString(R.string.phone_mic_ready))
+                    else -> state.copy(message = getString(R.string.phone_mic_pair))
+                }
                 CodexMicroApp(
-                    state = if (micStatus.value != "idle") state.copy(message = micMessage(micStatus.value)) else state,
+                    state = shownState,
                     settings = settings,
                     onSettingsChange = { service?.updateSettings(it) },
                     onStart = {
                         pendingStart = true
                         ensureReadyAndStart()
                     },
-                    onStop = { phoneMic.cancel(); service?.stopController() },
+                    onStop = { phoneMic.cancel(); micStatus.value = "idle"; service?.stopController() },
                     onOpenBluetoothSettings = {
                         startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
                     },

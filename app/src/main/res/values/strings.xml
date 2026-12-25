@@ -109,7 +109,8 @@
     <string name="phone_mic_phone">Phone microphone (Bluetooth)</string>
     <string name="phone_mic_connecting">Connecting to audio receiver…</string>
     <string name="phone_mic_recording">Phone microphone recording — release to stop</string>
-    <string name="phone_mic_pair">Open the Windows audio receiver on the already paired computer</string>
+    <string name="phone_mic_pair">Waiting for the audio receiver handshake</string>
+    <string name="phone_mic_ready">Phone microphone ready</string>
     <string name="phone_mic_permission">Microphone permission required</string>
     <string name="phone_mic_error">Audio link failed — release and retry</string>
 </resources>
