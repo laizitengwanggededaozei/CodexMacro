@@ -58,10 +58,13 @@ internal class BorrowedJoystick {
         private set
     val slots = mutableMapOf<CrossTarget, Rect>()
     var coordinates: LayoutCoordinates? = null
+    var epoch = 0L
+        private set
     private var previous: Offset? = null
 
     fun show() { open = true }
     fun close() {
+        epoch++
         open = false
         selected = null
         trail = null
@@ -77,6 +80,7 @@ internal class BorrowedJoystick {
         previous = point
     }
     fun choose(target: CrossTarget?, dispatch: (Double) -> Unit) {
+        if (!open) return
         val angle = target?.angle
         close()
         if (angle != null) dispatch(angle)
@@ -107,10 +111,17 @@ internal fun Modifier.crossGestures(
                 if (!wasOpen && origin != CrossTarget.Stick) return@awaitEachGesture
                 down.consume()
                 cross.show()
+                val epoch = cross.epoch
+                cross.move(start, onEntry)
                 var leaveOpen = false
                 try {
                     while (true) {
                         val event = awaitPointerEvent(PointerEventPass.Initial)
+                        if (!cross.open || cross.epoch != epoch) {
+                            event.changes.forEach { it.consume() }
+                            if (event.changes.none { it.pressed }) break
+                            continue
+                        }
                         val change = event.changes.firstOrNull { it.id == down.id } ?: break
                         if (event.changes.any { it.id != down.id && it.pressed }) {
                             event.changes.forEach { it.consume() }
@@ -125,6 +136,7 @@ internal fun Modifier.crossGestures(
                                 (point - start).getDistance() <= viewConfiguration.touchSlop) {
                                 leaveOpen = true
                             } else {
+                                if (target?.angle != null && target != cross.selected) onEntry()
                                 cross.choose(target, dispatch)
                             }
                             break
@@ -132,8 +144,10 @@ internal fun Modifier.crossGestures(
                         cross.move(point, onEntry)
                     }
                 } finally {
-                    if (!leaveOpen) cross.close()
-                    else cross.clearMotion()
+                    if (cross.epoch == epoch) {
+                        if (!leaveOpen) cross.close()
+                        else cross.clearMotion()
+                    }
                 }
             }
         } finally {

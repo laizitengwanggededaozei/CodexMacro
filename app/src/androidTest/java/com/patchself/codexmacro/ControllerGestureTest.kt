@@ -59,6 +59,7 @@ class ControllerGestureTest {
         val micPresentation = mutableStateOf(MicPresentation())
         val native = mutableListOf<Triple<String, Int, Int?>>()
         val analog = mutableListOf<Pair<Double, Double>>()
+        val pulses = mutableListOf<Double>()
         val keyboard = mutableListOf<Pair<CustomKeyBinding, Boolean>>()
         var gateChecks = 0
         composeRule.setContent {
@@ -71,6 +72,7 @@ class ControllerGestureTest {
                         onKey = { key, action, agent -> native.add(Triple(key, action, agent)) },
                         onShortcut = { binding, pressed -> keyboard.add(binding to pressed) },
                         onJoystick = { angle, distance -> analog.add(angle to distance) },
+                        onJoystickPulse = { pulses += it },
                         liveHapticsAllowed = { gateChecks++; false },
                         micPresentation = micPresentation.value,
                         onCycleLayer = {
@@ -275,9 +277,9 @@ class ControllerGestureTest {
             if (cancelGesture) cancel() else up()
         }
         fun expectPulse(angle: Double) = composeRule.runOnIdle {
-            assertEquals(listOf(angle to 1.0, 0.0 to 0.0), analog)
-            assertTrue(native.isEmpty() && keyboard.isEmpty())
-            analog.clear()
+            assertEquals(listOf(angle), pulses)
+            assertTrue(analog.isEmpty() && native.isEmpty() && keyboard.isEmpty())
+            pulses.clear()
         }
         openCross()
         directions.forEach { (label, slot, _) ->
@@ -290,9 +292,15 @@ class ControllerGestureTest {
         composeRule.onNodeWithContentDescription("Mic").assertIsNotEnabled()
         composeRule.onNodeWithContentDescription("Accept").assertIsNotEnabled()
         snapshot("controller-$viewport-cross.png")
-        composeRule.runOnIdle { assertTrue(analog.isEmpty() && native.isEmpty()) }
+        composeRule.runOnIdle { assertTrue(pulses.isEmpty() && analog.isEmpty() && native.isEmpty()) }
         tapAt(row2[2].center)
         assertClosed()
+        composeRule.onRoot().performTouchInput {
+            click(row1[3].center - root.topLeft)
+            click(row3[2].center - root.topLeft) // Same injection batch, before waiting for recomposition.
+        }
+        assertClosed()
+        expectPulse(.25)
         for ((label, slot, angle) in directions) {
             openCross()
             composeRule.onNodeWithContentDescription(label).performTouchInput { click() }
@@ -302,7 +310,14 @@ class ControllerGestureTest {
             assertClosed()
             expectPulse(angle)
         }
-        dragTo(row3[2].center, cancelGesture = true)
+        composeRule.onRoot().performTouchInput {
+            down(row1[3].center - root.topLeft)
+            moveTo(row3[2].center - root.topLeft, 120)
+        }
+        composeRule.onNodeWithContentDescription("Down").assertIsDisplayed()
+        composeRule.runOnIdle { assertTrue(pulses.isEmpty() && analog.isEmpty() && native.isEmpty()) }
+        if (viewport == "tall") snapshot("controller-tall-cross-drag.png")
+        composeRule.onRoot().performTouchInput { cancel() }
         assertClosed()
         dragTo(row2[2].center)
         assertClosed()
@@ -312,6 +327,16 @@ class ControllerGestureTest {
         openCross()
         stick.performTouchInput { click() }
         assertClosed()
+        composeRule.onRoot().performTouchInput {
+            down(row1[3].center - root.topLeft)
+            moveTo(row3[2].center - root.topLeft, 120)
+        }
+        composeRule.onNodeWithContentDescription("Down").assertIsDisplayed()
+        instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_ESCAPE)
+        assertClosed()
+        composeRule.onRoot().performTouchInput { up() }
+        assertClosed()
+        composeRule.runOnIdle { assertTrue(pulses.isEmpty() && analog.isEmpty()) }
         openCross()
         composeRule.runOnIdle { state.value = state.value.copy(readiness = state.value.readiness.copy(nativeControlReady = false)) }
         assertClosed()
@@ -321,9 +346,9 @@ class ControllerGestureTest {
         composeRule.onNodeWithContentDescription("Analog stick").assertIsNotEnabled()
         composeRule.runOnIdle { settings.value = settings.value.copy(activeLayer = 0) }
         assertClosed()
-        composeRule.runOnIdle { assertTrue(analog.isEmpty()) }
+        composeRule.runOnIdle { assertTrue(pulses.isEmpty() && analog.isEmpty()) }
         context.openFileOutput("controller-$viewport.txt", android.content.Context.MODE_APPEND).bufferedWriter().use {
-            it.appendLine("centerSwipeDetents=$swipeCount quarterArcDetents=$arcCount crossCardinalTapAndDrag=8 cancellation=6")
+            it.appendLine("centerSwipeDetents=$swipeCount quarterArcDetents=$arcCount crossCardinalTapAndDrag=9 cancellation=7")
         }
 
         // Cycle every real layer, keeping the same physical slots and actual stored mappings.
@@ -338,7 +363,7 @@ class ControllerGestureTest {
             dial.performTouchInput { down(center); moveTo(Offset(width * .9f, height / 2f), 90); up() }
             stick.performTouchInput { down(center); moveTo(Offset(width * .75f, height / 2f), 90); up() }
             composeRule.runOnIdle {
-                assertTrue(native.isEmpty() && analog.isEmpty())
+                assertTrue(native.isEmpty() && analog.isEmpty() && pulses.isEmpty())
                 assertEquals(tickCount, gateChecks)
             }
             composeRule.onNodeWithContentDescription(keys[layer - 1].label).performTouchInput { click() }

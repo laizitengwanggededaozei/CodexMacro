@@ -21,6 +21,19 @@ class RadialPulseTest {
             }
         }
     }
+    @Test fun neutralTakesPriorityOverAlreadyQueuedNativeReports() {
+        val pulse = RadialPulse(.75, 3)
+        val next = RadialPulse(.25, 3)
+        val backlog = java.util.ArrayDeque<ByteArray>()
+        val unrelated = com.patchself.codexmacro.protocol.CodexProtocol.frame("""{"method":"v.oai.hid","params":{"k":"AG00","act":1}}""").single()
+        backlog.addLast(unrelated)
+        backlog.addLast(next.report(RadialPulse.Step.Direction))
+        pulse.prioritizeNeutral(backlog) { it }
+        assertArrayEquals(pulse.report(RadialPulse.Step.Neutral), backlog.removeFirst())
+        assertArrayEquals(unrelated, backlog.removeFirst())
+        assertArrayEquals(next.report(RadialPulse.Step.Direction), backlog.removeFirst())
+        assertTrue(backlog.isEmpty())
+    }
     @Test fun staleOrIneligibleNeverStarts() {
         val pulse = RadialPulse(.25, 3)
         assertTrue(pulse.mayStart(true, 3))

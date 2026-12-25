@@ -588,11 +588,18 @@ class CodexMicroService : Service(), MicTransport {
         val dispatch = notification.radial ?: return true
         if (activeRadial !== dispatch.pulse || notification.device.address != connectedDevice?.address) return true
         return when (dispatch.pulse.completed(dispatch.step, success, enqueueRejected, inputNotificationsEnabled)) {
-            RadialPulse.Completion.Done -> { activeRadial = null; true }
+            RadialPulse.Completion.Done -> {
+                // Immediate rejection never accepted the direction for transmission.
+                if (dispatch.step == RadialPulse.Step.Direction)
+                    notification.characteristic.value = dispatch.pulse.report(RadialPulse.Step.Neutral)
+                activeRadial = null
+                true
+            }
             RadialPulse.Completion.SendNeutral -> {
                 val release = RadialDispatch(dispatch.pulse, RadialPulse.Step.Neutral)
-                controlNotifications.addFirst(QueuedGattNotification(notification.device, notification.characteristic,
-                    dispatch.pulse.report(release.step), radial = release))
+                dispatch.pulse.prioritizeNeutral(controlNotifications) { report ->
+                    QueuedGattNotification(notification.device, notification.characteristic, report, radial = release)
+                }
                 true
             }
             RadialPulse.Completion.Disconnect -> {
@@ -1030,7 +1037,8 @@ class CodexMicroService : Service(), MicTransport {
 
     private fun clearPendingNativeReports(preserveInput: Boolean = false) {
         radialEpoch++
-        if (activeRadial != null) {
+        activeRadial?.let { pulse ->
+            inputReport?.value = pulse.report(RadialPulse.Step.Neutral)
             activeRadial = null
             connectedDevice?.let { blockPredictionTransport(it, "radial vendor link revoked before neutral") }
         }
@@ -1230,10 +1238,11 @@ class CodexMicroService : Service(), MicTransport {
             return
         }
         sendingReports = true
-        characteristic.value = report.value
-        logBluetoothSend(report.value)
-        if (report.radial == null) notifyCharacteristic(device, characteristic, report.value)
-        else {
+        if (report.radial == null) {
+            characteristic.value = report.value
+            logBluetoothSend(report.value)
+            notifyCharacteristic(device, characteristic, report.value)
+        } else {
             controlNotifications.addLast(QueuedGattNotification(device, characteristic, report.value,
                 radial = RadialDispatch(report.radial, RadialPulse.Step.Direction)))
             pumpNotifications()
@@ -1322,6 +1331,7 @@ class CodexMicroService : Service(), MicTransport {
                     if (notificationInFlight === next) {
                         traceLink("notification completion timeout")
                         resetMicLink()
+                        next.radial?.let { next.characteristic.value = it.pulse.report(RadialPulse.Step.Neutral) }
                         if (next.prediction != null || next.radial != null) blockPredictionTransport(next.device, "controlled notification completion timed out")
                         else gattServer?.cancelConnection(next.device)
                     }

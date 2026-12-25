@@ -298,7 +298,7 @@ private fun HardwareKey(
         Modifier.pointerInput(enabled, description) {
             if (!enabled) return@pointerInput
             awaitEachGesture {
-                awaitFirstDown(requireUnconsumed = false)
+                awaitFirstDown()
                 pressed = true
                 if (hapticOnPress) haptics.play(HapticCue.Key)
                 onPress()

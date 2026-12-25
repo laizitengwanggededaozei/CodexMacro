@@ -116,7 +116,7 @@ adb shell settings put system font_scale 1.0
 run_controller_viewport compact
 adb shell settings put system font_scale 1.5
 run_controller_viewport compact-font
-for file in controller-compact-font-recovering.png controller-compact-font-error.png controller-compact-font-headset-error.png controller-compact-font-recording.png; do
+for file in controller-tall-cross-drag.png controller-compact-font-recovering.png controller-compact-font-error.png controller-compact-font-headset-error.png controller-compact-font-recording.png; do
     if adb shell run-as "$pkg" test -s "files/$file"; then
         adb exec-out run-as "$pkg" cat "files/$file" > "$out/$file"
     else
