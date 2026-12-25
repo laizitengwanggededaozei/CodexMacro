@@ -28,6 +28,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -57,6 +58,7 @@ internal data class ControllerCallbacks(
     val onShortcut: (CustomKeyBinding, Boolean) -> Unit,
     val onAcceptPrediction: () -> Unit,
     val onOpenDot: () -> Unit,
+    val onOpenSkydive: () -> Unit,
     val onClearComposer: () -> Unit,
     val onJoystick: (Double, Double) -> Unit,
     val onJoystickPulse: (Double) -> Unit,
@@ -161,18 +163,20 @@ private fun ControllerBoard(
             prediction = { target ->
                 if (settings.activeLayer == 0) {
                     val blocked = cross?.open == true
-                    // The three auxiliary actions occupy the existing right-side shelf;
+                    // The four auxiliary actions occupy the existing right-side shelf;
                     // Tab stays at its original bottom/right position.
                     if (predictionOnSide) {
                         Column(target, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             DotShortcutKey(state, callbacks, Modifier.fillMaxWidth().height(48.dp), blocked)
+                            SkydiveShortcutKey(state, callbacks, Modifier.fillMaxWidth().height(48.dp), blocked || mic.suppressHaptics)
                             ClearComposerKey(state, callbacks, Modifier.fillMaxWidth().height(48.dp), blocked || mic.suppressHaptics)
                             PredictionTab(state, settings.focusComposerBeforeTab, callbacks,
                                 Modifier.fillMaxWidth().height(48.dp), blocked)
                         }
                     } else {
-                        Row(target, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(target, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             DotShortcutKey(state, callbacks, Modifier.weight(1f).fillMaxHeight(), blocked)
+                            SkydiveShortcutKey(state, callbacks, Modifier.weight(1f).fillMaxHeight(), blocked || mic.suppressHaptics)
                             ClearComposerKey(state, callbacks, Modifier.weight(1f).fillMaxHeight(), blocked || mic.suppressHaptics)
                             PredictionTab(state, settings.focusComposerBeforeTab, callbacks,
                                 Modifier.weight(1f).fillMaxHeight(), blocked)
@@ -227,6 +231,21 @@ private fun DotShortcutKey(
         ready = ready,
         modifier = modifier,
     ) { callbacks.onOpenDot() }
+}
+
+@Composable
+private fun SkydiveShortcutKey(state: ControllerState, callbacks: ControllerCallbacks, modifier: Modifier, blocked: Boolean) {
+    val ready = !blocked && state.readiness.keyboardReady
+    // Keep the full name at normal text size and a readable short label
+    // rather than shrinking user-selected large text on the compact shelf.
+    val label = if (LocalDensity.current.fontScale > 1.2f) "Sky" else "Skydive"
+    AuxiliaryKey(
+        label = label,
+        description = stringResource(R.string.keyboard_skydive_label),
+        context = stringResource(if (ready) R.string.keyboard_skydive_context else R.string.keyboard_tab_unavailable),
+        ready = ready,
+        modifier = modifier,
+    ) { callbacks.onOpenSkydive() }
 }
 
 @Composable

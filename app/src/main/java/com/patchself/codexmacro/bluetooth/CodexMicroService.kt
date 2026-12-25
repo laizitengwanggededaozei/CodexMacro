@@ -570,6 +570,9 @@ class CodexMicroService : Service(), MicTransport {
     /** One Windows Ctrl+period tap, using the same completion-driven neutral barrier. */
     fun openDot() { if (windowsDotShortcutSupported) startAuxiliaryKeyboard(PredictionSequence.Kind.Dot) }
 
+    /** Only the verified Windows host chord; never starts phone capture or sends a prompt. */
+    fun openSkydive() = startAuxiliaryKeyboard(PredictionSequence.Kind.Skydive)
+
     private fun startAuxiliaryKeyboard(kind: PredictionSequence.Kind) {
         if (Looper.myLooper() != handler.looper || !predictionEligible(kind)) return
         abortXasrText()
@@ -591,6 +594,7 @@ class CodexMicroService : Service(), MicTransport {
             connectedDevice != null && keyboardNotificationsEnabled && _state.value.readiness.keyboardReady &&
             when (kind) {
                 PredictionSequence.Kind.Dot -> windowsDotShortcutSupported
+                PredictionSequence.Kind.Skydive -> true
                 PredictionSequence.Kind.Prediction ->
                     _settings.value.focusComposerBeforeTab && nativeLink.nativeReady && _state.value.readiness.nativeControlReady
             }

@@ -142,6 +142,9 @@ data class CustomKeyBinding(
 internal const val windowsDotShortcutSupported = false
 /** Dormant candidate binding, not a native Codex action. */
 internal val windowsDotShortcut = CustomKeyBinding(key = KeyboardKey.Period, modifiers = KeyboardModifier.Control.mask)
+/** User verified left Ctrl + left Shift + main Space opens Skydive on Windows. */
+internal val windowsSkydiveShortcut = CustomKeyBinding(key = KeyboardKey.Space,
+    modifiers = KeyboardModifier.Control.mask or KeyboardModifier.Shift.mask)
 
 enum class KeyboardModifier(val mask: Int, val label: String) {
     Control(0x01, "Ctrl"),

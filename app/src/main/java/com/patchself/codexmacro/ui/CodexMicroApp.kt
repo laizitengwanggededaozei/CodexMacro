@@ -62,6 +62,7 @@ fun CodexMicroApp(
     onJoystickPulse: (Double) -> Unit = { angle -> onJoystick(angle, 1.0); onJoystick(0.0, 0.0) },
     onMicToggle: (() -> Unit)? = null,
     onMicCancel: () -> Unit = {},
+    onOpenSkydive: () -> Unit = {},
 ) {
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var showLayerEditor by rememberSaveable { mutableStateOf(false) }
@@ -105,6 +106,7 @@ fun CodexMicroApp(
                 onShortcut = onShortcut,
                 onAcceptPrediction = onAcceptPrediction,
                 onOpenDot = onOpenDot,
+                onOpenSkydive = onOpenSkydive,
                 onClearComposer = onClearComposer,
                 onJoystick = onJoystick,
                 onJoystickPulse = { currentPulse(it) },

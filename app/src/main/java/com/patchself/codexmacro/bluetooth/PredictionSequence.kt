@@ -3,18 +3,23 @@ package com.patchself.codexmacro.bluetooth
 import com.patchself.codexmacro.protocol.CodexProtocol
 
 /**
- * One deliberate auxiliary keyboard gesture (focus-then-Tab or Windows Dot).
+ * One deliberate auxiliary keyboard gesture (focus-then-Tab or Windows shortcuts).
  * After Alt+L is released, allow a
  * short settling interval for the desktop UI to process focus. Transport
  * completion is not a focus or suggestion acknowledgement.
  */
 internal class PredictionSequence(val kind: Kind = Kind.Prediction, private val now: () -> Long) {
-    enum class Kind { Prediction, Dot }
-    val firstStep get() = if (kind == Kind.Dot) Step.DotDown else Step.FocusDown
+    enum class Kind { Prediction, Dot, Skydive }
+    val firstStep get() = when (kind) {
+        Kind.Prediction -> Step.FocusDown
+        Kind.Dot -> Step.DotDown
+        Kind.Skydive -> Step.SkydiveDown
+    }
     private val started = now()
     private var focusReleasedAt: Long? = null
     private var tabCompleted = false
     private var dotCompleted = false
+    private var skydiveCompleted = false
     enum class Step(val binding: CustomKeyBinding?, val pressed: Boolean) {
         FocusDown(CustomKeyBinding(key = KeyboardKey.L, modifiers = KeyboardModifier.Option.mask), true),
         FocusUp(null, false),
@@ -22,6 +27,8 @@ internal class PredictionSequence(val kind: Kind = Kind.Prediction, private val 
         TabUp(null, false),
         DotDown(windowsDotShortcut, true),
         DotUp(null, false),
+        SkydiveDown(windowsSkydiveShortcut, true),
+        SkydiveUp(null, false),
         RecoveryRelease(null, false);
 
         fun report(): ByteArray = binding?.inputReport(pressed) ?: CodexProtocol.keyboardReport(0, 0)
@@ -40,6 +47,7 @@ internal class PredictionSequence(val kind: Kind = Kind.Prediction, private val 
         return when (step) {
             Step.FocusDown -> kind == Kind.Prediction && elapsed in 0..maxRequestAgeMs
             Step.DotDown -> kind == Kind.Dot && !dotCompleted && elapsed in 0..maxRequestAgeMs
+            Step.SkydiveDown -> kind == Kind.Skydive && !skydiveCompleted && elapsed in 0..maxRequestAgeMs
             Step.TabDown -> kind == Kind.Prediction && !tabCompleted && elapsed in 0..maxRequestAgeMs &&
                 focusReleasedAt?.let { now() - it in focusSettleMs..maxFocusAgeMs } == true
             else -> false
@@ -70,7 +78,11 @@ internal class PredictionSequence(val kind: Kind = Kind.Prediction, private val 
                 dotCompleted = true
                 Step.DotUp
             }
-            Step.TabUp, Step.DotUp, Step.RecoveryRelease -> null
+            Step.SkydiveDown -> {
+                skydiveCompleted = true
+                Step.SkydiveUp
+            }
+            Step.TabUp, Step.DotUp, Step.SkydiveUp, Step.RecoveryRelease -> null
         }
     }
 

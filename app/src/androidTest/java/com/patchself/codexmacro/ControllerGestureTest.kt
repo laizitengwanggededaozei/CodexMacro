@@ -119,6 +119,7 @@ class ControllerGestureTest {
         val keyboard = mutableListOf<Pair<CustomKeyBinding, Boolean>>()
         var gateChecks = 0
         var dotActions = 0
+        var skyActions = 0
         var clearActions = 0
         composeRule.setContent {
                 CodexMacroTheme {
@@ -130,6 +131,7 @@ class ControllerGestureTest {
                         onKey = { key, action, agent -> native.add(Triple(key, action, agent)) },
                         onShortcut = { binding, pressed -> keyboard.add(binding to pressed) },
                         onOpenDot = { dotActions++ },
+                        onOpenSkydive = { skyActions++ },
                         onClearComposer = { clearActions++ },
                         onJoystick = { angle, distance -> analog.add(angle to distance) },
                         onJoystickPulse = { pulses += it },
@@ -185,14 +187,16 @@ class ControllerGestureTest {
         val dot = bounds(dotLabel)
         val clearLabel = context.getString(R.string.composer_clear_label)
         val clear = bounds(clearLabel)
-        val all = row1 + row2 + row3 + row4 + tab + dot + clear
-        assertTrue("Dot, Clear, Tab must not overlap and Tab stays lower/right",
-            if (root.width > root.height) dot.bottom <= clear.top && clear.bottom <= tab.top
-            else dot.right <= clear.left && clear.right <= tab.left)
+        val skyLabel = context.getString(R.string.keyboard_skydive_label)
+        val sky = bounds(skyLabel)
+        val all = row1 + row2 + row3 + row4 + tab + dot + clear + sky
+        assertTrue("Dot, Skydive, Clear, Tab must not overlap and Tab stays lower/right",
+            if (root.width > root.height) dot.bottom <= sky.top && sky.bottom <= clear.top && clear.bottom <= tab.top
+            else dot.right <= sky.left && sky.right <= clear.left && clear.right <= tab.left)
         context.openFileOutput("controller-$viewport.txt", 0).bufferedWriter().use {
             it.appendLine("viewport=$viewport root=$root density=$density fontScale=" + context.resources.configuration.fontScale)
             it.appendLine("minimumTargetDp=" + all.minOf { b -> minOf(b.width, b.height) / density })
-            it.appendLine("row1=$row1 dot=$dot clear=$clear tab=$tab")
+            it.appendLine("row1=$row1 dot=$dot sky=$sky clear=$clear tab=$tab")
         }
         // Always retain the actual rendered screen, even if the text measurement fails.
         snapshot("controller-$viewport-native.png")
@@ -232,6 +236,22 @@ class ControllerGestureTest {
                 val glyph = clearLayout.getBoundingBox(it)
                 glyph.left >= -1f && glyph.right <= clearLayout.multiParagraph.width + 1f
             })
+        val skyFace = if (context.resources.configuration.fontScale > 1.2f) "Sky" else "Skydive"
+        val skyText = composeRule.onNodeWithText(skyFace, useUnmergedTree = true).assertIsDisplayed()
+        val skyLayouts = mutableListOf<TextLayoutResult>()
+        skyText.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { get -> assertTrue(get(skyLayouts)) }
+        val skyLayout = skyLayouts.firstOrNull { it.layoutInput.text.text == skyFace } ?: error("No actual Skydive caption layout")
+        assertTrue("Skydive caption fits", skyLayout.lineCount == 1 &&
+            skyLayout.getLineEnd(0, visibleEnd = true) == skyFace.length && !skyLayout.isLineEllipsized(0) &&
+            skyFace.indices.all {
+                val glyph = skyLayout.getBoundingBox(it)
+                glyph.left >= -1f && glyph.right <= skyLayout.multiParagraph.width + 1f
+            })
+        composeRule.onNodeWithContentDescription(skyLabel).assertIsEnabled().performTouchInput { click() }
+        composeRule.runOnIdle {
+            assertEquals(1, skyActions)
+            assertTrue(keyboard.isEmpty() && native.isEmpty())
+        }
         composeRule.onNodeWithContentDescription(clearLabel).assertIsEnabled().performTouchInput { click() }
         composeRule.runOnIdle {
             assertEquals(1, clearActions)
@@ -414,6 +434,7 @@ class ControllerGestureTest {
         composeRule.onNodeWithContentDescription("Mic").assertIsNotEnabled()
         composeRule.onNodeWithContentDescription("Accept").assertIsNotEnabled()
         composeRule.onNodeWithContentDescription(dotLabel).assertIsNotEnabled()
+        composeRule.onNodeWithContentDescription(skyLabel).assertIsNotEnabled()
         composeRule.onNodeWithContentDescription(clearLabel).assertIsNotEnabled()
         snapshot("controller-$viewport-cross.png")
         composeRule.runOnIdle { assertTrue(pulses.isEmpty() && analog.isEmpty() && native.isEmpty()) }
@@ -487,6 +508,7 @@ class ControllerGestureTest {
             composeRule.onNodeWithContentDescription("Layer $layer").performTouchInput { click() }
             composeRule.onNodeWithContentDescription(keys[layer - 1].label).assertIsEnabled()
             composeRule.onAllNodesWithContentDescription(dotLabel, substring = false).assertCountEquals(0)
+            composeRule.onAllNodesWithContentDescription(skyLabel, substring = false).assertCountEquals(0)
             composeRule.onAllNodesWithContentDescription(clearLabel, substring = false).assertCountEquals(0)
             assertEquals(row1[1], bounds(keys[layer - 1].label))
             composeRule.onNodeWithContentDescription("Dial").assertIsNotEnabled()
@@ -509,6 +531,7 @@ class ControllerGestureTest {
         composeRule.onNodeWithContentDescription("Layer 6").performTouchInput { click() }
         assertEquals(row1[1], bounds("Agent 1"))
         assertEquals(dot, bounds(dotLabel))
+        assertEquals(sky, bounds(skyLabel))
         assertEquals(clear, bounds(clearLabel))
     }
 }

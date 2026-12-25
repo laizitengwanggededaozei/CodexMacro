@@ -180,6 +180,11 @@ class MainActivity : ComponentActivity() {
                     onShortcut = { binding, pressed -> service?.sendShortcut(binding, pressed) },
                     onAcceptPrediction = { service?.acceptPrediction() },
                     onOpenDot = { service?.openDot() },
+                    onOpenSkydive = {
+                        if (!phoneMic.isBusy && !micHeld.value && micStatus.value !in
+                            listOf("connecting", "recording", "headset_recording", "draining"))
+                            service?.openSkydive()
+                    },
                     onClearComposer = { service?.clearComposer() },
                     onCancelPrediction = { service?.cancelPrediction() },
                     onJoystick = { angle, distance -> service?.sendJoystick(angle, distance) },

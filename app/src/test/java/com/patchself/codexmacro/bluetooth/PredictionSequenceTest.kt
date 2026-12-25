@@ -28,6 +28,35 @@ class PredictionSequenceTest {
     }
 
     @Test
+    fun skydiveUsesOnlyLeftCtrlShiftSpaceAndNeutral() {
+        var now = 0L
+        val sequence = PredictionSequence(PredictionSequence.Kind.Skydive) { now }
+        val down = sequence.firstStep
+        assertEquals(PredictionSequence.Step.SkydiveDown, down)
+        assertFalse(sequence.maySend(PredictionSequence.Step.FocusDown, true))
+        assertFalse(sequence.maySend(PredictionSequence.Step.TabDown, true))
+        assertFalse(sequence.maySend(PredictionSequence.Step.DotDown, true))
+        assertFalse(sequence.maySend(down, false))
+        assertArrayEquals(byteArrayOf(3,0,0x2c,0,0,0,0,0), down.report())
+        assertTrue(sequence.maySend(down, true))
+        val up = sequence.completed(down, true, true)!!
+        assertEquals(PredictionSequence.Step.SkydiveUp, up)
+        assertArrayEquals(ByteArray(8), up.report())
+        assertFalse(sequence.maySend(down, true))
+        assertNull(sequence.completed(up, true, true))
+        val competing = PredictionSequence(PredictionSequence.Kind.Skydive) { now }
+        competing.cancel()
+        assertFalse(competing.maySend(competing.firstStep, true))
+        assertEquals(PredictionSequence.Step.RecoveryRelease, competing.completed(competing.firstStep, true, false))
+        val stale = PredictionSequence(PredictionSequence.Kind.Skydive) { now }
+        now += 1001
+        assertFalse(stale.maySend(stale.firstStep, true))
+        val failed = PredictionSequence(PredictionSequence.Kind.Skydive) { now }
+        assertEquals(PredictionSequence.Step.RecoveryRelease, failed.completed(failed.firstStep, false, true))
+        assertFalse(failed.maySend(failed.firstStep, true))
+    }
+
+    @Test
     fun dotUsesExactlyOneCtrlPeriodPairAndNoFocusOrTabReports() {
         var now = 0L
         val sequence = PredictionSequence(PredictionSequence.Kind.Dot) { now }

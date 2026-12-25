@@ -33,6 +33,8 @@ import com.patchself.codexmacro.protocol.ControllerPhase
 import com.patchself.codexmacro.protocol.ControllerReadiness
 import com.patchself.codexmacro.protocol.ControllerState
 import com.patchself.codexmacro.ui.CodexMicroApp
+import com.patchself.codexmacro.ui.MicPhase
+import com.patchself.codexmacro.ui.MicPresentation
 import com.patchself.codexmacro.ui.theme.CodexMacroTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -52,6 +54,8 @@ class PredictionTabTest {
         val keyboardEvents = mutableListOf<Pair<CustomKeyBinding, Boolean>>()
         val nativeEvents = mutableListOf<String>()
         var dotActions = 0
+        var skyActions = 0
+        val mic = mutableStateOf(MicPresentation())
         var clearActions = 0
         composeRule.setContent {
             CodexMacroTheme {
@@ -61,6 +65,8 @@ class PredictionTabTest {
                     onKey = { key, _, _ -> nativeEvents.add(key) },
                     onShortcut = { binding, pressed -> keyboardEvents.add(binding to pressed) },
                     onOpenDot = { dotActions++ },
+                    onOpenSkydive = { skyActions++ },
+                    micPresentation = mic.value,
                     onClearComposer = { clearActions++ },
                     onJoystick = { _, _ -> }, onCycleLayer = {},
                 )
@@ -92,10 +98,22 @@ class PredictionTabTest {
         clear.assertIsNotEnabled().performTouchInput { click() } // old receiver, no capability
         composeRule.runOnIdle { assertEquals(0, clearActions) }
         dot.performTouchInput { click() }
+        val sky = composeRule.onNodeWithContentDescription(context.getString(R.string.keyboard_skydive_label), substring = false)
+        sky.assertIsDisplayed().assertIsEnabled().performTouchInput { click() }
         composeRule.runOnIdle {
+            assertEquals(1, skyActions)
             assertEquals(2, keyboardEvents.size) // no raw modifier shortcut
             assertEquals(0, dotActions) // no dedicated action or raw HID
             assertTrue(nativeEvents.isEmpty())
+        }
+        for (phase in listOf(MicPhase.Connecting, MicPhase.RecordingPhone, MicPhase.RecordingHeadset, MicPhase.Draining)) {
+            composeRule.runOnIdle { mic.value = MicPresentation(phase = phase) }
+            sky.assertIsNotEnabled().performTouchInput { click() }
+            composeRule.runOnIdle { assertEquals(1, skyActions) }
+        }
+        composeRule.runOnIdle { mic.value = MicPresentation() }
+        sky.assertIsEnabled()
+        composeRule.runOnIdle {
             state.value = state.value.copy(readiness = state.value.readiness.copy(keyboardReady = false))
         }
         tab.assertIsNotEnabled()
@@ -103,7 +121,9 @@ class PredictionTabTest {
                 context.getString(R.string.keyboard_tab_unavailable)))
         tab.performTouchInput { click() }
         dot.assertIsNotEnabled().performTouchInput { click() }
+        sky.assertIsNotEnabled().performTouchInput { click() }
         composeRule.runOnIdle {
+            assertEquals(1, skyActions)
             assertEquals(2, keyboardEvents.size)
             assertEquals(0, dotActions)
             assertTrue(nativeEvents.isEmpty())

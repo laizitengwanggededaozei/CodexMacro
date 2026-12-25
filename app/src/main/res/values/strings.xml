@@ -124,6 +124,8 @@
     <string name="settings_focus_composer_description">For Codex Desktop with the focus-main-chat shortcut set to Alt+L. Enables Accept in place of plain Tab. Leave off for other hosts or bindings.</string>
     <string name="keyboard_dot_label">Dot</string>
     <string name="keyboard_dot_host_unverified">Disabled until the desktop Dot shortcut is verified.</string>
+    <string name="keyboard_skydive_label">Skydive</string>
+    <string name="keyboard_skydive_context">Open Skydive on Windows: Ctrl+Shift+Space. Does not record from the phone or send a message.</string>
     <string name="keyboard_dot_context">Open your Dot: Windows desktop Ctrl+period. Use when ChatGPT is foreground and this shortcut is configured. No message is sent.</string>
     <string name="keyboard_accept_label">Accept</string>
     <string name="keyboard_accept_context">Alt+L, then Tab. Use only with Codex Desktop in the foreground and a visible prediction. Otherwise these keys follow host behavior. Never sends a message.</string>
