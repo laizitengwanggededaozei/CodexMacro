@@ -125,4 +125,23 @@
     <string name="keyboard_accept_label">采纳</string>
     <string name="keyboard_accept_context">先按 Alt+L，再按 Tab。仅在 Codex 桌面端位于前台且有可见预测时使用；其他情况遵循主机键盘行为。不会自动发送消息。</string>
     <string name="keyboard_accept_unavailable">Codex 控制和键盘均须就绪。</string>
+    <string name="status_pc_label">电脑蓝牙连接</string>
+    <string name="status_codex_label">Codex 连接</string>
+    <string name="status_audio_label">音频接收器</string>
+    <string name="status_audio_offline">音频接收器未连接</string>
+    <string name="status_bluetooth_failed">蓝牙启动失败</string>
+    <string name="status_start_retry">点击启动重试</string>
+    <string name="status_pair_waiting">请在电脑的蓝牙设置中完成配对。</string>
+    <string name="status_codex_waiting">请打开电脑端 Codex 完成连接。</string>
+    <string name="status_audio_waiting">请启动电脑端的音频接收器。</string>
+    <string name="service_advertising_retry">正在尝试恢复蓝牙广播…</string>
+    <string name="phone_mic_host_held">已按住电脑麦克风键</string>
+    <string name="phone_mic_recording_short">录音中</string>
+    <string name="phone_mic_headset_recording_short">耳机收音中</string>
+    <string name="settings_haptics">触感反馈</string>
+    <string name="settings_haptics_description">按键和旋钮遵循系统触感设置，使用麦克风时保持静音。</string>
+    <string name="status_mic_permission">需要麦克风权限，按住麦克风授权</string>
+    <string name="status_audio_not_ready">音频接收器未就绪，请在电脑重新连接。</string>
+    <string name="status_retry_action">重试</string>
+    <string name="status_headset_error_short">耳机麦克风不可用，重试或断开耳机。</string>
 </resources>

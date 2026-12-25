@@ -94,6 +94,7 @@ for file in controller-portrait.png controller-portrait.txt; do
     fi
 done
 run_suite PredictionTabTest '2 tests' || failed=1
+run_suite ControllerPresentationTest '2 tests' || failed=1
 # The same app/test APK is exercised in the real tall, landscape, compact and larger-font viewports.
 run_controller_viewport() {
     local viewport=$1
@@ -115,6 +116,14 @@ adb shell settings put system font_scale 1.0
 run_controller_viewport compact
 adb shell settings put system font_scale 1.5
 run_controller_viewport compact-font
+for file in controller-compact-font-recovering.png controller-compact-font-error.png controller-compact-font-headset-error.png controller-compact-font-recording.png; do
+    if adb shell run-as "$pkg" test -s "files/$file"; then
+        adb exec-out run-as "$pkg" cat "files/$file" > "$out/$file"
+    else
+        echo "::error::Missing controller status evidence: $file"
+        failed=1
+    fi
+done
 adb shell wm size 1600x2100
 run_controller_viewport large-font
 adb shell settings put system font_scale 1.0

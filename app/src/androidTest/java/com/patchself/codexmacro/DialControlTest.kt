@@ -5,14 +5,14 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.hapticfeedback.HapticFeedback
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import com.patchself.codexmacro.ui.components.DialControl
+import com.patchself.codexmacro.ui.components.ControllerHapticGate
+import com.patchself.codexmacro.ui.components.HapticCue
+import com.patchself.codexmacro.ui.components.LocalControllerHaptics
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -80,15 +80,11 @@ class DialControlTest {
     }
 
     @Test
-    fun clockwiseOuterDragKeepsOriginalDetentsAndOneHapticPerStep() {
+    fun clockwiseOuterDragKeepsEveryDetentWhileCoalescingBurstHaptics() {
         val events = mutableListOf<String>()
-        val ticks = mutableListOf<HapticFeedbackType>()
+        val ticks = mutableListOf<HapticCue>()
         composeRule.setContent {
-            CompositionLocalProvider(LocalHapticFeedback provides object : HapticFeedback {
-                override fun performHapticFeedback(hapticFeedbackType: HapticFeedbackType) {
-                    ticks += hapticFeedbackType
-                }
-            }) {
+            CompositionLocalProvider(LocalControllerHaptics provides ControllerHapticGate({ true }, { 0L }, { ticks += it })) {
                 DialControl(
                     enabled = true,
                     modifier = Modifier.size(200.dp),
@@ -106,7 +102,7 @@ class DialControlTest {
         composeRule.runOnIdle {
             assertTrue(events.size >= 5)
             assertTrue(events.all { it == "ENC_CC:2" })
-            assertEquals(events.size, ticks.size)
+            assertEquals(listOf(HapticCue.Detent), ticks)
         }
     }
 
@@ -142,14 +138,10 @@ class DialControlTest {
     @Test
     fun deliberateHoldCancelsWithOneReleaseAndDisabledControlIsSilent() {
         val events = CopyOnWriteArrayList<String>()
-        val ticks = mutableListOf<HapticFeedbackType>()
+        val ticks = mutableListOf<HapticCue>()
         val enabled = mutableStateOf(true)
         composeRule.setContent {
-            CompositionLocalProvider(LocalHapticFeedback provides object : HapticFeedback {
-                override fun performHapticFeedback(hapticFeedbackType: HapticFeedbackType) {
-                    ticks += hapticFeedbackType
-                }
-            }) {
+            CompositionLocalProvider(LocalControllerHaptics provides ControllerHapticGate({ true }, { 0L }, { ticks += it })) {
                 DialControl(
                     enabled = enabled.value,
                     modifier = Modifier.size(200.dp),

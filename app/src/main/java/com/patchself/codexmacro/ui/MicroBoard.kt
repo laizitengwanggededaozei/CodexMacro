@@ -17,6 +17,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -77,6 +80,9 @@ internal fun MicroBoard(
     onCycleLayer: () -> Unit,
     modifier: Modifier = Modifier,
     onEditSlot: ((Int) -> Unit)? = null,
+    mic: MicPresentation = MicPresentation(),
+    predictionOnSide: Boolean = false,
+    prediction: (@Composable (Modifier) -> Unit)? = null,
 ) {
     val activeLayer = settings.activeLayer.coerceIn(0, CommandKeycap.layerCount - 1)
     val isCodexLayer = activeLayer == 0
@@ -123,11 +129,13 @@ internal fun MicroBoard(
     BoxWithConstraints(modifier) {
         // Preserve the four-column hardware geometry. Spend less space on the
         // decorative bezel/gaps before shrinking actual touch targets.
-        val shortSide = minOf(maxWidth, maxHeight)
+        val coreWidth = maxWidth - if (prediction != null && predictionOnSide) 62.dp else 0.dp
+        val coreHeight = maxHeight - if (prediction != null && !predictionOnSide) 56.dp else 0.dp
+        val shortSide = minOf(coreWidth, coreHeight)
         val tight = shortSide < 270.dp
         val compact = shortSide < 310.dp
-        val frameInset = if (tight) 4.dp else if (compact) 6.dp else 11.dp
-        val boardInset = if (tight) 4.dp else if (compact) 8.dp else 16.dp
+        val frameInset = if (tight) 3.dp else if (compact) 6.dp else 11.dp
+        val boardInset = if (tight) 3.dp else if (compact) 8.dp else 16.dp
         val keyGap = if (tight) 3.dp else if (compact) 4.dp else 8.dp
         Surface(
             modifier = Modifier.fillMaxSize(),
@@ -144,8 +152,10 @@ internal fun MicroBoard(
                     border = BorderStroke(1.dp, Color(0xFFB8BFBB)),
                 ) {
                     Box(Modifier.fillMaxSize()) {
-                        Column(Modifier.fillMaxSize().padding(boardInset)) {
-                            BoardMarkings(tight)
+                        Row(Modifier.fillMaxSize().padding(boardInset)) {
+                          Column(Modifier.weight(1f).fillMaxHeight()) {
+                            // On a short compact deck, preserve all four 48dp rows before decorative engraving.
+                            if (!tight || prediction == null) BoardMarkings(tight)
                             Column(
                                 Modifier.weight(1f),
                                 verticalArrangement = Arrangement.spacedBy(keyGap),
@@ -279,6 +289,9 @@ internal fun MicroBoard(
                                                     )
                                                 },
                                                 onClick = onEditSlot?.let { edit -> { edit(index) } },
+                                                mic = if (index == 4 && onEditSlot == null) mic else null,
+                                                micDetail = if (index == 4 && onEditSlot == null) mic.detail(state) else null,
+                                                receiverLinked = state.readiness.receiverLinked,
                                                 onKey = onKey,
                                             )
                                         } else {
@@ -302,6 +315,19 @@ internal fun MicroBoard(
                                     }
                                 }
                             }
+                            if (prediction != null && !predictionOnSide) {
+                                Spacer(Modifier.height(keyGap))
+                                Box(Modifier.fillMaxWidth().height(48.dp), contentAlignment = Alignment.CenterEnd) {
+                                    prediction(Modifier.width(72.dp).height(48.dp))
+                                }
+                            }
+                          }
+                          if (prediction != null && predictionOnSide) {
+                              Spacer(Modifier.width(keyGap))
+                              Box(Modifier.width(54.dp).fillMaxHeight(), contentAlignment = Alignment.BottomCenter) {
+                                  prediction(Modifier.width(54.dp).height(48.dp))
+                              }
+                          }
                         }
                     }
                 }

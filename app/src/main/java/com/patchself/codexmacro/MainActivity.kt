@@ -28,6 +28,8 @@ import com.patchself.codexmacro.bluetooth.CodexMicroService
 import com.patchself.codexmacro.bluetooth.ControllerSettings
 import com.patchself.codexmacro.protocol.ControllerState
 import com.patchself.codexmacro.ui.CodexMicroApp
+import com.patchself.codexmacro.ui.MicPhase
+import com.patchself.codexmacro.ui.MicPresentation
 import com.patchself.codexmacro.ui.theme.CodexMacroTheme
 
 class MainActivity : ComponentActivity() {
@@ -38,6 +40,8 @@ class MainActivity : ComponentActivity() {
     private val micStatus = mutableStateOf("idle")
     private val usePhoneMic = mutableStateOf(true)
     private var micPress = false
+    private val micHeld = mutableStateOf(false)
+    private val hapticsEnabled = mutableStateOf(true)
     private val micPermissions = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
         micStatus.value = if (it) "idle" else "permission"
     }
@@ -70,6 +74,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         phoneMic = PhoneMic(this) { micStatus.value = it }
         usePhoneMic.value = phoneMic.enabled
+        hapticsEnabled.value = getSharedPreferences("controller_ui", MODE_PRIVATE).getBoolean("haptics_enabled", true)
         enableEdgeToEdge()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             window.isNavigationBarContrastEnforced = false
@@ -97,28 +102,45 @@ class MainActivity : ComponentActivity() {
                 LaunchedEffect(audioPayload >= 120) {
                     if (audioPayload >= 120 && micStatus.value in listOf("pair", "error")) micStatus.value = "idle"
                 }
-                val shownState = state.copy(message = when {
-                    !state.readiness.nativeControlReady -> state.message
-                    micStatus.value == "recording" || micStatus.value == "headset_recording" || micStatus.value == "draining" -> micMessage(micStatus.value)
-                    settings.activeLayer != 0 -> state.message
-                    micStatus.value != "idle" -> micMessage(micStatus.value)
-                    !usePhoneMic.value -> getString(R.string.phone_mic_host)
-                    state.readiness.receiverLinked && audioPayload >= 120 -> getString(R.string.phone_mic_receiver_linked)
-                    else -> getString(R.string.phone_mic_pair)
-                })
+                val presentation = MicPresentation(
+                    phase = when (micStatus.value) {
+                        "connecting" -> MicPhase.Connecting
+                        "recording" -> MicPhase.RecordingPhone
+                        "headset_recording" -> MicPhase.RecordingHeadset
+                        "draining" -> MicPhase.Draining
+                        "pair" -> MicPhase.Pair
+                        "permission" -> MicPhase.Permission
+                        "error" -> MicPhase.Error
+                        "headset_error" -> MicPhase.HeadsetError
+                        else -> MicPhase.Idle
+                    },
+                    phoneInput = usePhoneMic.value,
+                    keyHeld = micHeld.value,
+                )
                 CodexMicroApp(
-                    state = shownState,
+                    state = state,
+                    micPresentation = presentation,
+                    hapticsEnabled = hapticsEnabled.value,
+                    liveHapticsAllowed = {
+                        hapticsEnabled.value && !micHeld.value && micStatus.value !in
+                            listOf("connecting", "recording", "headset_recording", "draining")
+                    },
+                    onHapticsChange = { enabled ->
+                        hapticsEnabled.value = enabled
+                        getSharedPreferences("controller_ui", MODE_PRIVATE).edit().putBoolean("haptics_enabled", enabled).apply()
+                    },
                     settings = settings,
                     onSettingsChange = { service?.updateSettings(it) },
                     onStart = {
                         pendingStart = true
                         ensureReadyAndStart()
                     },
-                    onStop = { phoneMic.cancel(); micStatus.value = "idle"; service?.stopController() },
+                    onStop = { phoneMic.cancel(); micHeld.value = false; micStatus.value = "idle"; service?.stopController() },
                     onOpenBluetoothSettings = {
                         startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
                     },
                     onKey = { key, action, agent ->
+                        if (key == "ACT10") micHeld.value = action == 1
                         if (key == "ACT10" && (phoneMic.enabled || micPress)) {
                             if (action == 1) {
                                 micPress = true
@@ -145,12 +167,14 @@ class MainActivity : ComponentActivity() {
 
     override fun onPause() {
         phoneMic.cancel()
+        micHeld.value = false
         super.onPause()
     }
 
     override fun onStop() {
         phoneMic.cancel()
         micPress = false
+        micHeld.value = false
         if (isBound) {
             unbindService(serviceConnection)
             isBound = false
@@ -158,17 +182,6 @@ class MainActivity : ComponentActivity() {
         }
         super.onStop()
     }
-
-    private fun micMessage(status: String): String = getString(when (status) {
-        "connecting" -> R.string.phone_mic_connecting
-        "recording" -> R.string.phone_mic_recording
-        "headset_recording" -> R.string.phone_mic_headset_recording
-        "headset_error" -> R.string.phone_mic_headset_error
-        "draining" -> R.string.phone_mic_draining
-        "pair" -> R.string.phone_mic_pair
-        "permission" -> R.string.phone_mic_permission
-        else -> R.string.phone_mic_error
-    })
 
     private fun requestMicPermissions(): Boolean {
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) return true

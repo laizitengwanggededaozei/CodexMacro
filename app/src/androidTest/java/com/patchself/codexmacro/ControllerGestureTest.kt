@@ -1,14 +1,10 @@
 package com.patchself.codexmacro
 
 import android.graphics.Bitmap
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.asAndroidBitmap
-import androidx.compose.ui.hapticfeedback.HapticFeedback
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -27,6 +23,8 @@ import com.patchself.codexmacro.protocol.ControllerPhase
 import com.patchself.codexmacro.protocol.ControllerReadiness
 import com.patchself.codexmacro.protocol.ControllerState
 import com.patchself.codexmacro.ui.CodexMicroApp
+import com.patchself.codexmacro.ui.MicPresentation
+import com.patchself.codexmacro.ui.MicPhase
 import com.patchself.codexmacro.ui.theme.CodexMacroTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -50,17 +48,15 @@ class ControllerGestureTest {
         }))
         val state = mutableStateOf(ControllerState(
             phase = ControllerPhase.CONNECTED,
-            readiness = ControllerReadiness(bluetoothLinked = true, nativeControlReady = true, keyboardReady = true),
-            message = context.getString(R.string.phone_mic_recording),
+            readiness = ControllerReadiness(bluetoothLinked = true, nativeControlReady = true, keyboardReady = true, receiverLinked = true),
+            message = context.getString(R.string.service_connected),
         ))
+        val micPresentation = mutableStateOf(MicPresentation())
         val native = mutableListOf<Triple<String, Int, Int?>>()
         val analog = mutableListOf<Pair<Double, Double>>()
         val keyboard = mutableListOf<Pair<CustomKeyBinding, Boolean>>()
-        val ticks = mutableListOf<HapticFeedbackType>()
+        var gateChecks = 0
         composeRule.setContent {
-            CompositionLocalProvider(LocalHapticFeedback provides object : HapticFeedback {
-                override fun performHapticFeedback(hapticFeedbackType: HapticFeedbackType) { ticks += hapticFeedbackType }
-            }) {
                 CodexMacroTheme {
                     CodexMicroApp(
                         state = state.value,
@@ -70,19 +66,19 @@ class ControllerGestureTest {
                         onKey = { key, action, agent -> native.add(Triple(key, action, agent)) },
                         onShortcut = { binding, pressed -> keyboard.add(binding to pressed) },
                         onJoystick = { angle, distance -> analog.add(angle to distance) },
+                        liveHapticsAllowed = { gateChecks++; false },
+                        micPresentation = micPresentation.value,
                         onCycleLayer = {
                             val layer = (settings.value.activeLayer + 1) % 6
                             settings.value = settings.value.copy(activeLayer = layer)
                             // Deliberately vary real resource strings to exercise the fixed status area.
                             state.value = state.value.copy(message = context.getString(
-                                if (layer == 0) R.string.phone_mic_recording
-                                else if (layer % 2 == 0) R.string.service_waiting_keyboard_subscription
+                                if (layer == 0) R.string.service_connected
                                 else R.string.service_custom_layer_connected
                             ))
                         },
                     )
                 }
-            }
         }
         fun bounds(label: String): Rect =
             composeRule.onNodeWithContentDescription(label).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
@@ -126,6 +122,49 @@ class ControllerGestureTest {
         assertTrue("48dp targets should fit the tested viewport $viewport: $root",
             all.all { it.width >= 48 * density - 2 && it.height >= 48 * density - 2 })
         (1..6).forEach { composeRule.onNodeWithText("Agent $it", useUnmergedTree = true).assertIsDisplayed() }
+        if (viewport == "compact-font") {
+            for (action in listOf(R.string.action_settings, R.string.notification_stop)) {
+                val target = composeRule.onNodeWithText(context.getString(action)).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+                assertTrue("Header action must retain a usable target", target.width >= 48 * density - 2 && target.height >= 48 * density - 2)
+            }
+            val connected = state.value
+            // Direct recovery/failure status must not consume the already-tight
+            // four-column key geometry at actual 320 x 480dp / 1.5x font scale.
+            composeRule.runOnIdle {
+                state.value = ControllerState(phase = ControllerPhase.ADVERTISING, advertisingRecovering = true,
+                    message = context.getString(R.string.service_advertising_retry))
+            }
+            snapshot("controller-compact-font-recovering.png")
+            composeRule.onNodeWithText(context.getString(R.string.service_advertising_retry),
+                substring = true, useUnmergedTree = true).assertIsDisplayed()
+            assertEquals(row1[1], bounds("Agent 1"))
+            composeRule.runOnIdle {
+                state.value = ControllerState(phase = ControllerPhase.ERROR,
+                    message = context.getString(R.string.service_advertising_failed, 3))
+            }
+            snapshot("controller-compact-font-error.png")
+            composeRule.onNodeWithText(context.getString(R.string.service_advertising_failed, 3),
+                substring = true, useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithText(context.getString(R.string.status_retry_action)).assertIsDisplayed()
+            assertEquals(row1[1], bounds("Agent 1"))
+            composeRule.runOnIdle {
+                state.value = connected
+                micPresentation.value = MicPresentation(phase = MicPhase.HeadsetError)
+            }
+            snapshot("controller-compact-font-headset-error.png")
+            composeRule.onNodeWithText(context.getString(R.string.status_headset_error_short),
+                useUnmergedTree = true).assertIsDisplayed()
+            assertEquals(row1[1], bounds("Agent 1"))
+            composeRule.runOnIdle {
+                micPresentation.value = MicPresentation(phase = MicPhase.RecordingHeadset, keyHeld = true)
+            }
+            snapshot("controller-compact-font-recording.png")
+            composeRule.onNodeWithText(context.getString(R.string.phone_mic_headset_recording_short),
+                useUnmergedTree = true).assertIsDisplayed()
+            assertEquals(row1[1], bounds("Agent 1"))
+            composeRule.runOnIdle { micPresentation.value = MicPresentation() }
+            assertEquals(row1[1], bounds("Agent 1"))
+        }
 
         // Compare two real dial gestures on the very same cell and viewport.
         val dial = composeRule.onNodeWithContentDescription("Dial")
@@ -184,12 +223,12 @@ class ControllerGestureTest {
             composeRule.onNodeWithContentDescription("Dial").assertIsNotEnabled()
             composeRule.onNodeWithContentDescription("Analog stick").assertIsNotEnabled()
             if (layer == 1) snapshot("controller-$viewport-custom.png")
-            val tickCount = composeRule.runOnIdle { ticks.size }
+            val tickCount = composeRule.runOnIdle { gateChecks }
             dial.performTouchInput { down(center); moveTo(Offset(width * .9f, height / 2f), 90); up() }
             stick.performTouchInput { down(center); moveTo(Offset(width * .75f, height / 2f), 90); up() }
             composeRule.runOnIdle {
                 assertTrue(native.isEmpty() && analog.isEmpty())
-                assertEquals(tickCount, ticks.size)
+                assertEquals(tickCount, gateChecks)
             }
             composeRule.onNodeWithContentDescription(keys[layer - 1].label).performTouchInput { click() }
             composeRule.runOnIdle {

@@ -3,6 +3,7 @@ package com.patchself.codexmacro.ui.components
 import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.annotation.DrawableRes
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -47,9 +48,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -58,6 +57,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -70,6 +70,8 @@ import com.patchself.codexmacro.bluetooth.CustomKeyBinding
 import com.patchself.codexmacro.protocol.CodexProtocol
 import com.patchself.codexmacro.protocol.ThreadLight
 import com.patchself.codexmacro.ui.theme.CodexMacroTheme
+import com.patchself.codexmacro.ui.MicPresentation
+import com.patchself.codexmacro.ui.MicPhase
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -127,16 +129,27 @@ fun CommandKey(
     modifier: Modifier = Modifier,
     description: String? = null,
     onClick: (() -> Unit)? = null,
+    mic: MicPresentation? = null,
+    micDetail: String? = null,
+    receiverLinked: Boolean = false,
     onKey: (String, Int, Int?) -> Unit,
 ) {
     val label = localizedKeycapLabel(keycap)
+    val recording = id == "ACT10" && mic?.recording == true
+    val visibleLabel = if (recording) stringResource(if (mic?.phase == MicPhase.RecordingHeadset)
+        R.string.phone_mic_headset_recording_short else R.string.phone_mic_recording_short) else label
     HardwareKey(
         symbol = if (keycap.iconRes() == null) keycap.glyph else null,
         iconRes = keycap.iconRes(),
         description = description ?: label,
-        label = label,
+        label = visibleLabel,
         largeIcon = keycap == CommandKeycap.Mic,
-        showLabel = showLabel,
+        micLamp = if (mic != null && id == "ACT10") receiverLinked else null,
+        recording = recording,
+        statusDetail = micDetail,
+        hapticOnPress = id != "ACT10",
+
+        showLabel = showLabel || recording,
         enabled = enabled,
         glow = glow,
         modifier = modifier,
@@ -248,6 +261,10 @@ private fun HardwareKey(
     description: String,
     label: String = description,
     largeIcon: Boolean = false,
+    micLamp: Boolean? = null,
+    recording: Boolean = false,
+    statusDetail: String? = null,
+    hapticOnPress: Boolean = true,
     showLabel: Boolean,
     enabled: Boolean,
     glow: Color,
@@ -260,8 +277,14 @@ private fun HardwareKey(
     val clickInteraction = remember { MutableInteractionSource() }
     val clickedPressed by clickInteraction.collectIsPressedAsState()
     val isPressed = pressed || clickedPressed
-    val haptics = LocalHapticFeedback.current
-    val face = if (isPressed) Color(0xFFE6E4DE) else Color(0xFFF9F8F4)
+    val haptics = LocalControllerHaptics.current
+    val lampColor by animateColorAsState(if (micLamp == true) Color(0xFF86C8A4) else Color.Transparent,
+        animationSpec = tween(200), label = "receiver-lamp")
+    val face = when {
+        recording -> Color(0xFFFAE8E2)
+        isPressed -> Color(0xFFE6E4DE)
+        else -> Color(0xFFF9F8F4)
+    }
     val content = if (glow.luminance() > 0.65f) Color(0xFF33302B) else Color(0xFF242320)
     val visibleGlow = if (enabled) glow else Color.Transparent
     val inputModifier = if (onClick == null) {
@@ -270,7 +293,7 @@ private fun HardwareKey(
             awaitEachGesture {
                 awaitFirstDown(requireUnconsumed = false)
                 pressed = true
-                haptics.performHapticFeedback(HapticFeedbackType.KeyboardTap)
+                if (hapticOnPress) haptics.play(HapticCue.Key)
                 onPress()
                 try {
                     waitForUpOrCancellation()
@@ -291,10 +314,11 @@ private fun HardwareKey(
         modifier = modifier
             .alpha(if (enabled) 1f else 0.68f)
             .shadow(if (!enabled) 0.dp else if (isPressed) 2.dp else 7.dp, keyShape)
-            .border(1.dp, if (enabled) glow else Color(0xFFB8BFBB), keyShape)
+            .border(1.dp, if (recording) Color(0xFFC57B6A) else if (enabled) glow else Color(0xFFB8BFBB), keyShape)
             .semantics {
                 role = Role.Button
                 contentDescription = description
+                if (statusDetail != null) stateDescription = statusDetail
                 if (!enabled) disabled()
             }
             .then(inputModifier),
@@ -313,6 +337,10 @@ private fun HardwareKey(
                     .clip(CircleShape)
                     .hardwareKeyFingerDivot(isPressed, enabled),
             )
+            if (micLamp != null) {
+                // Receiver-link lamp is independent from active recording, which changes the key face and label.
+                Box(Modifier.align(Alignment.TopEnd).padding(7.dp).size(7.dp).background(lampColor, CircleShape))
+            }
             val iconSize = minOf(if (largeIcon) 28.dp else 25.dp, minOf(maxWidth, maxHeight) * 0.42f)
             val labelLineHeight = if (minOf(maxWidth, maxHeight) < 60.dp) 10.sp else androidx.compose.ui.unit.TextUnit.Unspecified
             Column(Modifier.padding(horizontal = 2.dp), horizontalAlignment = Alignment.CenterHorizontally) {

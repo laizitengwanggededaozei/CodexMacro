@@ -20,9 +20,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -50,7 +48,7 @@ fun JoystickControl(
     onJoystick: (Double, Double) -> Unit,
 ) {
     var offset by remember { mutableStateOf(Offset.Zero) }
-    val haptics = LocalHapticFeedback.current
+    val haptics = LocalControllerHaptics.current
     val currentOnJoystick by rememberUpdatedState(onJoystick)
     val description = stringResource(R.string.analog_stick_description)
     Box(
@@ -76,7 +74,7 @@ fun JoystickControl(
                             val vector = change.position - down.position
                             val distance = hypot(vector.x, vector.y)
                             if (distance > deadZone) {
-                                if (!moving) haptics.performHapticFeedback(HapticFeedbackType.KeyboardTap)
+                                if (!moving) haptics.play(HapticCue.StickEntry)
                                 moving = true
                                 val strength = ((distance - deadZone) / (maxTravel - deadZone)).coerceIn(0f, 1f)
                                 val angle = (atan2(vector.y, vector.x) / (2 * PI) + 1.0) % 1.0

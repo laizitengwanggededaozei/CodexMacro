@@ -882,6 +882,8 @@ class CodexMicroService : Service(), MicTransport {
                             traceLink("advertising already started without confirmed active attempt; restarting once")
                             if (advertiseCallback === this) advertiseCallback = null
                             runCatching { advertiser.stopAdvertising(this) }
+                            setPhase(ControllerPhase.ADVERTISING, hostName = null,
+                                message = getString(R.string.service_advertising_retry), advertisingRecovering = true)
                             val generation = controllerGeneration
                             handler.postDelayed({
                                 if (generation == controllerGeneration && advertising.canRetry(attempt)) startAdvertising(retry = true)
@@ -1435,8 +1437,10 @@ class CodexMicroService : Service(), MicTransport {
         phase: ControllerPhase,
         hostName: String? = _state.value.hostName,
         message: String? = null,
+        advertisingRecovering: Boolean = false,
     ) {
-        _state.value = _state.value.copy(phase = phase, hostName = hostName, message = message, readiness = currentReadiness())
+        _state.value = _state.value.copy(phase = phase, hostName = hostName, message = message,
+            readiness = currentReadiness(), advertisingRecovering = advertisingRecovering)
         updateNotification()
     }
 

@@ -26,10 +26,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.clipRect
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.isOutOfBounds
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -52,7 +50,7 @@ fun DialControl(
     modifier: Modifier = Modifier,
     onKey: (String, Int, Int?) -> Unit,
 ) {
-    val haptics = LocalHapticFeedback.current
+    val haptics = LocalControllerHaptics.current
     var rotation by remember { mutableFloatStateOf(0f) }
     var pressed by remember { mutableStateOf(false) }
     val currentOnKey by rememberUpdatedState(onKey)
@@ -94,7 +92,7 @@ fun DialControl(
                             if (event == null) {
                                 mode = DialGesture.Holding
                                 keyDown = true
-                                haptics.performHapticFeedback(HapticFeedbackType.KeyboardTap)
+                                haptics.play(HapticCue.DialClick)
                                 dispatch("ENC", 1, null)
                                 continue
                             }
@@ -105,7 +103,7 @@ fun DialControl(
                             if (!change.pressed) {
                                 if (mode == DialGesture.Pending && total.getDistance() <= slop) {
                                     keyDown = true
-                                    haptics.performHapticFeedback(HapticFeedbackType.KeyboardTap)
+                                    haptics.play(HapticCue.DialClick)
                                     dispatch("ENC", 1, null)
                                 }
                                 change.consume()
@@ -125,7 +123,7 @@ fun DialControl(
                             } else if (mode == DialGesture.Pending && lastTime - down.uptimeMillis >= holdTimeout) {
                                 mode = DialGesture.Holding
                                 keyDown = true
-                                haptics.performHapticFeedback(HapticFeedbackType.KeyboardTap)
+                                haptics.play(HapticCue.DialClick)
                                 dispatch("ENC", 1, null)
                             }
 
@@ -148,7 +146,7 @@ fun DialControl(
                                 dispatch(if (clockwise) "ENC_CC" else "ENC_CW", 2, null)
                                 rotation += if (clockwise) 15f else -15f
                                 accumulated += if (clockwise) -1f else 1f
-                                haptics.performHapticFeedback(HapticFeedbackType.KeyboardTap)
+                                haptics.play(HapticCue.Detent)
                             }
                             change.consume()
                         }

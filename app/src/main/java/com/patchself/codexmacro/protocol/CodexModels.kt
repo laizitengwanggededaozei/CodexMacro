@@ -70,6 +70,8 @@ data class ControllerState(
     val keys: LightingSide = LightingSide(),
     val message: String? = null,
     val readiness: ControllerReadiness = ControllerReadiness(),
+    /** True only during the bounded recovery of an unconfirmed advertising error 3. */
+    val advertisingRecovering: Boolean = false,
 ) {
     val isConnected: Boolean
         get() = phase == ControllerPhase.CONNECTED

@@ -1,0 +1,185 @@
+package com.patchself.codexmacro
+
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.test.platform.app.InstrumentationRegistry
+import com.patchself.codexmacro.bluetooth.ControllerSettings
+import com.patchself.codexmacro.protocol.ControllerPhase
+import com.patchself.codexmacro.protocol.ControllerReadiness
+import com.patchself.codexmacro.protocol.ControllerState
+import com.patchself.codexmacro.ui.CodexMicroApp
+import com.patchself.codexmacro.ui.MicPresentation
+import com.patchself.codexmacro.ui.MicPhase
+import com.patchself.codexmacro.ui.theme.CodexMacroTheme
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+
+/** Real Compose controller state and gestures; no claim about hardware haptic strength. */
+class ControllerPresentationTest {
+    @get:Rule val composeRule = createComposeRule()
+
+    @Test fun independentLinksAndDirectRecoveryMessageKeepTheBoardStable() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val state = mutableStateOf(ControllerState(
+            phase = ControllerPhase.ADVERTISING,
+            readiness = ControllerReadiness(bluetoothLinked = true, keyboardReady = true, receiverLinked = true),
+            message = context.getString(R.string.service_waiting_handshake),
+        ))
+        val mic = mutableStateOf(MicPresentation())
+        var starts = 0
+        val events = mutableListOf<String>()
+        composeRule.setContent {
+            CodexMacroTheme {
+                CodexMicroApp(state = state.value, settings = ControllerSettings(),
+                    onSettingsChange = {}, onStart = { starts++ }, onStop = {},
+                    onOpenBluetoothSettings = {}, onKey = { key, action, _ -> events += "$key:$action" },
+                    onShortcut = { _, _ -> }, onJoystick = { _, _ -> }, onCycleLayer = {},
+                    micPresentation = mic.value)
+            }
+        }
+        fun link(label: String) = composeRule.onNodeWithContentDescription(label).assertIsDisplayed()
+            .fetchSemanticsNode().config[SemanticsProperties.StateDescription]
+        val original = composeRule.onNodeWithContentDescription("Agent 1").fetchSemanticsNode().boundsInRoot
+        val pc = link("PC connection")
+        val codexWaiting = link("Codex connection")
+        val audioReady = link("Audio receiver")
+        assertEquals(context.getString(R.string.phase_bluetooth_linked), pc)
+        assertEquals(context.getString(R.string.status_codex_waiting), codexWaiting)
+        assertTrue(audioReady.contains(context.getString(R.string.phone_mic_receiver_linked)))
+        composeRule.onNodeWithText(context.getString(R.string.status_codex_waiting), useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Accept").assertIsNotEnabled()
+        composeRule.onNodeWithContentDescription("Mic").assertIsNotEnabled()
+        composeRule.runOnIdle {
+            state.value = state.value.copy(phase = ControllerPhase.CONNECTED,
+                readiness = ControllerReadiness(bluetoothLinked = true, nativeControlReady = true, keyboardReady = true),
+                message = context.getString(R.string.service_connected))
+        }
+        assertEquals(pc, link("PC connection"))
+        assertEquals(context.getString(R.string.phase_connected), link("Codex connection"))
+        assertTrue(link("Audio receiver").contains(context.getString(R.string.status_audio_offline)))
+        composeRule.onNodeWithContentDescription("Accept").assertIsEnabled()
+        composeRule.onNodeWithContentDescription("Mic").assertIsEnabled()
+        composeRule.onNodeWithText(context.getString(R.string.status_audio_waiting), useUnmergedTree = true).assertIsDisplayed()
+        composeRule.runOnIdle { mic.value = MicPresentation(phase = MicPhase.Pair) }
+        composeRule.onNodeWithText(context.getString(R.string.status_audio_not_ready), useUnmergedTree = true).assertIsDisplayed()
+        composeRule.runOnIdle { mic.value = MicPresentation(phase = MicPhase.Permission) }
+        composeRule.onNodeWithText(context.getString(R.string.status_mic_permission), useUnmergedTree = true).assertIsDisplayed()
+        composeRule.runOnIdle { mic.value = MicPresentation(phase = MicPhase.Connecting) }
+        composeRule.onNodeWithText(context.getString(R.string.phone_mic_connecting), useUnmergedTree = true).assertIsDisplayed()
+        composeRule.runOnIdle {
+            mic.value = MicPresentation()
+            state.value = ControllerState(phase = ControllerPhase.ADVERTISING, advertisingRecovering = true,
+                message = context.getString(R.string.service_advertising_retry))
+        }
+        composeRule.onNodeWithText(context.getString(R.string.service_advertising_retry), substring = true, useUnmergedTree = true).assertIsDisplayed()
+        val recovering = link("PC connection")
+        assertEquals(context.getString(R.string.service_advertising_retry), recovering)
+        composeRule.runOnIdle {
+            state.value = ControllerState(phase = ControllerPhase.ERROR,
+                message = context.getString(R.string.service_advertising_failed, 3))
+        }
+        assertEquals(context.getString(R.string.status_bluetooth_failed), link("PC connection"))
+        composeRule.onNodeWithContentDescription("Accept").assertIsNotEnabled()
+        composeRule.onNodeWithContentDescription("Agent 1").assertIsNotEnabled()
+        assertEquals(original, composeRule.onNodeWithContentDescription("Agent 1").fetchSemanticsNode().boundsInRoot)
+        // The issue is visible directly, not behind a status click.
+        composeRule.onNodeWithText(context.getString(R.string.service_advertising_failed, 3), substring = true, useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText(context.getString(R.string.status_retry_action)).assertIsDisplayed().performTouchInput { click() }
+        composeRule.runOnIdle { assertEquals(1, starts); assertTrue(events.isEmpty()) }
+    }
+
+    @Test fun microphoneHoldAndReleaseNeverClaimDiscardOrBuzzDuringCapture() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val state = ControllerState(phase = ControllerPhase.CONNECTED,
+            readiness = ControllerReadiness(bluetoothLinked = true, nativeControlReady = true, keyboardReady = true, receiverLinked = true))
+        val mic = mutableStateOf(MicPresentation())
+        val haptics = mutableStateOf(true)
+        val events = mutableListOf<String>()
+        var gateChecks = 0
+        composeRule.setContent {
+                CodexMacroTheme {
+                    CodexMicroApp(state = state, settings = ControllerSettings(),
+                        onSettingsChange = {}, onStart = {}, onStop = {}, onOpenBluetoothSettings = {},
+                        onKey = { key, action, _ ->
+                            events += "$key:$action"
+                            if (key == "ACT10") mic.value = MicPresentation(
+                                phase = if (action == 1) MicPhase.RecordingPhone else MicPhase.Idle,
+                                keyHeld = action == 1)
+                        },
+                        onShortcut = { _, _ -> }, onJoystick = { _, _ -> }, onCycleLayer = {},
+                        micPresentation = mic.value, hapticsEnabled = haptics.value,
+                        onHapticsChange = { haptics.value = it },
+                        // Observe the actual production permission gate, but prevent
+                        // a physical actuator request on the disposable emulator.
+                        liveHapticsAllowed = { gateChecks++; false })
+                }
+        }
+        val agent = composeRule.onNodeWithContentDescription("Agent 1")
+        agent.performTouchInput { click() }
+        composeRule.runOnIdle {
+            assertEquals(listOf("AG00:1", "AG00:0"), events)
+            assertEquals(1, gateChecks)
+            events.clear()
+        }
+        fun toggleHaptics() {
+            composeRule.onNodeWithText(context.getString(R.string.action_settings)).performClick()
+            composeRule.onNodeWithText(context.getString(R.string.settings_haptics))
+                .performScrollTo().performTouchInput { click() }
+            composeRule.onNodeWithText(context.getString(R.string.action_done)).performScrollTo().performClick()
+        }
+        toggleHaptics()
+        composeRule.runOnIdle { assertEquals(false, haptics.value) }
+        agent.performTouchInput { click() }
+        composeRule.runOnIdle {
+            assertEquals(listOf("AG00:1", "AG00:0"), events)
+            assertEquals(1, gateChecks)
+            events.clear()
+        }
+        toggleHaptics()
+        composeRule.runOnIdle { assertTrue(haptics.value) }
+        val micKey = composeRule.onNodeWithContentDescription("Mic")
+        micKey.performTouchInput { down(center) }
+        composeRule.onNodeWithText(context.getString(R.string.phone_mic_recording_short), useUnmergedTree = true).assertIsDisplayed()
+        assertEquals(context.getString(R.string.phone_mic_recording), micKey.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
+        composeRule.onAllNodesWithContentDescription("Cancel", substring = false).assertCountEquals(0)
+        composeRule.runOnIdle {
+            assertEquals(listOf("ACT10:1"), events)
+            assertEquals(1, gateChecks)
+        }
+        micKey.performTouchInput { cancel() }
+        composeRule.runOnIdle {
+            assertEquals(listOf("ACT10:1", "ACT10:0"), events)
+            assertEquals(1, gateChecks)
+        }
+        composeRule.runOnIdle {
+            mic.value = MicPresentation(phase = MicPhase.RecordingHeadset)
+            events.clear()
+        }
+        agent.performTouchInput { click() }
+        composeRule.runOnIdle {
+            assertEquals(listOf("AG00:1", "AG00:0"), events)
+            assertEquals(1, gateChecks)
+            mic.value = MicPresentation(phase = MicPhase.HeadsetError)
+        }
+        composeRule.onNodeWithText(context.getString(R.string.status_headset_error_short),
+            substring = true, useUnmergedTree = true).assertIsDisplayed()
+        val audioDetail = composeRule.onNodeWithContentDescription("Audio receiver")
+            .fetchSemanticsNode().config[SemanticsProperties.StateDescription]
+        assertTrue(audioDetail.contains(context.getString(R.string.phone_mic_receiver_linked)))
+        assertTrue(audioDetail.contains(context.getString(R.string.phone_mic_headset_error)))
+    }
+}

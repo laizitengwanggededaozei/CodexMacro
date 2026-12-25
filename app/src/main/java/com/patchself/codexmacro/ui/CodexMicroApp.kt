@@ -24,6 +24,7 @@ import com.patchself.codexmacro.bluetooth.ControllerSettings
 import com.patchself.codexmacro.bluetooth.CustomKeyBinding
 import com.patchself.codexmacro.protocol.ControllerState
 import com.patchself.codexmacro.ui.components.ControllerSettingsDialog
+import com.patchself.codexmacro.ui.components.ControllerHaptics
 import com.patchself.codexmacro.ui.components.LayerEditorScreen
 import com.patchself.codexmacro.ui.theme.CodexMacroTheme
 
@@ -46,6 +47,10 @@ fun CodexMicroApp(
     onCycleLayer: () -> Unit,
     onOpenMicSettings: (() -> Unit)? = null,
     onAcceptPrediction: () -> Unit = {},
+    micPresentation: MicPresentation = MicPresentation(),
+    hapticsEnabled: Boolean = true,
+    onHapticsChange: (Boolean) -> Unit = {},
+    liveHapticsAllowed: () -> Boolean = { true },
 ) {
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var showLayerEditor by rememberSaveable { mutableStateOf(false) }
@@ -54,6 +59,8 @@ fun CodexMicroApp(
         showSettings = true
     }
     BackHandler(enabled = showLayerEditor, onBack = closeLayerEditor)
+    val mic = micPresentation
+    ControllerHaptics(hapticsEnabled, mic.suppressHaptics, liveHapticsAllowed) {
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
@@ -81,9 +88,9 @@ fun CodexMicroApp(
                 onCycleLayer = onCycleLayer,
             )
             if (maxWidth > maxHeight) {
-                LandscapeController(state, settings, callbacks)
+                LandscapeController(state, settings, callbacks, mic)
             } else {
-                PortraitController(state, settings, callbacks)
+                PortraitController(state, settings, callbacks, mic)
             }
             if (showSettings) {
                 ControllerSettingsDialog(
@@ -95,9 +102,12 @@ fun CodexMicroApp(
                     },
                     onDismiss = { showSettings = false },
                     onOpenMicSettings = onOpenMicSettings?.let { open -> { showSettings = false; open() } },
+                    hapticsEnabled = hapticsEnabled,
+                    onHapticsChange = onHapticsChange,
                 )
             }
         }
+    }
     }
 }
 
