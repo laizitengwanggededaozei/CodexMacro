@@ -16,6 +16,9 @@ import com.patchself.codexmacro.protocol.ControllerState
 import com.patchself.codexmacro.ui.MicroBoard
 import com.patchself.codexmacro.ui.theme.CodexMacroTheme
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.*
@@ -56,6 +59,8 @@ class LocalAsrMicTest {
         }
         val sourceFrames = AtomicInteger()
         val fedFrames = AtomicInteger()
+        val tenFrames = CountDownLatch(1)
+        val fedWhileMainBusy = AtomicBoolean(false)
         val firstSample = AtomicInteger(Int.MIN_VALUE)
         val released = AtomicInteger()
         val lease = object : LocalRecognitionLease {
@@ -63,10 +68,12 @@ class LocalAsrMicTest {
                 object : LocalRecognitionStream {
                     override fun acceptPcm16(samples: ShortArray, count: Int, sampleRate: Int) {
                         check(sampleRate == 48000 && count == 960)
-                        if (fedFrames.getAndIncrement() == 0) {
+                        val frame = fedFrames.getAndIncrement()
+                        if (frame == 0) {
                             firstSample.set(samples[0].toInt())
                             onText("synthetic", false)
                         }
+                        if (frame == 9) tenFrames.countDown()
                     }
                     override fun finish() { onText("synthetic final", true) }
                     override fun close() = Unit
@@ -91,7 +98,12 @@ class LocalAsrMicTest {
                     onKey = { _, _, _ -> error("Local ASR must never emit native ACT10") },
                     onMicToggle = {
                         if (active) { active = false; mic.release() }
-                        else active = mic.pressLocal(link, text, lease)
+                        else {
+                            active = mic.pressLocal(link, text, lease)
+                            // Deterministically keep the main callback busy while the decoder
+                            // consumes the prefix; no transport callback may block it.
+                            if (active) fedWhileMainBusy.set(tenFrames.await(2, TimeUnit.SECONDS))
+                        }
                     },
                     onShortcut = { _, _ -> }, onJoystick = { _, _ -> }, onCycleLayer = {})
             }
@@ -99,7 +111,8 @@ class LocalAsrMicTest {
         val button = ui.onNodeWithContentDescription("Mic")
         button.performTouchInput { click() }
         try {
-            ui.waitUntil(6000) { fedFrames.get() >= 10 || "error" in states || "asr_unconfirmed" in states }
+            ui.waitUntil(6000) { (fedFrames.get() >= 10 && "before-ready" in reports) || "error" in states || "asr_unconfirmed" in states }
+            assertTrue("Decoder must consume prefix even while main is busy: $states", fedWhileMainBusy.get())
             assertTrue("First samples must reach recognizer before PC Ready: $states", fedFrames.get() >= 10)
             assertEquals(0x1234, firstSample.get())
             assertTrue("before-ready" in reports)

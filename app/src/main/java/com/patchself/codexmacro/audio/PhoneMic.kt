@@ -304,43 +304,65 @@ class PhoneMic internal constructor(private val context: Context, private val st
 
     private fun runLocal(s: Session, prebuffer: PcmPrebuffer, permissionGranted: () -> Boolean): Boolean {
         val local = requireNotNull(s.local)
-        fun deliver(text: String, final: Boolean) {
-            check(!s.cancelled && localCurrent(local))
-            val deadline = SystemClock.elapsedRealtime() + 700L
-            val admitted = MicAdmission(deadline, SystemClock::elapsedRealtime)
-            val applied = AtomicBoolean(false)
-            val latch = CountDownLatch(1)
-            val callback = Runnable {
+        // A full suffix supersedes an unsent partial. Keep only one pending result
+        // and one main-handler dispatch, never block capture/inference on UI scheduling.
+        val pending = AtomicReference<Pair<String, Boolean>?>(null)
+        val posted = AtomicBoolean(false)
+        val live = AtomicBoolean(true)
+        val failed = AtomicBoolean(false)
+        var finalSubmitted = false // Single decoder worker owns ordering.
+        fun current() = live.get() && !s.cancelled && s.service.micEpoch == s.epoch &&
+            localCurrent(local) && permissionGranted()
+        val dispatch = object : Runnable {
+            override fun run() {
                 try {
-                    if (active === s && !s.cancelled && localCurrent(local) && permissionGranted())
-                        applied.set(admitted.run { local.transport.offer(text, final) })
-                } finally { latch.countDown() }
+                    val update = pending.getAndSet(null)
+                    if (update != null && live.get() && active === s && !s.cancelled) {
+                        if (!current() || !runCatching { local.transport.offer(update.first, update.second) }.getOrDefault(false)) {
+                            failed.set(true)
+                            local.transport.abort()
+                        }
+                    }
+                } finally {
+                    posted.set(false)
+                    if (live.get() && !failed.get() && pending.get() != null &&
+                        posted.compareAndSet(false, true) && !main.post(this)) failed.set(true)
+                }
             }
-            main.post(callback)
-            val remaining = deadline - SystemClock.elapsedRealtime()
-            if (remaining <= 0 || !latch.await(remaining, TimeUnit.MILLISECONDS)) {
-                admitted.cancel()
-                main.removeCallbacks(callback)
-                error("Local recognition result delivery expired")
-            }
-            check(applied.get()) { "Local recognition target unavailable" }
         }
-        local.lease.newSession(::deliver).use { decoder ->
-            while (!s.cancelled && localCurrent(local)) {
+        fun deliver(text: String, final: Boolean) {
+            check(current() && !failed.get() && !finalSubmitted) { "Local recognition target unavailable" }
+            finalSubmitted = final
+            check(text.length <= XasrTextLink.MAX_BYTES) { "Local recognition result exceeded limit" }
+            pending.set(text to final)
+            if (posted.compareAndSet(false, true) && !main.post(dispatch)) {
+                failed.set(true)
+                error("Local recognition result dispatch unavailable")
+            }
+        }
+        try {
+            local.lease.newSession(::deliver).use { decoder ->
+                while (current() && !failed.get()) {
+                    prebuffer.throwFailure()
+                    val pcm = prebuffer.poll()
+                    if (pcm != null) {
+                        val samples = ShortArray(pcm.size / 2)
+                        ByteBuffer.wrap(pcm).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(samples)
+                        decoder.acceptPcm16(samples, samples.size, 48000)
+                    } else if (prebuffer.drained) break
+                }
                 prebuffer.throwFailure()
-                check(permissionGranted()) { "Microphone permission revoked" }
-                val pcm = prebuffer.poll()
-                if (pcm != null) {
-                    val samples = ShortArray(pcm.size / 2)
-                    ByteBuffer.wrap(pcm).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(samples)
-                    decoder.acceptPcm16(samples, samples.size, 48000)
-                } else if (prebuffer.drained) break
+                if (!current() || failed.get()) return false
+                decoder.finish()
             }
-            prebuffer.throwFailure()
-            if (s.cancelled || !localCurrent(local) || !permissionGranted()) return false
-            decoder.finish()
+            // A final is not complete until the exact receiver FINISHED receipt.
+            // A stalled main handler can never cause a late write after teardown.
+            return awaitLocalTerminal(s, XasrTextLink.State.Finished, 10_000)
+        } finally {
+            live.set(false)
+            pending.set(null)
+            main.removeCallbacks(dispatch)
         }
-        return awaitLocalTerminal(s, XasrTextLink.State.Finished, 10_000)
     }
 
     private fun run(s: Session) {
