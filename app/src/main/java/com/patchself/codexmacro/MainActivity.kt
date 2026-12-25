@@ -87,15 +87,26 @@ class MainActivity : ComponentActivity() {
                 } else {
                     ControllerSettings()
                 }
+                val audioPayload = if (service != null) {
+                    val value by service.micReadiness.collectAsState()
+                    value
+                } else 0
+                val shownState = when {
+                    !state.isConnected || !phoneMic.enabled -> state
+                    micStatus.value in listOf("connecting", "recording", "error", "permission") ->
+                        state.copy(message = micMessage(micStatus.value))
+                    audioPayload >= 120 -> state.copy(message = getString(R.string.phone_mic_ready))
+                    else -> state.copy(message = getString(R.string.phone_mic_pair))
+                }
                 CodexMicroApp(
-                    state = if (micStatus.value != "idle") state.copy(message = micMessage(micStatus.value)) else state,
+                    state = shownState,
                     settings = settings,
                     onSettingsChange = { service?.updateSettings(it) },
                     onStart = {
                         pendingStart = true
                         ensureReadyAndStart()
                     },
-                    onStop = { phoneMic.cancel(); service?.stopController() },
+                    onStop = { phoneMic.cancel(); micStatus.value = "idle"; service?.stopController() },
                     onOpenBluetoothSettings = {
                         startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
                     },

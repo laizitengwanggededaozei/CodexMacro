@@ -1,7 +1,47 @@
+using System.Buffers.Binary;
 using System.Threading.Channels;
 using CodexMacro.Receiver;
 
 if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
+// The real receiver handshake is driven with a deliberately lossy/duplicating return channel.
+async Task VerifyHandshake()
+{
+    var replies = Channel.CreateUnbounded<byte[]>();
+    var emitted = new List<byte[]>();
+    var h = new AudioHandshake(123, 244);
+    var hellos = 0;
+    using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+    Task Write(byte[] bytes, CancellationToken token) {
+        token.ThrowIfCancellationRequested();
+        emitted.Add(bytes.ToArray());
+        if (bytes[0] == 0) {
+            var probe = BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(5));
+            var ack = bytes[..9];
+            if (++hellos == 1) return Task.CompletedTask; // first READY reply lost
+            var stale = ack.ToArray(); BinaryPrimitives.WriteInt32LittleEndian(stale.AsSpan(5), probe - 1);
+            replies.Writer.TryWrite(stale); replies.Writer.TryWrite(ack); replies.Writer.TryWrite(ack.ToArray());
+        }
+        return Task.CompletedTask;
+    }
+    await h.NegotiateAsync(replies.Reader, Write, TimeSpan.FromMilliseconds(100), stop.Token);
+    if (hellos != 2 || emitted.Count != 3 || emitted[^1][0] != 5 ||
+        BinaryPrimitives.ReadInt32LittleEndian(emitted[^1].AsSpan(5)) != 1)
+        throw new InvalidDataException("Dropped READY reply did not recover exactly once");
+    Console.WriteLine("PASS dropped READY and duplicate/stale ACK: exactly one matching COMMIT");
+    emitted.Clear();
+    await h.NegotiateAsync(replies.Reader, Write, TimeSpan.FromMilliseconds(100), stop.Token);
+    if (emitted.Count != 2 || emitted[^1][0] != 5 || BinaryPrimitives.ReadInt32LittleEndian(emitted[^1].AsSpan(5)) != 2)
+        throw new InvalidDataException("Renewal accepted stale acknowledgement");
+    Console.WriteLine("PASS renewal rejects previous ACK");
+    var missing = Channel.CreateUnbounded<byte[]>();
+    var sent = new List<byte[]>();
+    bool refused = false;
+    try { await new AudioHandshake(456, 244).NegotiateAsync(missing.Reader, (b, _) => { sent.Add(b); return Task.CompletedTask; }, TimeSpan.FromMilliseconds(100), stop.Token); }
+    catch (IOException) { refused = true; }
+    if (!refused || sent.Count != 2 || sent.Any(b => b[0] != 0)) throw new InvalidDataException("Receiver committed without phone ACK");
+    Console.WriteLine("PASS absent ACK: no ready/COMMIT");
+}
+await VerifyHandshake();
 var trace = File.ReadAllLines(args.Single());
 var tx = trace.Where(line => line.StartsWith("TX ")).Select(line => Convert.FromBase64String(line[3..])).ToList();
 var packets = tx.Select(AudioPacket.Parse).ToArray();

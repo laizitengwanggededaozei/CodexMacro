@@ -32,11 +32,13 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.ParcelUuid
+import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.edit
 import com.patchself.codexmacro.audio.MicTransport
+import com.patchself.codexmacro.audio.MicLinkHandshake
 import com.patchself.codexmacro.MainActivity
 import com.patchself.codexmacro.R
 import com.patchself.codexmacro.protocol.CodexFrameDecoder
@@ -85,9 +87,17 @@ class CodexMicroService : Service(), MicTransport {
     private var batteryLevel: BluetoothGattCharacteristic? = null
     private var micNotify: BluetoothGattCharacteristic? = null
     private var micCommand: BluetoothGattCharacteristic? = null
+    private val micLink = MicLinkHandshake(SystemClock::elapsedRealtime)
     private var micSubscribed = false
-    override var micPayloadLimit = 0
-        private set
+    private val _micReadiness = MutableStateFlow(0)
+    val micReadiness = _micReadiness.asStateFlow()
+    override val micPayloadLimit: Int get() = micLink.payload
+    private val micLeaseCheck = Runnable {
+        if (micLink.payload == 0 && _micReadiness.value != 0) {
+            invalidateMicSession()
+            traceLink("audio lease expired")
+        }
+    }
     override var micAckListener: ((ByteArray) -> Unit)? = null
     override var micFailureListener: (() -> Unit)? = null
     private var micGeneration = 0
@@ -216,17 +226,40 @@ class CodexMicroService : Service(), MicTransport {
             value: ByteArray,
         ) {
             if (characteristic === micCommand) {
-                val valid = device.address == connectedDevice?.address &&
-                    device.bondState == BluetoothDevice.BOND_BONDED && !preparedWrite && offset == 0 &&
-                    ((value.size == 7 && value[0] == 0.toByte()) ||
-                        (value.size == 5 && value[0].toInt() in listOf(1, 3, 4)))
-                if (responseNeeded) gattServer?.sendResponse(device, requestId,
-                    if (valid) BluetoothGatt.GATT_SUCCESS else BluetoothGatt.GATT_REQUEST_NOT_SUPPORTED, 0, null)
-                if (valid) handler.post {
-                    if (device.address != connectedDevice?.address || !micSubscribed) return@post
-                    if (value[0] == 0.toByte()) {
-                        micPayloadLimit = ((value[5].toInt() and 255) or ((value[6].toInt() and 255) shl 8)).coerceIn(0, 512)
-                    } else micAckListener?.invoke(value.copyOf())
+                val bytes = value.copyOf()
+                val requestServer = gattServer
+                handler.post {
+                    if (requestServer == null || requestServer !== gattServer) return@post
+                    val valid = characteristic === micCommand && device.address == connectedDevice?.address &&
+                        device.bondState == BluetoothDevice.BOND_BONDED && !preparedWrite && offset == 0 && micSubscribed
+                    val hello = MicLinkHandshake.hello(bytes)
+                    val commit = MicLinkHandshake.commit(bytes)
+                    var accepted = false
+                    if (valid && hello != null) {
+                        val newEpoch = micLink.isNewEpoch(hello)
+                        val reply = micLink.hello(hello)
+                        if (reply != null && micNotify != null) {
+                            if (newEpoch) clearMicSessionWork()
+                            _micReadiness.value = micLink.payload
+                            // ACK travels on the real subscribed audio characteristic, ahead of audio data.
+                            controlNotifications.addLast(QueuedGattNotification(device, micNotify!!, reply, micGeneration))
+                            accepted = true
+                        }
+                    } else if (valid && commit != null) {
+                        accepted = micLink.commit(commit.first, commit.second)
+                        if (accepted) {
+                            _micReadiness.value = micLink.payload
+                            handler.removeCallbacks(micLeaseCheck)
+                            handler.postDelayed(micLeaseCheck, 15000L)
+                        }
+                    } else if (valid && micLink.payload > 0 && bytes.size == 5 && bytes[0].toInt() in listOf(1, 3, 4)) {
+                        micAckListener?.invoke(bytes)
+                        accepted = true
+                    }
+                    if (responseNeeded) requestServer.sendResponse(device, requestId,
+                        if (accepted) BluetoothGatt.GATT_SUCCESS else BluetoothGatt.GATT_REQUEST_NOT_SUPPORTED, 0, null)
+                    if (accepted && hello != null) pumpNotifications()
+                    if (!accepted) traceLink("audio command rejected size=${bytes.size}")
                 }
                 return
             }
@@ -300,19 +333,23 @@ class CodexMicroService : Service(), MicTransport {
             if (descriptor.uuid == clientConfigUuid && offset == 0 && !preparedWrite) {
                 val enabled = value.contentEquals(BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)
                 if (descriptor.characteristic === micNotify) {
-                    if (device.address != connectedDevice?.address || device.bondState != BluetoothDevice.BOND_BONDED) {
-                        if (responseNeeded) gattServer?.sendResponse(device, requestId, BluetoothGatt.GATT_INSUFFICIENT_AUTHENTICATION, 0, null)
-                        return
-                    }
-                    descriptor.value = value
-                    if (responseNeeded) gattServer?.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, 0, null)
+                    val bytes = value.copyOf()
+                    val requestServer = gattServer
                     handler.post {
-                        if (device.address != connectedDevice?.address) return@post
-                        if (!enabled) resetMicLink()
-                        else {
-                            if (micSubscribed) resetMicLink()
-                            micSubscribed = true
+                        if (requestServer == null || requestServer !== gattServer) return@post
+                        val valid = descriptor.characteristic === micNotify &&
+                            device.address == connectedDevice?.address && device.bondState == BluetoothDevice.BOND_BONDED &&
+                            (bytes.contentEquals(BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE) ||
+                                bytes.contentEquals(BluetoothGattDescriptor.DISABLE_NOTIFICATION_VALUE))
+                        if (valid) {
+                            descriptor.value = bytes
+                            micSubscribed = enabled
+                            micLink.subscription(enabled)
+                            preferences.edit { putBoolean("audio_cccd_" + device.address, enabled) }
+                            if (!enabled) invalidateMicSession()
                         }
+                        if (responseNeeded) requestServer.sendResponse(device, requestId,
+                            if (valid) BluetoothGatt.GATT_SUCCESS else BluetoothGatt.GATT_REQUEST_NOT_SUPPORTED, 0, null)
                     }
                     return
                 }
@@ -696,6 +733,9 @@ class CodexMicroService : Service(), MicTransport {
         resetNotifications()
         resetMicLink()
         connectedDevice = device
+        micSubscribed = device.bondState == BluetoothDevice.BOND_BONDED &&
+            preferences.getBoolean("audio_cccd_" + device.address, false)
+        micLink.subscription(micSubscribed)
         codexSessionActive = false
         preparedOutput.reset()
         decoder.reset()
@@ -852,12 +892,23 @@ class CodexMicroService : Service(), MicTransport {
         audioNotifications.clear()
     }
 
-    private fun resetMicLink() {
-        micSubscribed = false
-        micPayloadLimit = 0
+    private fun clearMicSessionWork() {
         micGeneration++
         audioNotifications.clear()
         micFailureListener?.invoke()
+    }
+
+    private fun invalidateMicSession() {
+        micLink.invalidate()
+        _micReadiness.value = 0
+        handler.removeCallbacks(micLeaseCheck)
+        clearMicSessionWork()
+    }
+
+    private fun resetMicLink() {
+        micSubscribed = false
+        micLink.disconnect()
+        invalidateMicSession()
     }
 
     private fun resetNotifications() {
