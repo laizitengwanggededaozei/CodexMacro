@@ -85,7 +85,12 @@ jobs:
           gh run download "$BUILD_RUN" -n CodexMacro-receiver-win-x64 -D /tmp/beta/windows
           # The previous *published* beta is the real compatibility baseline, not a
           # manually entered version. Never compare only APK filename or source.
-          previous="$(gh release list --limit 100 --repo "$GH_REPO" --json tagName,isDraft,isPrerelease |
+          gh release list --limit 100 --repo "$GH_REPO" --json tagName,isDraft,isPrerelease > /tmp/beta/releases.json
+          # A stable release history requires a separate reviewed release policy.
+          if jq -e '.[] | select(.isDraft == false and .isPrerelease == false)' /tmp/beta/releases.json >/dev/null; then
+            echo "Stable release history exists; this beta-only policy cannot choose a compatibility baseline." >&2; exit 1
+          fi
+          previous="$(cat /tmp/beta/releases.json |
             jq -r '.[] | select(.isDraft == false and .isPrerelease == true) | .tagName | select(test("^v[0-9]+\\.[0-9]+\\.[0-9]+-beta\\.[0-9]+$"))' | sort -V | tail -1)"
           test -n "$previous" || { echo "No published beta compatibility baseline found" >&2; exit 1; }
           [[ "$RELEASE_TAG" != "$previous" && "$(printf '%s\n%s\n' "$previous" "$RELEASE_TAG" | sort -V | tail -1)" == "$RELEASE_TAG" ]] || { echo "Release tag must increase" >&2; exit 1; }
@@ -103,31 +108,14 @@ jobs:
           [[ "$old_code" =~ ^[0-9]+$ ]] && (( old_code >= 4 ))
           bash scripts/verify-android-package.sh "${old_apks[0]}" "$old_cert" 0
           bash scripts/verify-android-package.sh /tmp/beta/android/app-release.apk "$EXPECTED_ANDROID_CERT" "$old_code"
-          migration_note=""
-          if [[ "$old_cert" != "${EXPECTED_ANDROID_CERT,,}" ]]; then
-            # This is a single migration out of the already released legacy debug keys,
-            # not a general escape hatch for future signer mismatches.
-            [[ "$LEGACY_REINSTALL" == true && ( "$previous" == v0.3.0-beta.1 || "$previous" == v0.3.0-beta.2 ) ]] ||
-              { echo "Signer changed; update-in-place impossible. Recover the prior key or explicitly authorize the legacy migration." >&2; exit 1; }
-            migration_note="Android signing identity changes from legacy $previous. Existing legacy beta installs cannot update in place; reinstall is required and app data may be lost. Back up settings first; do not uninstall automatically."
-          elif [[ "$LEGACY_REINSTALL" == true ]]; then
-            echo "Unnecessary legacy migration override" >&2; exit 1
-          fi
+          migration_note="$(bash scripts/verify-release-policy.sh android-transition "$previous" "$old_cert" "$EXPECTED_ANDROID_CERT" "$LEGACY_REINSTALL")"
+          # Verify the actual artifact hash against the receipt from the exact successful main run.
+          actual_android_sha="$(sha256sum /tmp/beta/android/app-release.apk | cut -d' ' -f1)"
+          receipt_android_sha="$(tail -1 /tmp/beta/android/android-release-receipt.txt | cut -d' ' -f1)"
+          [[ "$actual_android_sha" == "$receipt_android_sha" ]]
           windows=/tmp/beta/windows/CodexMacro.Receiver.exe
           receipt=/tmp/beta/windows/windows-signature.json
-          actual_win_sha="$(sha256sum "$windows" | cut -d' ' -f1)"
-          jq -e --arg sha "$actual_win_sha" '(.sha256 | ascii_downcase) == $sha' "$receipt" >/dev/null
-          win_status="$(jq -r '.status' "$receipt")"
-          if [[ "$win_status" == NotSigned ]]; then
-            [[ "$ALLOW_UNSIGNED_WINDOWS" == true ]] || { echo "Unsigned Windows artifact requires explicit beta-only approval" >&2; exit 1; }
-            windows_note="Windows EXE is unsigned. Windows may show SmartScreen/publisher warnings; a SHA-256 match proves integrity, not publisher identity. Do not disable protections. This is a beta, not a trusted signed Windows release."
-          elif [[ "$win_status" == Valid ]]; then
-            [[ -n "$EXPECTED_WINDOWS_CERT" ]]
-            jq -e --arg cert "$EXPECTED_WINDOWS_CERT" '(.signerThumbprint | ascii_upcase) == ($cert | ascii_upcase)' "$receipt" >/dev/null
-            windows_note="Windows Authenticode signature verified against the configured publisher certificate in the exact build receipt."
-          else
-            echo "Windows signature status $win_status is not a valid signature or an explicitly unsigned beta." >&2; exit 1
-          fi
+          windows_note="$(bash scripts/verify-release-policy.sh windows-receipt "$windows" "$receipt" "$EXPECTED_WINDOWS_CERT" "$ALLOW_UNSIGNED_WINDOWS")"
           cp /tmp/beta/android/app-release.apk "dist/CodexMacro-$version-Android.apk"
           cp "$windows" "dist/CodexMacro-$version-Windows.exe"
           cp LICENSE dist/LICENSE.txt

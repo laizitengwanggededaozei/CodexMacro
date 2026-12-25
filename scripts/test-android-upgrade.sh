@@ -2,7 +2,12 @@
 # Isolated test keys only; fixtures are never uploaded as release artifacts.
 set -euo pipefail
 work="$(mktemp -d)"
-trap 'adb emu kill >/dev/null 2>&1 || true; rm -rf "$work"' EXIT
+emulator_started=false
+cleanup() {
+  if [[ "$emulator_started" == true ]]; then adb -s emulator-5556 emu kill >/dev/null 2>&1 || true; fi
+  rm -rf "$work"
+}
+trap cleanup EXIT
 apk=app/build/outputs/apk/debug/app-debug.apk
 cp "$apk" "$work/new-debug.apk"
 ./gradlew -Pandroid.builder.sdkDownload=true -PcodexMacroFixtureVersionCode=4 :app:assembleDebug
@@ -29,14 +34,21 @@ bash scripts/verify-android-package.sh "$work/new.apk" "$expected" 4
 "$signer" sign --ks "$work/good.p12" --ks-pass pass:fixture-only --key-pass pass:fixture-only --ks-key-alias fixture --out "$work/release-fixture.apk" app/build/outputs/apk/release/app-release-unsigned.apk
 bash scripts/verify-android-package.sh "$work/release-fixture.apk" "$expected" 4
 
+if [[ "${RUN_EMULATOR:-false}" != true ]]; then
+  echo "Static package gates passed; emulator is not required for this change."
+  exit 0
+fi
 # Actual package-manager acceptance, with a disposable debug app/data marker.
+test "${GITHUB_ACTIONS:-}" = true || { echo "Emulator check requires isolated CI" >&2; exit 1; }
+export ANDROID_SERIAL=emulator-5556
 # Do not substitute a real user phone or install a release certificate here.
 test -c /dev/kvm || { echo "KVM unavailable; actual Android upgrade check not run" >&2; exit 1; }
 sudo chmod a+rw /dev/kvm
 image="system-images;android-35;google_apis;x86_64"
 sdkmanager --install "emulator" "$image"
 echo no | avdmanager create avd --name codexmacro-signing-fixture --package "$image" --force
-"$ANDROID_HOME/emulator/emulator" -avd codexmacro-signing-fixture -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot -wipe-data > "$work/emulator.log" 2>&1 &
+"$ANDROID_HOME/emulator/emulator" -avd codexmacro-signing-fixture -port 5556 -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot -wipe-data > "$work/emulator.log" 2>&1 &
+emulator_started=true
 timeout 300 adb wait-for-device
 timeout 300 bash -c 'until [[ "$(adb shell getprop sys.boot_completed | tr -d "\r")" == 1 ]]; do sleep 2; done'
 adb shell input keyevent 82
