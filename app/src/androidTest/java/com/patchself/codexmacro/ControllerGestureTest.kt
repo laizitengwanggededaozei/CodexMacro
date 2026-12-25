@@ -15,6 +15,9 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.test.platform.app.InstrumentationRegistry
 import com.patchself.codexmacro.bluetooth.ControllerSettings
 import com.patchself.codexmacro.bluetooth.CustomKeyBinding
@@ -123,6 +126,21 @@ class ControllerGestureTest {
             all.all { it.width >= 48 * density - 2 && it.height >= 48 * density - 2 })
         (1..6).forEach { composeRule.onNodeWithText("Agent $it", useUnmergedTree = true).assertIsDisplayed() }
         if (viewport == "compact-font") {
+            fun statusFits(text: String) {
+                val layouts = mutableListOf<TextLayoutResult>()
+                composeRule.onNodeWithText(text, useUnmergedTree = true).assertIsDisplayed()
+                    .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { get -> assertTrue(get(layouts)) }
+                assertTrue("Status must have a real text layout", layouts.isNotEmpty())
+                assertTrue("Compact status must not clip or ellipsize: $text", layouts.all { layout ->
+                    !layout.hasVisualOverflow && (0 until layout.lineCount).none { layout.isLineEllipsized(it) }
+                })
+            }
+            val approveText = mutableListOf<TextLayoutResult>()
+            composeRule.onNodeWithText("Approve", useUnmergedTree = true).assertIsDisplayed()
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { get -> assertTrue(get(approveText)) }
+            assertTrue("Single Latin key labels must not break within a word", approveText.isNotEmpty() &&
+                approveText.all { it.lineCount == 1 })
+            composeRule.onNodeWithContentDescription("Approve").assertIsDisplayed()
             for (action in listOf(R.string.action_settings, R.string.notification_stop)) {
                 val target = composeRule.onNodeWithText(context.getString(action)).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
                 assertTrue("Header action must retain a usable target", target.width >= 48 * density - 2 && target.height >= 48 * density - 2)
@@ -135,16 +153,14 @@ class ControllerGestureTest {
                     message = context.getString(R.string.service_advertising_retry))
             }
             snapshot("controller-compact-font-recovering.png")
-            composeRule.onNodeWithText(context.getString(R.string.service_advertising_retry),
-                substring = true, useUnmergedTree = true).assertIsDisplayed()
+            statusFits(context.getString(R.string.service_advertising_retry))
             assertEquals(row1[1], bounds("Agent 1"))
             composeRule.runOnIdle {
                 state.value = ControllerState(phase = ControllerPhase.ERROR,
                     message = context.getString(R.string.service_advertising_failed, 3))
             }
             snapshot("controller-compact-font-error.png")
-            composeRule.onNodeWithText(context.getString(R.string.service_advertising_failed, 3),
-                substring = true, useUnmergedTree = true).assertIsDisplayed()
+            statusFits(context.getString(R.string.service_advertising_failed, 3))
             composeRule.onNodeWithText(context.getString(R.string.status_retry_action)).assertIsDisplayed()
             assertEquals(row1[1], bounds("Agent 1"))
             composeRule.runOnIdle {
@@ -152,17 +168,34 @@ class ControllerGestureTest {
                 micPresentation.value = MicPresentation(phase = MicPhase.HeadsetError)
             }
             snapshot("controller-compact-font-headset-error.png")
-            composeRule.onNodeWithText(context.getString(R.string.status_headset_error_short),
-                useUnmergedTree = true).assertIsDisplayed()
+            statusFits(context.getString(R.string.status_headset_error_short))
             assertEquals(row1[1], bounds("Agent 1"))
             composeRule.runOnIdle {
                 micPresentation.value = MicPresentation(phase = MicPhase.RecordingHeadset, keyHeld = true)
             }
             snapshot("controller-compact-font-recording.png")
+            statusFits(context.getString(R.string.phone_mic_headset_recording))
             composeRule.onNodeWithText(context.getString(R.string.phone_mic_headset_recording_short),
                 useUnmergedTree = true).assertIsDisplayed()
             assertEquals(row1[1], bounds("Agent 1"))
-            composeRule.runOnIdle { micPresentation.value = MicPresentation() }
+            composeRule.runOnIdle {
+                micPresentation.value = MicPresentation()
+                state.value = connected.copy(readiness = connected.readiness.copy(nativeControlReady = false))
+            }
+            statusFits(context.getString(R.string.status_codex_waiting))
+            assertEquals(row1[1], bounds("Agent 1"))
+            composeRule.runOnIdle {
+                state.value = connected.copy(readiness = connected.readiness.copy(receiverLinked = false))
+            }
+            statusFits(context.getString(R.string.status_audio_waiting))
+            composeRule.runOnIdle {
+                micPresentation.value = MicPresentation(phase = MicPhase.Permission)
+            }
+            statusFits(context.getString(R.string.status_mic_permission))
+            composeRule.runOnIdle {
+                micPresentation.value = MicPresentation()
+                state.value = connected
+            }
             assertEquals(row1[1], bounds("Agent 1"))
         }
 

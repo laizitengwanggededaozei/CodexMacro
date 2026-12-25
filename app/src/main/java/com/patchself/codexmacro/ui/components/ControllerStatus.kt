@@ -110,7 +110,9 @@ fun ControllerStatus(
         }
         // Stable two-line status slot: no jump in the board when a link goes through
         // pairing, recovery, ready or error. Keep the actual retry action above.
-        val slotHeight = with(LocalDensity.current) { 26.sp.toDp() } + 4.dp
+        // Font scaling is nonlinear at larger system text sizes; measure each 13sp line,
+        // rather than assuming a 26sp font has the same height as two lines.
+        val slotHeight = with(LocalDensity.current) { 13.sp.toDp() * 2f } + 4.dp
         Box(Modifier.fillMaxWidth().height(slotHeight).padding(vertical = 2.dp), contentAlignment = Alignment.CenterStart) {
             message?.let {
                 val accessibleMessage = if (mic.phase == MicPhase.HeadsetError) mic.detail(state) else it

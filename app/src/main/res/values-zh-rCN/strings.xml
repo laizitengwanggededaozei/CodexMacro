@@ -143,5 +143,5 @@
     <string name="status_mic_permission">需要麦克风权限，按住麦克风授权</string>
     <string name="status_audio_not_ready">音频接收器未就绪，请在电脑重新连接。</string>
     <string name="status_retry_action">重试</string>
-    <string name="status_headset_error_short">耳机麦克风不可用，重试或断开耳机。</string>
+    <string name="status_headset_error_short">耳机收音失败，重新按麦克风键。</string>
 </resources>

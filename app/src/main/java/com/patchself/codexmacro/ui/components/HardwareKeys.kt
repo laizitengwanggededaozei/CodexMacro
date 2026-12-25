@@ -367,9 +367,13 @@ private fun HardwareKey(
                     )
                 }
                 if (showLabel) {
+                    // A single Latin word should not break in the middle on a
+                    // compact large-text key (e.g. Approv/e). Keep its full semantic
+                    // description, user font scale and the native key target.
+                    val singleLatinWord = label.isNotEmpty() && label.all { it in 'A'..'Z' || it in 'a'..'z' }
                     Text(label, fontSize = 8.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
-                        lineHeight = labelLineHeight,
-                        maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        lineHeight = labelLineHeight, softWrap = !singleLatinWord,
+                        maxLines = if (singleLatinWord) 1 else 2, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
