@@ -314,6 +314,7 @@ private fun HardwareKey(
                     .hardwareKeyFingerDivot(isPressed, enabled),
             )
             val iconSize = minOf(if (largeIcon) 28.dp else 25.dp, minOf(maxWidth, maxHeight) * 0.42f)
+            val labelLineHeight = if (minOf(maxWidth, maxHeight) < 60.dp) 10.sp else androidx.compose.ui.unit.TextUnit.Unspecified
             Column(Modifier.padding(horizontal = 2.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 val customIcon = rememberUploadedIcon(customIconUri)
                 if (customIcon != null) {
@@ -339,7 +340,7 @@ private fun HardwareKey(
                 }
                 if (showLabel) {
                     Text(label, fontSize = 8.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
-                        lineHeight = if (minOf(maxWidth, maxHeight) < 60.dp) 10.sp else androidx.compose.ui.unit.TextUnit.Unspecified,
+                        lineHeight = labelLineHeight,
                         maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
             }
