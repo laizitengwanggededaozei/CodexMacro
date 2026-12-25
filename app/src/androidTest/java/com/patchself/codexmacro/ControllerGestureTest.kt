@@ -102,7 +102,8 @@ class ControllerGestureTest {
                 root.width / density <= 330 && root.height / density <= 500 &&
                     context.resources.configuration.fontScale >= 1.4f)
             "large-font" -> assertTrue("Expected actual medium-width display and large text",
-                root.width / density >= 600 && context.resources.configuration.fontScale >= 1.4f)
+                root.width > 0 && root.height > root.width && root.width / density >= 600 &&
+                    context.resources.configuration.fontScale >= 1.4f)
         }
         val row1 = listOf("Dial", "Agent 1", "Agent 2", "Analog stick").map(::bounds)
         val row2 = (3..6).map { bounds("Agent $it") }

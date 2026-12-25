@@ -108,14 +108,6 @@ run_controller_viewport() {
     done
 }
 run_controller_viewport tall
-# Exercise the original landscape board in a real wide emulator viewport.
-adb shell wm user-rotation lock 1
-run_suite PredictionTabLandscapeTest '1 test' || failed=1
-run_controller_viewport landscape
-if adb shell run-as "$pkg" test -s files/controller-landscape-virtual.png; then
-    adb exec-out run-as "$pkg" cat files/controller-landscape-virtual.png > "$out/controller-landscape-virtual.png"
-fi
-adb shell wm user-rotation lock 0
 # Display overrides are confined to this disposable emulator, never a user's phone.
 adb shell wm density 420
 adb shell wm size 840x1260
@@ -128,5 +120,13 @@ run_controller_viewport large-font
 adb shell settings put system font_scale 1.0
 adb shell wm size reset
 adb shell wm density reset
+# Exercise the original landscape board in a real wide emulator viewport.
+adb shell wm user-rotation lock 1
+run_suite PredictionTabLandscapeTest '1 test' || failed=1
+run_controller_viewport landscape
+if adb shell run-as "$pkg" test -s files/controller-landscape-virtual.png; then
+    adb exec-out run-as "$pkg" cat files/controller-landscape-virtual.png > "$out/controller-landscape-virtual.png"
+fi
+adb shell wm user-rotation lock 0
 adb shell wm user-rotation free
 exit "$failed"
