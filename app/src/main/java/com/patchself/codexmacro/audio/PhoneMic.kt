@@ -123,10 +123,10 @@ class PhoneMic(private val context: Context, private val status: (String) -> Uni
         var result = "idle"
         try {
             val minimum = AudioRecord.getMinBufferSize(48000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
-            check(minimum > 0)
+            check(minimum > 0) { "Unsupported input buffer size: $minimum" }
             recorder = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, 48000,
                 AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(minimum, 7680))
-            check(recorder.state == AudioRecord.STATE_INITIALIZED)
+            check(recorder.state == AudioRecord.STATE_INITIALIZED) { "AudioRecord initialization failed" }
             codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_OPUS)
             val encoder = codec!!
             encoder.configure(MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_OPUS, 48000, 1).apply {
@@ -136,7 +136,7 @@ class PhoneMic(private val context: Context, private val status: (String) -> Uni
             }, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
             encoder.start()
             if (!s.held || s.cancelled) return
-            check(enqueue(s, MicPackets.packet(MicPackets.START, s.id)))
+            check(enqueue(s, MicPackets.packet(MicPackets.START, s.id))) { "START queue unavailable" }
             started = true
             check(awaitAck(s, MicPackets.START, 1800)) { "Receiver not ready" }
             if (!s.held || s.cancelled) return
@@ -148,10 +148,10 @@ class PhoneMic(private val context: Context, private val status: (String) -> Uni
                     } else s.cancelled = true
                 } finally { latch.countDown() }
             }
-            check(latch.await(800, TimeUnit.MILLISECONDS))
+            check(latch.await(800, TimeUnit.MILLISECONDS)) { "Key down dispatch timed out" }
             if (!s.held || s.cancelled) return
             recorder.startRecording(); s.recorder = recorder
-            check(recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING)
+            check(recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING) { "AudioRecord start failed" }
             main.post { if (active === s && s.held && !s.cancelled) status("recording") }
             var sequence = 0
             val pending = mutableListOf<ByteArray>()
@@ -228,7 +228,7 @@ class PhoneMic(private val context: Context, private val status: (String) -> Uni
                 while (!eosSeen && SystemClock.elapsedRealtime() < deadline && !s.cancelled) drain(10000)
                 check(eosSeen) { "Opus encoder did not finish" }
                 flush()
-                check(enqueue(s, MicPackets.packet(MicPackets.END, s.id, sequence)))
+                check(enqueue(s, MicPackets.packet(MicPackets.END, s.id, sequence))) { "END queue unavailable" }
                 check(awaitAck(s, MicPackets.END, 3000)) { "Receiver did not drain" }
                 complete = true
             }

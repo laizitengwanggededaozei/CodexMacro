@@ -9,8 +9,8 @@ and the packaged Windows receiver self-test.
 
 * On a fresh Android 15 x86_64 emulator, Compose presses the actual Mic key
   on the controller board. The test connects that key to PhoneMic with a
-  connected test transport. AudioRecord reads virtual input with host audio
-  disabled. MediaCodec encodes Opus. The test waits for multiple DATA packets
+  connected test transport. AudioRecord reads virtual input from a muted
+  virtual source. MediaCodec encodes Opus. The test waits for multiple DATA packets
   before releasing, checks the key transitions and recording states, and
   saves the board image and the packets.
 * Each trace line is a direction (`TX` from Android or `RX` for the test

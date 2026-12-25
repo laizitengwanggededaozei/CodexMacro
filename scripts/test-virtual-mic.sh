@@ -9,15 +9,26 @@ trap 'echo "::error::Virtual device check failed at line $LINENO"' ERR
 image="system-images;android-35;google_apis;x86_64"
 test -c /dev/kvm
 sudo chmod a+rw /dev/kvm
+# Use a dedicated silent source, with no access to a host microphone.
+if ! command -v pulseaudio >/dev/null; then
+    sudo apt-get update -qq
+    sudo apt-get install -y --no-install-recommends pulseaudio pulseaudio-utils
+fi
+pulseaudio --start --exit-idle-time=-1
+pactl load-module module-null-sink sink_name=virtual_mic rate=48000 channels=1
+export PULSE_SOURCE=virtual_mic.monitor
+pactl set-default-source "$PULSE_SOURCE"
+pactl set-source-mute "$PULSE_SOURCE" 1
 sdkmanager --install emulator "$image"
 echo no | avdmanager create avd --name virtual-mic --device pixel_6 --package "$image" --force
-"$ANDROID_HOME/emulator/emulator" -avd virtual-mic -port 5558 -no-window -no-audio -no-boot-anim \
+"$ANDROID_HOME/emulator/emulator" -avd virtual-mic -port 5558 -no-window -no-boot-anim \
     -gpu swiftshader_indirect -no-snapshot -wipe-data > "$out/emulator.log" 2>&1 &
 cleanup() {
-    adb logcat -d -s PhoneMic AndroidRuntime TestRunner > "$out/logcat.txt" || true
+    adb logcat -d -s PhoneMic AndroidRuntime TestRunner AudioRecord AudioFlinger > "$out/logcat.txt" || true
     if [[ ! -s "$out/mic.trace" ]]; then
         tail -5 "$out/emulator.log" | sed 's/^/::notice title=Emulator::/'
-        tail -8 "$out/logcat.txt" | sed 's/^/::notice title=Android::/'
+        grep -E 'AudioRecord|AudioFlinger' "$out/logcat.txt" | tail -6 | sed 's/^/::notice title=Audio::/' || true
+        tail -2 "$out/logcat.txt" | sed 's/^/::notice title=Android::/'
     fi
     adb emu kill || true
 }
@@ -35,7 +46,7 @@ run_suite() {
     local name=$1 count=$2
     local report="$out/$name.txt"
     timeout 180 adb shell am instrument -w -e virtualMic true -e class "$pkg.$name" \
-        "$pkg.test/androidx.test.runner.AndroidJUnitRunner" | tr -d '\r' | tee "$report"
+        "$pkg.test/androidx.test.runner.AndroidJUnitRunner" | tr -d '\r' | tee "$report" || return 1
     if ! grep -Fxq "OK ($count)" "$report" || grep -Eq 'INSTRUMENTATION_FAILED|FAILURES!!!|^INSTRUMENTATION_STATUS_CODE: -|^I+$' "$report"; then
         local message
         message=$(grep -vE '^[[:space:]]+at ' "$report" | tail -40 | tr '\n' ' ' | cut -c1-2000)
@@ -46,12 +57,17 @@ run_suite() {
     echo "::notice title=$name::Passed ($count)"
     echo "- $name passed ($count)" >> "$GITHUB_STEP_SUMMARY"
 }
-run_suite VirtualMicTest '1 test'
-for file in mic.trace mic.png; do
-    adb exec-out run-as "$pkg" cat "files/$file" > "$out/$file"
-    test -s "$out/$file"
-done
-file "$out/mic.png" | grep -q 'PNG image data'
-echo "trace_ready=true" >> "$GITHUB_OUTPUT"
-run_suite DialControlTest '3 tests'
-run_suite CodexMacroUiTest '5 tests'
+failed=0
+if run_suite VirtualMicTest '1 test'; then
+    for file in mic.trace mic.png; do
+        adb exec-out run-as "$pkg" cat "files/$file" > "$out/$file"
+        test -s "$out/$file"
+    done
+    file "$out/mic.png" | grep -q 'PNG image data'
+    echo "trace_ready=true" >> "$GITHUB_OUTPUT"
+else
+    failed=1
+fi
+run_suite DialControlTest '3 tests' || failed=1
+run_suite CodexMacroUiTest '5 tests' || failed=1
+exit "$failed"
