@@ -23,7 +23,7 @@ Turn an Android phone into a companion for the **Codex Micro** integration in Ch
 3. Start the receiver. If VB-CABLE is missing, click **Download and install VB-CABLE** and follow the original installer. Existing drivers are reused. The [official site](https://vb-audio.com/Cable/) remains a manual fallback.
 4. In Windows and ChatGPT's microphone settings, choose **CABLE Output**. Hold the mic key on your phone, speak when it shows recording, and release.
 
-Uses Android 10+ for phone audio (Opus encoder and BLE peripheral support required), a Windows PC with Bluetooth LE, and ChatGPT Desktop with Codex Micro support. VB-CABLE and the receiver are still required for phone audio. The APK is a debug-signed public test build; Android users on beta.1 do not need to reinstall for this Windows-only update.
+Uses Android 10+ for phone audio (Opus encoder and BLE peripheral support required), a Windows PC with Bluetooth LE, and ChatGPT Desktop with Codex Micro support. VB-CABLE and the receiver are still required for phone audio. The APK is a debug-signed public test build. If you only update the Windows receiver, keep your installed beta.1 Android app; installing the beta.2 APK over beta.1 is not supported because their signing certificates differ. Do not uninstall automatically if you need existing settings.
 
 ## Beta, with room to grow
 
@@ -34,6 +34,8 @@ Found a rough edge? An [issue](https://github.com/laizitengwanggededaozei/CodexM
 For source and build instructions, see the [0.3.0 beta source](https://github.com/laizitengwanggededaozei/CodexMacro/tree/v0.3.0-beta.2) and its [audio integration notes](https://github.com/laizitengwanggededaozei/CodexMacro/blob/v0.3.0-beta.2/docs/audio-integration.md). For the original macOS controller and complete control guide, see [Patchself/CodexMacro](https://github.com/Patchself/CodexMacro).
 
 Developer build, verification and release workflow: [Development and delivery](docs/development.md).
+
+Windows beta signing status, privacy and removal: [Windows distribution and code signing](docs/windows-distribution.md#english).
 
 ## Credits
 

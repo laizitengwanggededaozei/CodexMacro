@@ -23,7 +23,7 @@
 3. 启动接收器。缺少 VB-CABLE 时，点击「下载并安装 VB-CABLE」，按照原厂安装程序提示操作。已安装无需重复安装，也可从[官网](https://vb-audio.com/Cable/)手动安装。
 4. 在 Windows 和 ChatGPT 的麦克风设置中选择 **CABLE Output**，长按手机语音键，出现收音提示后说话，松开结束。
 
-手机语音需要 Android 10 或以上、支持 Opus 编码与 BLE 外设，以及具备蓝牙 LE 和 Codex Micro 功能的 Windows 电脑。手机语音仍需接收器与 VB-CABLE。APK 为调试签名测试版；此次仅更新 Windows，已安装 beta.1 手机端的用户无需重装。
+手机语音需要 Android 10 或以上、支持 Opus 编码与 BLE 外设，以及具备蓝牙 LE 和 Codex Micro 功能的 Windows 电脑。手机语音仍需接收器与 VB-CABLE。APK 为调试签名测试版。只更新 Windows 接收器时，可保留已安装的 beta.1 手机端；beta.1 与 beta.2 APK 签名证书不同，无法直接覆盖安装。若需保留原有设置，请勿自动卸载。
 
 ## 一起把它变得更好
 
@@ -34,6 +34,8 @@
 源码及构建参见 [0.3.0 测试版源码](https://github.com/laizitengwanggededaozei/CodexMacro/tree/v0.3.0-beta.2) 和[音频集成说明](https://github.com/laizitengwanggededaozei/CodexMacro/blob/v0.3.0-beta.2/docs/audio-integration.md)。原版 macOS 用法及完整控制说明参见 [Patchself/CodexMacro](https://github.com/Patchself/CodexMacro)。
 
 开发、验证与发布流程：[开发维护说明](docs/development.md)（英文）。
+
+Windows 签名状态、隐私及卸载说明：[Windows 分发与代码签名](docs/windows-distribution.md#简体中文)。
 
 ## 致谢
 
