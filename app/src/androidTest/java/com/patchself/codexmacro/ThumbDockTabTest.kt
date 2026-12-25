@@ -1,8 +1,11 @@
 package com.patchself.codexmacro
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
@@ -10,6 +13,10 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsNotDisplayed
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -86,5 +93,70 @@ class ThumbDockTabTest {
             assertEquals(2, keyboardEvents.size)
             assertTrue(nativeEvents.isEmpty())
         }
+    }
+
+    @Test
+    fun compactDeckScrollsDiscreteKeysWithoutMovingOrActivatingHeldKeys() {
+        val nativeEvents = mutableListOf<Triple<String, Int, Int?>>()
+        val keyboardEvents = mutableListOf<Boolean>()
+        val joystickEvents = mutableListOf<Pair<Double, Double>>()
+        composeRule.setContent {
+            // Deliberately constrain the actual deck, not merely the emulator's full-screen view.
+            Box(Modifier.size(320.dp, 380.dp)) {
+                ThumbDock(
+                    state = ControllerState(
+                        phase = ControllerPhase.CONNECTED,
+                        readiness = ControllerReadiness(
+                            bluetoothLinked = true, nativeControlReady = true, keyboardReady = true,
+                        ),
+                    ),
+                    settings = ControllerSettings(),
+                    callbacks = ControllerCallbacks(
+                        onStart = {}, onStop = {}, onOpenBluetoothSettings = {}, onOpenSettings = {},
+                        onKey = { key, action, agent -> nativeEvents.add(Triple(key, action, agent)) },
+                        onShortcut = { _, pressed -> keyboardEvents.add(pressed) },
+                        onJoystick = { angle, distance -> joystickEvents.add(angle to distance) },
+                        onCycleLayer = {},
+                    ),
+                    compact = true,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+        val first = composeRule.onNodeWithContentDescription("Agent 1")
+        val last = composeRule.onNodeWithContentDescription("Agent 6")
+        val area = composeRule.onNodeWithTag("thumb-discrete-scroll")
+        val tab = composeRule.onNodeWithContentDescription("Tab")
+        val mic = composeRule.onNodeWithContentDescription("Mic ·", substring = true)
+        val direction = composeRule.onNodeWithContentDescription("Up")
+        val center = composeRule.onNodeWithContentDescription("Press")
+        first.assertIsDisplayed()
+        tab.assertIsNotDisplayed()
+        mic.assertIsDisplayed()
+        direction.assertIsDisplayed()
+        center.assertIsDisplayed()
+        val micBounds = mic.fetchSemanticsNode().boundsInRoot
+        val directionBounds = direction.fetchSemanticsNode().boundsInRoot
+        val dialBounds = center.fetchSemanticsNode().boundsInRoot
+        val viewport = area.fetchSemanticsNode().boundsInRoot
+
+        // A real drag over enabled buttons must never send a control event.
+        area.performTouchInput { swipeUp() }
+        tab.performScrollTo().assertIsDisplayed()
+        composeRule.runOnIdle {
+            assertTrue("Scrolling dispatched native control in viewport $viewport", nativeEvents.isEmpty())
+            assertTrue(keyboardEvents.isEmpty())
+            assertTrue(joystickEvents.isEmpty())
+        }
+        assertEquals(micBounds, mic.fetchSemanticsNode().boundsInRoot)
+        assertEquals(directionBounds, direction.fetchSemanticsNode().boundsInRoot)
+        assertEquals(dialBounds, center.fetchSemanticsNode().boundsInRoot)
+        last.performScrollTo().assertIsDisplayed().performTouchInput { click() }
+        composeRule.runOnIdle {
+            assertEquals(listOf(Triple("AG05", 1, 5), Triple("AG05", 0, 5)), nativeEvents)
+            assertTrue(keyboardEvents.isEmpty())
+            assertTrue(joystickEvents.isEmpty())
+        }
+        first.performScrollTo().assertIsDisplayed()
     }
 }

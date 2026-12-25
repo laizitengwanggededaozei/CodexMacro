@@ -24,6 +24,7 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.*
@@ -63,11 +64,12 @@ internal fun ThumbDock(
     val keyboard = state.readiness.keyboardReady
     val caps = CommandKeycap.normalizeLayout(settings.codexKeycaps)
     val gap = if (compact) 6.dp else 8.dp
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(gap)) {
-        // Only the upper, discrete-action region scrolls on compact screens.
-        // Held dial, direction controls and PTT never double as a scroll surface.
-        Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(gap)) {
+    BoxWithConstraints(modifier) {
+        // Reserve room for a genuinely usable scroll viewport even when system bars,
+        // text scale or a small portrait window leave less height than the normal deck.
+        // Only completed-tap controls move into it; held controls stay outside.
+        val shortDeck = maxHeight < 490.dp
+        val layerRow: @Composable () -> Unit = {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(stringResource(R.string.layer_codex_title), color = Ink, fontWeight = FontWeight.SemiBold,
                     fontSize = 15.sp, modifier = Modifier.weight(1f))
@@ -76,84 +78,100 @@ internal fun ThumbDock(
                     Text(next, color = Ink, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 10.dp))
                 }
             }
-            repeat(2) { row ->
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap)) {
-                    repeat(3) { col ->
-                        val index = row * 3 + col
-                        val description = stringResource(R.string.agent_description, index + 1)
-                        val glow = agentKeyGlow(index, state.threads.getOrElse(index) { ThreadLight() })
-                        DockKey(description, native, Modifier.weight(1f).height(54.dp),
-                            onTap = { ThumbDeckInput.pulse { pressed -> ThumbDeckInput.agent(index, pressed, callbacks.onKey) } }) {
-                            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically) {
-                                Column(Modifier.weight(1f)) {
-                                    Text((index + 1).toString().padStart(2, '0'), color = Ink,
-                                        fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                                    if (settings.showKeyLabels) Text(stringResource(R.string.thumb_agent_label),
-                                        color = Muted, fontSize = 10.sp, maxLines = 1)
-                                }
-                                Box(Modifier.size(6.dp, 18.dp).background(Edge, KeyShape)) {
-                                    // Reflect the host's real thread light, not an inferred agent state.
-                                    if (native && glow.alpha > 0f) {
-                                        Box(Modifier.fillMaxSize().background(glow, KeyShape))
+        }
+        val discreteActions: @Composable () -> Unit = {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap)) {
+                repeat(4) { index ->
+                    DockCommand(index, caps[index], native, settings.showKeyLabels, callbacks,
+                        Modifier.weight(1f).height(54.dp))
+                }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap)) {
+                val tabHint = stringResource(if (keyboard) R.string.thumb_tab_hint else R.string.thumb_tab_unavailable)
+                val tabDescription = stringResource(if (keyboard) R.string.thumb_tab_description else R.string.thumb_tab_unavailable)
+                DockKey("Tab", keyboard, Modifier.weight(1f).height(54.dp),
+                    contextDescription = tabDescription,
+                    onTap = { ThumbDeckInput.tab(callbacks.onShortcut) }) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("Tab", color = Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                        Text(tabHint, Modifier.padding(horizontal = 3.dp), fontSize = 10.sp,
+                            color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                DockCommand(5, caps[5], native, true, callbacks, Modifier.weight(1f).height(54.dp),
+                    hint = stringResource(R.string.thumb_desktop_mapping))
+            }
+        }
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(gap)) {
+            Column(
+                Modifier.weight(1f, fill = false).testTag("thumb-discrete-scroll")
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(gap),
+            ) {
+                if (!shortDeck) layerRow()
+                repeat(2) { row ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap)) {
+                        repeat(3) { col ->
+                            val index = row * 3 + col
+                            val description = stringResource(R.string.agent_description, index + 1)
+                            val glow = agentKeyGlow(index, state.threads.getOrElse(index) { ThreadLight() })
+                            DockKey(description, native, Modifier.weight(1f).height(54.dp),
+                                onTap = { ThumbDeckInput.pulse { pressed -> ThumbDeckInput.agent(index, pressed, callbacks.onKey) } }) {
+                                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text((index + 1).toString().padStart(2, '0'), color = Ink,
+                                            fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                                        if (settings.showKeyLabels) Text(stringResource(R.string.thumb_agent_label),
+                                            color = Muted, fontSize = 10.sp, maxLines = 1)
+                                    }
+                                    Box(Modifier.size(6.dp, 18.dp).background(Edge, KeyShape)) {
+                                        // Reflect the host's real thread light, not an inferred agent state.
+                                        if (native && glow.alpha > 0f) {
+                                            Box(Modifier.fillMaxSize().background(glow, KeyShape))
+                                        }
                                     }
                                 }
                             }
                         }
                     }
                 }
-            }
-        }
-        GroupLabel(stringResource(R.string.dial_description))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap)) {
-            val left = stringResource(R.string.thumb_dial_left)
-            val center = stringResource(R.string.thumb_dial_center)
-            val right = stringResource(R.string.thumb_dial_right)
-            DockKey(left, native, Modifier.weight(1f).height(48.dp),
-                onTap = { ThumbDeckInput.dial(false, callbacks.onKey) }) { CompactLegend("↶", left) }
-            DockKey(center, native, Modifier.weight(1f).height(48.dp),
-                onPress = { ThumbDeckInput.dialCenter(true, callbacks.onKey) },
-                onRelease = { ThumbDeckInput.dialCenter(false, callbacks.onKey) }) { CompactLegend("●", center) }
-            DockKey(right, native, Modifier.weight(1f).height(48.dp),
-                onTap = { ThumbDeckInput.dial(true, callbacks.onKey) }) { CompactLegend("↷", right) }
-        }
-        GroupLabel(stringResource(R.string.thumb_direction_pad))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap)) {
-            val labels = listOf(R.string.thumb_direction_left, R.string.thumb_direction_up,
-                R.string.thumb_direction_down, R.string.thumb_direction_right)
-            val glyphs = listOf("←", "↑", "↓", "→")
-            ThumbDeckInput.Direction.entries.forEachIndexed { i, direction ->
-                DockKey(stringResource(labels[i]), native, Modifier.weight(1f).height(48.dp),
-                    onPress = { ThumbDeckInput.direction(direction, true, callbacks.onJoystick) },
-                    onRelease = { ThumbDeckInput.direction(direction, false, callbacks.onJoystick) }) {
-                    Text(glyphs[i], fontSize = 23.sp, fontWeight = FontWeight.Medium, color = Ink)
+                if (shortDeck) {
+                    layerRow()
+                    discreteActions()
                 }
             }
-        }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap)) {
-            repeat(4) { index ->
-                DockCommand(index, caps[index], native, settings.showKeyLabels, callbacks,
-                    Modifier.weight(1f).height(54.dp))
+            GroupLabel(stringResource(R.string.dial_description))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap)) {
+                val left = stringResource(R.string.thumb_dial_left)
+                val center = stringResource(R.string.thumb_dial_center)
+                val right = stringResource(R.string.thumb_dial_right)
+                DockKey(left, native, Modifier.weight(1f).height(48.dp),
+                    onTap = { ThumbDeckInput.dial(false, callbacks.onKey) }) { CompactLegend("↶", left) }
+                DockKey(center, native, Modifier.weight(1f).height(48.dp),
+                    onPress = { ThumbDeckInput.dialCenter(true, callbacks.onKey) },
+                    onRelease = { ThumbDeckInput.dialCenter(false, callbacks.onKey) }) { CompactLegend("●", center) }
+                DockKey(right, native, Modifier.weight(1f).height(48.dp),
+                    onTap = { ThumbDeckInput.dial(true, callbacks.onKey) }) { CompactLegend("↷", right) }
             }
-        }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap)) {
-            val tabHint = stringResource(if (keyboard) R.string.thumb_tab_hint else R.string.thumb_tab_unavailable)
-            val tabDescription = stringResource(if (keyboard) R.string.thumb_tab_description else R.string.thumb_tab_unavailable)
-            DockKey("Tab", keyboard, Modifier.weight(1f).height(54.dp),
-                contextDescription = tabDescription,
-                onTap = { ThumbDeckInput.tab(callbacks.onShortcut) }) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("Tab", color = Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                    Text(tabHint, Modifier.padding(horizontal = 3.dp), fontSize = 10.sp,
-                        color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            GroupLabel(stringResource(R.string.thumb_direction_pad))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap)) {
+                val labels = listOf(R.string.thumb_direction_left, R.string.thumb_direction_up,
+                    R.string.thumb_direction_down, R.string.thumb_direction_right)
+                val glyphs = listOf("←", "↑", "↓", "→")
+                ThumbDeckInput.Direction.entries.forEachIndexed { i, direction ->
+                    DockKey(stringResource(labels[i]), native, Modifier.weight(1f).height(48.dp),
+                        onPress = { ThumbDeckInput.direction(direction, true, callbacks.onJoystick) },
+                        onRelease = { ThumbDeckInput.direction(direction, false, callbacks.onJoystick) }) {
+                        Text(glyphs[i], fontSize = 23.sp, fontWeight = FontWeight.Medium, color = Ink)
+                    }
                 }
             }
-            DockCommand(5, caps[5], native, true, callbacks, Modifier.weight(1f).height(54.dp),
-                hint = stringResource(R.string.thumb_desktop_mapping))
+            if (!shortDeck) discreteActions()
+            DockCommand(4, caps[4], native, true, callbacks, Modifier.fillMaxWidth().height(66.dp),
+                hint = stringResource(if (caps[4] == CommandKeycap.Mic) R.string.thumb_mic_hint else R.string.thumb_hold_hint),
+                primary = true)
         }
-        DockCommand(4, caps[4], native, true, callbacks, Modifier.fillMaxWidth().height(66.dp),
-            hint = stringResource(if (caps[4] == CommandKeycap.Mic) R.string.thumb_mic_hint else R.string.thumb_hold_hint),
-            primary = true)
     }
 }
 

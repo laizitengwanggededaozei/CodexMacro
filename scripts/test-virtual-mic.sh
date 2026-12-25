@@ -87,5 +87,11 @@ else
 fi
 run_suite DialControlTest '3 tests' || failed=1
 run_suite CodexMacroUiTest '5 tests' || failed=1
-run_suite ThumbDockTabTest '1 test' || failed=1
+# Always preserve the actual offline Activity viewport, including on a clipped-agent failure.
+for file in thumb-portrait.png thumb-portrait.txt; do
+    if adb shell run-as "$pkg" test -s "files/$file"; then
+        adb exec-out run-as "$pkg" cat "files/$file" > "$out/$file"
+    fi
+done
+run_suite ThumbDockTabTest '2 tests' || failed=1
 exit "$failed"
