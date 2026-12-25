@@ -8,6 +8,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -40,12 +41,13 @@ class ControllerPresentationTest {
             message = context.getString(R.string.service_waiting_handshake),
         ))
         val mic = mutableStateOf(MicPresentation())
+        val settings = mutableStateOf(ControllerSettings())
         var starts = 0
         val events = mutableListOf<String>()
         composeRule.setContent {
             CodexMacroTheme {
-                CodexMicroApp(state = state.value, settings = ControllerSettings(),
-                    onSettingsChange = {}, onStart = { starts++ }, onStop = {},
+                CodexMicroApp(state = state.value, settings = settings.value,
+                    onSettingsChange = { settings.value = it }, onStart = { starts++ }, onStop = {},
                     onOpenBluetoothSettings = {}, onKey = { key, action, _ -> events += "$key:$action" },
                     onShortcut = { _, _ -> }, onJoystick = { _, _ -> }, onCycleLayer = {},
                     micPresentation = mic.value)
@@ -82,6 +84,18 @@ class ControllerPresentationTest {
         composeRule.onNodeWithText(context.getString(R.string.phone_mic_connecting), useUnmergedTree = true).assertIsDisplayed()
         composeRule.runOnIdle {
             mic.value = MicPresentation()
+            state.value = state.value.copy(readiness = state.value.readiness.copy(keyboardReady = false, receiverLinked = true))
+            settings.value = settings.value.copy(activeLayer = 1)
+        }
+        composeRule.onNodeWithText(context.getString(R.string.service_waiting_keyboard_subscription), useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("1").assertIsDisplayed().assertIsNotEnabled()
+        composeRule.runOnIdle {
+            state.value = state.value.copy(readiness = state.value.readiness.copy(keyboardReady = true))
+        }
+        composeRule.onNodeWithContentDescription("1").assertIsEnabled()
+        composeRule.onAllNodesWithText(context.getString(R.string.service_waiting_keyboard_subscription), useUnmergedTree = true).assertCountEquals(0)
+        composeRule.runOnIdle {
+            settings.value = settings.value.copy(activeLayer = 0)
             state.value = ControllerState(phase = ControllerPhase.ADVERTISING, advertisingRecovering = true,
                 message = context.getString(R.string.service_advertising_retry))
         }

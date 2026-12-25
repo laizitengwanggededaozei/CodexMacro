@@ -71,6 +71,8 @@ fun ControllerStatus(
             stringResource(R.string.status_codex_waiting)
         mic.recording || (mic.keyHeld && !mic.phoneInput) ||
             mic.phase == MicPhase.Connecting || mic.phase == MicPhase.Draining -> mic.detail(state)
+        state.readiness.bluetoothLinked && activeLayer != 0 && !state.readiness.keyboardReady ->
+            stringResource(R.string.service_waiting_keyboard_subscription)
         mic.phase == MicPhase.Pair -> stringResource(R.string.status_audio_not_ready)
         mic.phoneInput && state.readiness.nativeControlReady && !state.readiness.receiverLinked ->
             stringResource(R.string.status_audio_waiting)
