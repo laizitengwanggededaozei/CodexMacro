@@ -139,7 +139,8 @@ internal fun ThumbDock(
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap)) {
             val tabHint = stringResource(if (keyboard) R.string.thumb_tab_hint else R.string.thumb_tab_unavailable)
             val tabDescription = stringResource(if (keyboard) R.string.thumb_tab_description else R.string.thumb_tab_unavailable)
-            DockKey("Tab · $tabDescription", keyboard, Modifier.weight(1f).height(54.dp),
+            DockKey("Tab", keyboard, Modifier.weight(1f).height(54.dp),
+                contextDescription = tabDescription,
                 onTap = { ThumbDeckInput.tab(callbacks.onShortcut) }) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text("Tab", color = Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)
@@ -245,6 +246,7 @@ private fun DockKey(
     onPress: () -> Unit = {},
     onRelease: () -> Unit = {},
     semanticTap: Boolean = true,
+    contextDescription: String? = null,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val haptics = LocalHapticFeedback.current
@@ -258,8 +260,10 @@ private fun DockKey(
     val input = if (onTap != null) {
         Modifier.clickable(interactionSource = interactions, indication = null, enabled = enabled,
             role = Role.Button) {
-            haptics.performHapticFeedback(HapticFeedbackType.KeyboardTap)
-            latestTap?.invoke()
+            if (enabled) {
+                haptics.performHapticFeedback(HapticFeedbackType.KeyboardTap)
+                latestTap?.invoke()
+            }
         }
     } else {
         Modifier.pointerInput(enabled, description) {
@@ -284,6 +288,7 @@ private fun DockKey(
         modifier.alpha(if (enabled) 1f else .58f).semantics(mergeDescendants = true) {
             role = Role.Button
             contentDescription = description
+            contextDescription?.let { stateDescription = it }
             if (!enabled) disabled()
             else if (onTap == null && semanticTap) onClick {
                 haptics.performHapticFeedback(HapticFeedbackType.KeyboardTap)
