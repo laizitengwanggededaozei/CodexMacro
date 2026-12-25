@@ -2,11 +2,9 @@ package com.patchself.codexmacro
 
 import android.graphics.Bitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
-import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -16,7 +14,6 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
 import androidx.test.platform.app.InstrumentationRegistry
-import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 
@@ -32,40 +29,27 @@ class CodexMacroUiTest {
         composeRule.onNodeWithText("Back").performClick()
         composeRule.onNodeWithText("Done").performClick()
 
-        // Preserve the actual offline Activity viewport, not a synthetic preview.
+        // Preserve the actual Activity viewport of the original controller board.
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val root = composeRule.onRoot()
         val first = composeRule.onNodeWithContentDescription("Agent 1")
-        context.openFileOutput("thumb-portrait.png", 0).use {
+        context.openFileOutput("controller-portrait.png", 0).use {
             check(root.captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it))
         }
-        context.openFileOutput("thumb-portrait.txt", 0).bufferedWriter().use {
+        context.openFileOutput("controller-portrait.txt", 0).bufferedWriter().use {
             it.appendLine("root=" + root.fetchSemanticsNode().boundsInRoot)
             it.appendLine("agent1=" + first.fetchSemanticsNode().boundsInRoot)
+            it.appendLine("tab=" + composeRule.onNodeWithContentDescription("Tab").fetchSemanticsNode().boundsInRoot)
         }
-        first.assertIsDisplayed()
-        val layerTitle = composeRule.onNodeWithText("Layer 1 · Codex").reveal()
-        val nextLayer = composeRule.onNodeWithContentDescription("Next layer").reveal()
-        assertTrue("Layer title must fit inside the bounded layer control row",
-            layerTitle.fetchSemanticsNode().boundsInRoot.height <= nextLayer.fetchSemanticsNode().boundsInRoot.height)
-        // The compact variant may scroll discrete controls; none may be inaccessible.
+        // Six session keys, rotary dial, joystick and original bottom row remain visible.
         (1..6).forEach { index ->
-            composeRule.onNodeWithContentDescription("Agent $index").reveal().assertIsNotEnabled()
+            composeRule.onNodeWithContentDescription("Agent $index").assertIsDisplayed().assertIsNotEnabled()
         }
-        composeRule.onNodeWithContentDescription("Fast").reveal().assertIsNotEnabled()
-        composeRule.onNodeWithContentDescription("Mic ·", substring = true).assertIsDisplayed().assertIsNotEnabled()
-        composeRule.onNodeWithContentDescription("Tab").reveal().assertIsNotEnabled()
-        composeRule.onNodeWithText("Dial").assertIsDisplayed()
-        composeRule.onNodeWithContentDescription("Press").assertIsNotEnabled()
-        composeRule.onNodeWithText("Direction pad").assertIsDisplayed()
-        composeRule.onNodeWithContentDescription("Up").assertIsNotEnabled()
-        composeRule.onNodeWithContentDescription("Down").assertIsNotEnabled()
-        composeRule.onNodeWithContentDescription("Next layer").reveal().assertIsNotEnabled()
-    }
-
-    private fun SemanticsNodeInteraction.reveal(): SemanticsNodeInteraction {
-        if (!isDisplayed()) performScrollTo()
-        return assertIsDisplayed()
+        listOf("Fast", "Approve", "Reject", "Split", "Mic", "Codex", "Dial", "Analog stick").forEach { label ->
+            composeRule.onNodeWithContentDescription(label).assertIsDisplayed().assertIsNotEnabled()
+        }
+        composeRule.onNodeWithContentDescription("Layer 1").assertIsDisplayed().assertIsNotEnabled()
+        composeRule.onNodeWithContentDescription("Tab").assertIsDisplayed().assertIsNotEnabled()
     }
 
     @Test

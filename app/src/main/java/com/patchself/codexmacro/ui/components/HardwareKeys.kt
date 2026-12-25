@@ -82,22 +82,6 @@ fun AgentKey(
     modifier: Modifier = Modifier,
     onKey: (String, Int, Int?) -> Unit,
 ) {
-    val glow = agentKeyGlow(index, light)
-    HardwareKey(
-        symbol = "+",
-        description = stringResource(R.string.agent_description, index + 1),
-        showLabel = showLabel,
-        enabled = enabled,
-        glow = glow,
-        modifier = modifier,
-        onPress = { onKey("AG${index.toString().padStart(2, '0')}", 1, index) },
-        onRelease = { onKey("AG${index.toString().padStart(2, '0')}", 0, index) },
-    )
-}
-
-/** Shared host light rendering for both the hardware board and the touch deck. */
-@Composable
-internal fun agentKeyGlow(index: Int, light: ThreadLight): Color {
     val statusColor = if (light.color == 0L) defaultAgentColor(index) else rgbColor(light.color)
     val needsBreathAnimation = light.effect == CodexProtocol.effectBreath ||
         light.effect == CodexProtocol.effectShallowBreath
@@ -117,7 +101,16 @@ internal fun agentKeyGlow(index: Int, light: ThreadLight): Color {
             else -> light.brightness.coerceIn(0f, 1f)
         }
     }
-    return statusColor.copy(alpha = lightAlpha)
+    HardwareKey(
+        symbol = "+",
+        description = stringResource(R.string.agent_description, index + 1),
+        showLabel = showLabel,
+        enabled = enabled,
+        glow = statusColor.copy(alpha = lightAlpha),
+        modifier = modifier,
+        onPress = { onKey("AG${index.toString().padStart(2, '0')}", 1, index) },
+        onRelease = { onKey("AG${index.toString().padStart(2, '0')}", 0, index) },
+    )
 }
 
 /** CommandKey renders a configurable command keycap and emits press events. */

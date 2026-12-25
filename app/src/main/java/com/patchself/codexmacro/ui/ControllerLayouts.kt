@@ -1,7 +1,6 @@
 package com.patchself.codexmacro.ui
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -12,16 +11,31 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.width
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.patchself.codexmacro.R
 import com.patchself.codexmacro.bluetooth.ControllerSettings
 import com.patchself.codexmacro.bluetooth.CustomKeyBinding
+import com.patchself.codexmacro.bluetooth.KeyboardKey
 import com.patchself.codexmacro.protocol.ControllerPhase
 import com.patchself.codexmacro.protocol.ControllerState
 import com.patchself.codexmacro.ui.components.ControllerStatus
@@ -43,11 +57,8 @@ internal fun PortraitController(
     settings: ControllerSettings,
     callbacks: ControllerCallbacks,
 ) {
-    val touchDeck = settings.activeLayer == 0
     Column(
-        modifier = Modifier.fillMaxSize()
-            .then(if (touchDeck) Modifier.background(ThumbBackground) else Modifier)
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+        modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         ControllerStatus(
@@ -58,22 +69,19 @@ internal fun PortraitController(
             onOpenBluetoothSettings = callbacks.onOpenBluetoothSettings,
             onOpenSettings = callbacks.onOpenSettings,
         )
-        if (touchDeck) {
-            ControllerMessage(state)
-            BoxWithConstraints(
-                Modifier.fillMaxWidth().weight(1f),
-                contentAlignment = Alignment.BottomCenter,
+        Spacer(Modifier.weight(1f))
+        ControllerBoard(state, settings, callbacks, Modifier.fillMaxWidth().weight(12f))
+        if (settings.activeLayer == 0) {
+            // Keep the original board geometry. The ordinary keyboard key lives beside its status.
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                val compact = maxHeight < 570.dp
-                ThumbDock(state, settings, callbacks, compact,
-                    Modifier.widthIn(max = 480.dp).fillMaxWidth()
-                        .padding(bottom = 6.dp))
+                Column(Modifier.weight(1f)) { ControllerMessage(state) }
+                PredictionTab(state, callbacks.onShortcut)
             }
-        } else {
-            Spacer(Modifier.weight(1f))
-            ControllerBoard(state, settings, callbacks, Modifier.fillMaxWidth().weight(12f))
-            ControllerMessage(state)
-        }
+        } else ControllerMessage(state)
     }
 }
 
@@ -98,6 +106,9 @@ internal fun LandscapeController(
                 vertical = true,
             )
             Spacer(Modifier.weight(1f))
+            if (settings.activeLayer == 0) {
+                PredictionTab(state, callbacks.onShortcut, Modifier.fillMaxWidth())
+            }
             ControllerMessage(state)
         }
         ControllerBoard(
@@ -127,6 +138,37 @@ private fun ControllerBoard(
             onCycleLayer = callbacks.onCycleLayer,
             modifier = Modifier.width(boardWidth).heightIn(max = 596.dp).aspectRatio(0.94f),
         )
+    }
+}
+
+/** Ordinary HID Tab, not an inferred prediction, native command or automatic submission. */
+@Composable
+private fun PredictionTab(
+    state: ControllerState,
+    onShortcut: (CustomKeyBinding, Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val ready = state.readiness.keyboardReady
+    val context = stringResource(if (ready) R.string.keyboard_tab_context else R.string.keyboard_tab_unavailable)
+    val haptics = LocalHapticFeedback.current
+    Button(
+        onClick = {
+            if (ready) {
+                haptics.performHapticFeedback(HapticFeedbackType.KeyboardTap)
+                val binding = CustomKeyBinding(key = KeyboardKey.Tab, modifiers = 0)
+                try { onShortcut(binding, true) } finally { onShortcut(binding, false) }
+            }
+        },
+        enabled = ready,
+        modifier = modifier.sizeIn(minWidth = 88.dp, minHeight = 48.dp).semantics {
+            contentDescription = "Tab"
+            stateDescription = context
+        },
+        shape = RoundedCornerShape(12.dp),
+        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF24231F), contentColor = Color.White),
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 7.dp),
+    ) {
+        Text("Tab", fontSize = 12.sp, fontWeight = FontWeight.Bold)
     }
 }
 

@@ -116,4 +116,6 @@
     <string name="phase_keyboard_ready">KEYBOARD READY</string>
     <string name="phone_mic_receiver_linked">Audio receiver linked — hold Mic to test</string>
     <string name="phone_mic_draining">Finishing phone audio…</string>
+    <string name="keyboard_tab_context">Accept a prediction only when the Codex chat composer is focused and a prediction is visible; otherwise follows the host keyboard behavior.</string>
+    <string name="keyboard_tab_unavailable">Keyboard unavailable</string>
 </resources>
