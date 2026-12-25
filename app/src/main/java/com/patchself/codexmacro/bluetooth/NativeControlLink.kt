@@ -12,6 +12,7 @@ internal class NativeControlLink {
     var rpcSeen = false
         private set
 
+    val hasHost: Boolean get() = host != null
     fun isCurrent(address: String) = host == address
     fun enabled(report: Report) = subscriptions and report.bit != 0
     val subscriptionBits: Int get() = subscriptions
