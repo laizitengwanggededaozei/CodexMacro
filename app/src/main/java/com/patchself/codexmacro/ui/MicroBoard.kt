@@ -87,6 +87,7 @@ internal fun MicroBoard(
     prediction: (@Composable (Modifier) -> Unit)? = null,
     cross: BorrowedJoystick? = null,
     onJoystickPulse: (Double) -> Unit = {},
+    onMicToggle: (() -> Unit)? = null,
 ) {
     val activeLayer = settings.activeLayer.coerceIn(0, CommandKeycap.layerCount - 1)
     val isCodexLayer = activeLayer == 0
@@ -291,7 +292,7 @@ internal fun MicroBoard(
                                             CommandKey(
                                                 commandKeycaps[index],
                                                 if (index == 4) "ACT10" else "ACT12",
-                                                nativeEnabled,
+                                                nativeEnabled && (index != 4 || mic.phase != MicPhase.Draining),
                                                 settings.showKeyLabels,
                                                 lightingColor(state.keys, lightingPhase - index * 60f, lightingPulse, true),
                                                 Modifier.weight(weight).fillMaxSize(),
@@ -302,7 +303,7 @@ internal fun MicroBoard(
                                                         localizedKeycapLabel(commandKeycaps[index]),
                                                     )
                                                 },
-                                                onClick = onEditSlot?.let { edit -> { edit(index) } },
+                                                onClick = onEditSlot?.let { edit -> { edit(index) } } ?: if (index == 4) onMicToggle else null,
                                                 mic = if (index == 4 && onEditSlot == null) mic else null,
                                                 micDetail = if (index == 4 && onEditSlot == null) mic.detail(state) else null,
                                                 receiverLinked = state.readiness.receiverLinked,

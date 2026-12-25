@@ -142,8 +142,14 @@ fun CommandKey(
 ) {
     val label = localizedKeycapLabel(keycap)
     val recording = id == "ACT10" && mic?.recording == true
-    val visibleLabel = if (recording) stringResource(if (mic?.phase == MicPhase.RecordingHeadset)
-        R.string.phone_mic_headset_recording_short else R.string.phone_mic_recording_short) else label
+    val micActive = id == "ACT10" && (recording || mic?.keyHeld == true)
+    val visibleLabel = when {
+        recording -> stringResource(if (mic?.phase == MicPhase.RecordingHeadset)
+            R.string.phone_mic_headset_recording_short else R.string.phone_mic_recording_short)
+        micActive && mic?.phase == MicPhase.Connecting -> stringResource(R.string.phone_mic_connecting_short)
+        micActive -> stringResource(R.string.phone_mic_active_short)
+        else -> label
+    }
     HardwareKey(
         symbol = if (keycap.iconRes() == null) keycap.glyph else null,
         iconRes = keycap.iconRes(),
@@ -151,11 +157,11 @@ fun CommandKey(
         label = visibleLabel,
         largeIcon = keycap == CommandKeycap.Mic,
         micLamp = if (mic != null && id == "ACT10") receiverLinked else null,
-        recording = recording,
+        recording = recording || (micActive && mic?.phoneInput == false),
         statusDetail = micDetail,
         hapticOnPress = id != "ACT10",
 
-        showLabel = showLabel || recording,
+        showLabel = showLabel || micActive,
         enabled = enabled,
         glow = glow,
         modifier = modifier,

@@ -203,7 +203,7 @@ internal sealed class BleReceiver(Action<string> status)
                 : null;
             if (composer != null)
                 await WriteCommand(ComposerClearSession<ComposerTarget>.Capability(handshake.Epoch), sessionToken, optional: true);
-            status("音频通道已就绪 · 手机控制连接后长按麦克风");
+            status("音频通道已就绪 · 手机控制连接后点击麦克风开始，再次点击停止");
             async Task Renew() {
                 try {
                     while (!sessionToken.IsCancellationRequested) {
@@ -269,7 +269,7 @@ internal sealed class BleReceiver(Action<string> status)
                     timeout.CancelAfter(TimeSpan.FromSeconds(3));
                     try { raw = await reader.ReadAsync(timeout.Token); }
                     catch (OperationCanceledException) when (!stop.IsCancellationRequested) {
-                        if (sink != null) { Cleanup(); await Reply(AudioPacket.Ack(4, id)); status("语音传输超时，请松开重试"); }
+                        if (sink != null) { Cleanup(); await Reply(AudioPacket.Ack(4, id)); status("语音传输超时，请再次点击重试"); }
                         continue;
                     }
                     catch (ChannelClosedException) { break; }
@@ -318,7 +318,7 @@ internal sealed class BleReceiver(Action<string> status)
                 } catch (Exception) when (!stop.IsCancellationRequested) {
                     Cleanup();
                     await Reply(AudioPacket.Ack(4, id));
-                    status("音频传输失败，请松开重试");
+                    status("音频传输失败，请再次点击重试");
                 }
             }
         } finally {

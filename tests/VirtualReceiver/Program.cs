@@ -67,7 +67,7 @@ string Ack(byte type) => "RX " + Convert.ToBase64String(AudioPacket.Ack(type, id
 if (trace.Length != packets.Length + 2 || trace[1] != Ack(1) || trace[^1] != Ack(3))
     throw new InvalidDataException("Unexpected Android handshake");
 
-async Task Replay(string scenario, IEnumerable<byte[]> input, string[] replies, int expectedFrames, bool drain)
+async Task Replay(string scenario, IEnumerable<byte[]> input, string[] replies, int expectedFrames, bool drain, bool checkPrefix = false)
 {
     var sink = new ProbeSink();
     var actual = new List<string>();
@@ -82,10 +82,13 @@ async Task Replay(string scenario, IEnumerable<byte[]> input, string[] replies, 
     }, timeout.Token, epoch);
     if (!actual.SequenceEqual(replies) || sink.Frames != expectedFrames || sink.Drained != drain || !sink.Disposed)
         throw new InvalidDataException($"{scenario}: ACKs={string.Join(",", actual)}, frames={sink.Frames}, drain={sink.Drained}, disposed={sink.Disposed}");
+    if (checkPrefix && (sink.PrefixMean < 2000 || sink.TailFrames < 4 || sink.PrefixMean < 4 * Math.Max(1, sink.TailMean)))
+        throw new InvalidDataException($"Startup marker missing: prefix mean={sink.PrefixMean:F0}, tail mean={sink.TailMean:F0}, tail frames={sink.TailFrames}");
+    if (checkPrefix) Console.WriteLine($"PASS leading PCM marker survives delayed START acknowledgement: prefix={sink.PrefixMean:F0}, tail={sink.TailMean:F0}");
     Console.WriteLine($"PASS {scenario}: {sink.Frames} PCM frames, {sink.Frames * 20} ms decoded, drained={sink.Drained}");
 }
 
-await Replay("complete", tx, [trace[1], trace[^1]], frames, true);
+await Replay("complete", tx, [trace[1], trace[^1]], frames, true, checkPrefix: true);
 await Replay("drop second DATA", tx.Where((_, i) => i != 2), [trace[1], Ack(4)], packets[1].Frames.Count, false);
 await Replay("drop last DATA", tx.Where((_, i) => i != tx.Count - 2), [trace[1], Ack(4)], frames - packets[^2].Frames.Count, false);
 await Replay("disconnect before END", tx.SkipLast(1), [trace[1]], frames, false);
@@ -97,10 +100,24 @@ sealed class ProbeSink : IAudioSink
     public int Frames { get; private set; }
     public bool Drained { get; private set; }
     public bool Disposed { get; private set; }
+    private long prefixEnergy, tailEnergy;
+    private int prefixSamples, tailSamples;
+    public int TailFrames => tailSamples / 960;
+    public double PrefixMean => prefixSamples == 0 ? 0 : (double)prefixEnergy / prefixSamples;
+    public double TailMean => tailSamples == 0 ? 0 : (double)tailEnergy / tailSamples;
     public void Write(byte[] data, int count)
     {
         if (count != 1920 || data.Length != count || Drained || Disposed)
             throw new InvalidDataException("Expected 20 ms of 48 kHz mono PCM16 per Opus frame");
+        // Prefix marker is the first 8 input frames; decoder look-ahead is
+        // allowed, but the first 4 decoded frames must carry real energy.
+        if (Frames < 4 || Frames >= 12) {
+            for (int i = 0; i < count; i += 2) {
+                int sample = BinaryPrimitives.ReadInt16LittleEndian(data.AsSpan(i, 2));
+                if (Frames < 4) { prefixEnergy += Math.Abs(sample); prefixSamples++; }
+                else { tailEnergy += Math.Abs(sample); tailSamples++; }
+            }
+        }
         Frames++;
     }
     public Task Drain(CancellationToken stop)

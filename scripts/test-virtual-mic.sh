@@ -69,7 +69,7 @@ run_suite() {
     echo "- $name passed ($count)" >> "$GITHUB_STEP_SUMMARY"
 }
 failed=0
-if run_suite VirtualMicTest '2 tests'; then
+if run_suite VirtualMicTest '4 tests'; then
     for file in mic.trace mic.png; do
         adb exec-out run-as "$pkg" cat "files/$file" > "$out/$file"
         test -s "$out/$file"

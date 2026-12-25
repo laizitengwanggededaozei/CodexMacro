@@ -12,6 +12,8 @@ import android.content.ServiceConnection
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.IBinder
 import android.provider.Settings
 import android.view.WindowManager
@@ -40,6 +42,9 @@ class MainActivity : ComponentActivity() {
     private val micStatus = mutableStateOf("idle")
     private val usePhoneMic = mutableStateOf(true)
     private var micPress = false
+    private var hostMicService: CodexMicroService? = null
+    private val micTimer = Handler(Looper.getMainLooper())
+    private val hostMicTimeout = Runnable { stopMic() }
     private val micHeld = mutableStateOf(false)
     private val hapticsEnabled = mutableStateOf(true)
     private val micPermissions = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
@@ -53,6 +58,7 @@ class MainActivity : ComponentActivity() {
         }
 
         override fun onServiceDisconnected(name: ComponentName?) {
+            cancelMic()
             boundService.value = null
             isBound = false
         }
@@ -72,7 +78,13 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        phoneMic = PhoneMic(this) { micStatus.value = it }
+        phoneMic = PhoneMic(this) {
+            micStatus.value = it
+            if (it !in listOf("connecting", "recording", "headset_recording", "draining")) {
+                micPress = false
+                if (hostMicService == null) micHeld.value = false
+            }
+        }
         usePhoneMic.value = phoneMic.enabled
         hapticsEnabled.value = getSharedPreferences("controller_ui", MODE_PRIVATE).getBoolean("haptics_enabled", true)
         enableEdgeToEdge()
@@ -102,6 +114,9 @@ class MainActivity : ComponentActivity() {
                 LaunchedEffect(audioPayload >= 120) {
                     if (audioPayload >= 120 && micStatus.value in listOf("pair", "error")) micStatus.value = "idle"
                 }
+                LaunchedEffect(state.readiness.nativeControlReady, settings.activeLayer) {
+                    if (!state.readiness.nativeControlReady || settings.activeLayer != 0) cancelMic()
+                }
                 val presentation = MicPresentation(
                     phase = when (micStatus.value) {
                         "connecting" -> MicPhase.Connecting
@@ -130,31 +145,17 @@ class MainActivity : ComponentActivity() {
                         getSharedPreferences("controller_ui", MODE_PRIVATE).edit().putBoolean("haptics_enabled", enabled).apply()
                     },
                     settings = settings,
-                    onSettingsChange = { service?.updateSettings(it) },
+                    onSettingsChange = { if (it.activeLayer != settings.activeLayer) cancelMic(); service?.updateSettings(it) },
                     onStart = {
                         pendingStart = true
                         ensureReadyAndStart()
                     },
-                    onStop = { phoneMic.cancel(); micHeld.value = false; micStatus.value = "idle"; service?.stopController() },
+                    onStop = { cancelMic(); micStatus.value = "idle"; service?.stopController() },
                     onOpenBluetoothSettings = {
                         startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
                     },
-                    onKey = { key, action, agent ->
-                        if (key == "ACT10") {
-                            // Phone-input capture can defer the native microphone
-                            // report; cancel a pending Tab immediately on touch.
-                            service?.cancelPrediction()
-                            micHeld.value = action == 1
-                        }
-                        if (key == "ACT10" && (phoneMic.enabled || micPress)) {
-                            if (action == 1) {
-                                micPress = true
-                                if (requestMicPermissions() && service != null) {
-                                    phoneMic.press(service) { act -> service.sendKey(key, act, agent) }
-                                }
-                            } else if (action == 0) { micPress = false; phoneMic.release() }
-                        } else service?.sendKey(key, action, agent)
-                    },
+                    onKey = { key, action, agent -> service?.sendKey(key, action, agent) },
+                    onMicToggle = { toggleMic(service) },
                     onOpenMicSettings = { openMicSettings() },
                     onShortcut = { binding, pressed -> service?.sendShortcut(binding, pressed) },
                     onAcceptPrediction = { service?.acceptPrediction() },
@@ -163,7 +164,7 @@ class MainActivity : ComponentActivity() {
                     onCancelPrediction = { service?.cancelPrediction() },
                     onJoystick = { angle, distance -> service?.sendJoystick(angle, distance) },
                     onJoystickPulse = { angle -> service?.sendJoystickPulse(angle) },
-                    onCycleLayer = { service?.cycleLayer() },
+                    onCycleLayer = { cancelMic(); service?.cycleLayer() },
                 )
             }
         }
@@ -176,21 +177,55 @@ class MainActivity : ComponentActivity() {
 
     override fun onPause() {
         boundService.value?.cancelPrediction()
-        phoneMic.cancel()
-        micHeld.value = false
+        cancelMic()
         super.onPause()
     }
 
     override fun onStop() {
-        phoneMic.cancel()
-        micPress = false
-        micHeld.value = false
+        cancelMic()
         if (isBound) {
             unbindService(serviceConnection)
             isBound = false
             boundService.value = null
         }
         super.onStop()
+    }
+
+    private fun toggleMic(service: CodexMicroService?) {
+        service?.cancelPrediction()
+        if (micHeld.value) { stopMic(); return }
+        if (service == null || !service.state.value.readiness.nativeControlReady ||
+            service.settings.value.activeLayer != 0 || micStatus.value == "draining" || phoneMic.isBusy) return
+        if (phoneMic.enabled) {
+            if (!requestMicPermissions()) { micStatus.value = "permission"; return }
+            if (phoneMic.press(service) { act -> service.sendKey("ACT10", act, null) }) {
+                micPress = true
+                micHeld.value = true
+            }
+        } else {
+            hostMicService = service
+            micHeld.value = true
+            service.sendKey("ACT10", 1, null)
+            micTimer.removeCallbacks(hostMicTimeout)
+            micTimer.postDelayed(hostMicTimeout, 120_000)
+        }
+    }
+
+    private fun stopMic() {
+        micTimer.removeCallbacks(hostMicTimeout)
+        micHeld.value = false
+        if (micPress) { micPress = false; phoneMic.release() }
+        hostMicService?.sendKey("ACT10", 0, null)
+        hostMicService = null
+    }
+
+    private fun cancelMic() {
+        micTimer.removeCallbacks(hostMicTimeout)
+        micPress = false
+        micHeld.value = false
+        if (::phoneMic.isInitialized) phoneMic.cancel()
+        hostMicService?.sendKey("ACT10", 0, null)
+        hostMicService = null
     }
 
     private fun requestMicPermissions(): Boolean {
@@ -200,7 +235,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun openMicSettings() {
-        phoneMic.cancel()
+        cancelMic()
         val choices = arrayOf(getString(R.string.phone_mic_host), getString(R.string.phone_mic_phone))
         AlertDialog.Builder(this).setTitle(R.string.phone_mic_settings)
             .setSingleChoiceItems(choices, if (phoneMic.enabled) 1 else 0) { dialog, which ->

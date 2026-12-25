@@ -60,6 +60,7 @@ fun CodexMicroApp(
     onHapticsChange: (Boolean) -> Unit = {},
     liveHapticsAllowed: () -> Boolean = { true },
     onJoystickPulse: (Double) -> Unit = { angle -> onJoystick(angle, 1.0); onJoystick(0.0, 0.0) },
+    onMicToggle: (() -> Unit)? = null,
 ) {
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var showLayerEditor by rememberSaveable { mutableStateOf(false) }
@@ -99,6 +100,7 @@ fun CodexMicroApp(
                 onOpenBluetoothSettings = onOpenBluetoothSettings,
                 onOpenSettings = { cancelPrediction(); showSettings = true },
                 onKey = onKey,
+                onMicToggle = onMicToggle,
                 onShortcut = onShortcut,
                 onAcceptPrediction = onAcceptPrediction,
                 onOpenDot = onOpenDot,

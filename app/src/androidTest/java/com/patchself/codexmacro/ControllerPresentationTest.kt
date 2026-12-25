@@ -1,6 +1,7 @@
 package com.patchself.codexmacro
 
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -116,7 +117,7 @@ class ControllerPresentationTest {
         composeRule.runOnIdle { assertEquals(1, starts); assertTrue(events.isEmpty()) }
     }
 
-    @Test fun microphoneHoldAndReleaseNeverClaimDiscardOrBuzzDuringCapture() {
+    @Test fun microphoneToggleIgnoresCanceledTouchesAndNeverClaimsDiscardOrBuzzDuringCapture() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val state = ControllerState(phase = ControllerPhase.CONNECTED,
             readiness = ControllerReadiness(bluetoothLinked = true, nativeControlReady = true, keyboardReady = true, receiverLinked = true))
@@ -130,8 +131,11 @@ class ControllerPresentationTest {
                         onSettingsChange = {}, onStart = {}, onStop = {}, onOpenBluetoothSettings = {},
                         onKey = { key, action, _ ->
                             events += "$key:$action"
-                            if (key == "ACT10") mic.value = MicPresentation(
-                                phase = if (action == 1) MicPhase.RecordingPhone else MicPhase.Idle,
+                        },
+                        onMicToggle = {
+                            val action = if (mic.value.keyHeld) 0 else 1
+                            events += "ACT10:$action"
+                            mic.value = MicPresentation(phase = if (action == 1) MicPhase.RecordingPhone else MicPhase.Idle,
                                 keyHeld = action == 1)
                         },
                         onShortcut = { _, _ -> }, onJoystick = { _, _ -> }, onCycleLayer = {},
@@ -166,7 +170,11 @@ class ControllerPresentationTest {
         toggleHaptics()
         composeRule.runOnIdle { assertTrue(haptics.value) }
         val micKey = composeRule.onNodeWithContentDescription("Mic")
-        micKey.performTouchInput { down(center) }
+        micKey.performTouchInput { down(center); cancel() }
+        composeRule.runOnIdle { assertTrue(events.isEmpty()) }
+        micKey.performTouchInput { down(center); moveTo(Offset(width * 2f, height * 2f), 120); up() }
+        composeRule.runOnIdle { assertTrue(events.isEmpty()) }
+        micKey.performTouchInput { click() }
         composeRule.onNodeWithText(context.getString(R.string.phone_mic_recording_short), useUnmergedTree = true).assertIsDisplayed()
         assertEquals(context.getString(R.string.phone_mic_recording), micKey.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
         composeRule.onAllNodesWithContentDescription("Cancel", substring = false).assertCountEquals(0)
@@ -174,7 +182,9 @@ class ControllerPresentationTest {
             assertEquals(listOf("ACT10:1"), events)
             assertEquals(1, gateChecks)
         }
-        micKey.performTouchInput { cancel() }
+        micKey.performTouchInput { down(center); cancel() }
+        composeRule.runOnIdle { assertEquals(listOf("ACT10:1"), events) }
+        micKey.performTouchInput { click() }
         composeRule.runOnIdle {
             assertEquals(listOf("ACT10:1", "ACT10:0"), events)
             assertEquals(1, gateChecks)

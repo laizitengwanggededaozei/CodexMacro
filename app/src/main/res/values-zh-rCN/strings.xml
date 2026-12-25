@@ -107,13 +107,13 @@
     <string name="phone_mic_settings">麦克风来源</string>
     <string name="phone_mic_host">电脑麦克风（原版）</string>
     <string name="phone_mic_phone">手机 / 耳机麦克风（蓝牙）</string>
-    <string name="phone_mic_connecting">正在连接音频接收器…</string>
-    <string name="phone_mic_recording">手机正在收音，请松开停止</string>
-    <string name="phone_mic_headset_recording">蓝牙耳机正在收音，请松开停止</string>
-    <string name="phone_mic_headset_error">耳机麦克风不可用，请松开重试，或断开耳机使用手机麦克风</string>
+    <string name="phone_mic_connecting">正在启动麦克风，再点取消</string>
+    <string name="phone_mic_recording">手机正在收音，再点停止</string>
+    <string name="phone_mic_headset_recording">耳机正在收音，再点停止</string>
+    <string name="phone_mic_headset_error">耳机麦克风不可用，请再次点击重试，或断开耳机使用手机麦克风</string>
     <string name="phone_mic_pair">等待音频接收器握手</string>
     <string name="phone_mic_permission">需要麦克风权限</string>
-    <string name="phone_mic_error">音频连接失败，请松开后重试</string>
+    <string name="phone_mic_error">音频连接失败，请再次点击重试</string>
     <string name="phase_bluetooth_linked">蓝牙已连接</string>
     <string name="phase_keyboard_ready">键盘就绪</string>
     <string name="phone_mic_receiver_linked">音频接收器已连接</string>
@@ -137,12 +137,12 @@
     <string name="status_codex_waiting">请打开电脑端 Codex 完成连接。</string>
     <string name="status_audio_waiting">请启动电脑端的音频接收器。</string>
     <string name="service_advertising_retry">正在尝试恢复蓝牙广播…</string>
-    <string name="phone_mic_host_held">已按住电脑麦克风键</string>
+    <string name="phone_mic_host_held">电脑麦克风已开启，再点停止</string>
     <string name="phone_mic_recording_short">录音中</string>
     <string name="phone_mic_headset_recording_short">耳机收音中</string>
     <string name="settings_haptics">触感反馈</string>
     <string name="settings_haptics_description">按键和旋钮遵循系统触感设置，使用麦克风时保持静音。</string>
-    <string name="status_mic_permission">需要麦克风权限，按住麦克风授权</string>
+    <string name="status_mic_permission">需要麦克风权限，点击麦克风授权</string>
     <string name="status_audio_not_ready">音频接收器未就绪，请在电脑重新连接。</string>
     <string name="status_retry_action">重试</string>
     <string name="status_headset_error_short">耳机收音失败，重新按麦克风键。</string>
@@ -160,4 +160,6 @@
     <string name="composer_clear_empty">草稿已为空。</string>
     <string name="composer_clear_blocked">未清空，请在电脑聚焦纯文本草稿。</string>
     <string name="composer_clear_unconfirmed">未确认清空，请查看电脑草稿。</string>
+    <string name="phone_mic_connecting_short">启动中</string>
+    <string name="phone_mic_active_short">麦克风开启</string>
 </resources>
