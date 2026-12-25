@@ -13,12 +13,23 @@ import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import androidx.core.content.ContextCompat
-import com.patchself.codexmacro.bluetooth.CodexMicroService
+import com.patchself.codexmacro.protocol.ControllerState
+import kotlinx.coroutines.flow.StateFlow
 import java.security.SecureRandom
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+
+/** Only the bonded GATT service implements this boundary in the app. */
+interface MicTransport {
+    val state: StateFlow<ControllerState>
+    val micPayloadLimit: Int
+    var micAckListener: ((ByteArray) -> Unit)?
+    var micFailureListener: (() -> Unit)?
+    fun enqueueMic(value: ByteArray): Boolean
+    fun clearMicQueue()
+}
 
 /** Foreground-only microphone. The existing bonded GATT connection is the only transport. */
 class PhoneMic(private val context: Context, private val status: (String) -> Unit) {
@@ -28,7 +39,7 @@ class PhoneMic(private val context: Context, private val status: (String) -> Uni
         get() = preferences.getBoolean("enabled", true)
         set(value) { preferences.edit().putBoolean("enabled", value).apply() }
 
-    private class Session(val service: CodexMicroService, val key: (Int) -> Unit, val limit: Int) {
+    private class Session(val service: MicTransport, val key: (Int) -> Unit, val limit: Int) {
         val id = SecureRandom().nextInt()
         val acknowledgements = LinkedBlockingQueue<Int>()
         @Volatile var held = true
@@ -38,7 +49,7 @@ class PhoneMic(private val context: Context, private val status: (String) -> Uni
         var down = false // Main thread only
     }
     private var active: Session? = null
-    fun press(service: CodexMicroService, key: (Int) -> Unit) {
+    fun press(service: MicTransport, key: (Int) -> Unit) {
         if (active != null) return
         if (!service.state.value.isConnected || service.micPayloadLimit < 120) { status("pair"); return }
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {

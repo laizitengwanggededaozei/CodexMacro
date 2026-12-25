@@ -1,6 +1,7 @@
 package com.patchself.codexmacro.bluetooth
 
 import android.Manifest
+import com.patchself.codexmacro.audio.MicTransport
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -58,7 +59,7 @@ import java.util.UUID
 import kotlin.math.roundToInt
 
 @Suppress("MissingPermission", "DEPRECATION")
-class CodexMicroService : Service() {
+class CodexMicroService : Service(), MicTransport {
     private val binder = LocalBinder()
     private val handler = Handler(Looper.getMainLooper())
     private val decoder = CodexFrameDecoder()
@@ -68,7 +69,7 @@ class CodexMicroService : Service() {
     private val _state = MutableStateFlow(ControllerState())
     private val _settings = MutableStateFlow(ControllerSettings())
 
-    val state: StateFlow<ControllerState> = _state.asStateFlow()
+    override val state: StateFlow<ControllerState> = _state.asStateFlow()
     val settings: StateFlow<ControllerSettings> = _settings.asStateFlow()
 
     private val bluetoothManager by lazy { getSystemService(BluetoothManager::class.java) }
@@ -85,10 +86,10 @@ class CodexMicroService : Service() {
     private var micNotify: BluetoothGattCharacteristic? = null
     private var micCommand: BluetoothGattCharacteristic? = null
     private var micSubscribed = false
-    var micPayloadLimit = 0
+    override var micPayloadLimit = 0
         private set
-    var micAckListener: ((ByteArray) -> Unit)? = null
-    var micFailureListener: (() -> Unit)? = null
+    override var micAckListener: ((ByteArray) -> Unit)? = null
+    override var micFailureListener: (() -> Unit)? = null
     private var micGeneration = 0
     private data class QueuedGattNotification(
         val device: BluetoothDevice,
@@ -837,7 +838,7 @@ class CodexMicroService : Service() {
     }
 
     // Called on the main thread. A full queue is backpressure, not a dropped audio frame.
-    fun enqueueMic(value: ByteArray): Boolean {
+    override fun enqueueMic(value: ByteArray): Boolean {
         val device = connectedDevice ?: return false
         val characteristic = micNotify ?: return false
         if (!micSubscribed || micPayloadLimit < value.size || !state.value.isConnected ||
@@ -847,7 +848,7 @@ class CodexMicroService : Service() {
         return true
     }
 
-    fun clearMicQueue() {
+    override fun clearMicQueue() {
         audioNotifications.clear()
     }
 

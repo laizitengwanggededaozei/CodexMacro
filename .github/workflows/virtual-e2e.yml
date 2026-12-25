@@ -1,0 +1,62 @@
+name: Virtual microphone E2E
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  emulator:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: platform-tools
+      - name: Build app and instrumentation
+        run: ./gradlew -Pandroid.builder.sdkDownload=true :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Android 15 UI and microphone capture
+        run: bash scripts/test-virtual-mic.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: emulator-evidence
+          path: build/virtual
+          retention-days: 7
+          if-no-files-found: error
+  replay:
+    needs: emulator
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - uses: actions/download-artifact@v4
+        with:
+          name: emulator-evidence
+          path: capture
+      - name: Decode Android trace and verify ACKs and loss handling
+        shell: pwsh
+        run: |
+          dotnet run --project tests/VirtualReceiver -c Release -- capture/mic.trace | Tee-Object -FilePath replay.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "### Android 15 → Windows (offline GATT replay) at $env:GITHUB_SHA" >> $env:GITHUB_STEP_SUMMARY
+          Get-Content replay.txt | Where-Object { $_ -match '^PASS ' } | ForEach-Object { "- $_" >> $env:GITHUB_STEP_SUMMARY }
+          "No physical Bluetooth, VB-CABLE, microphone quality or live latency checks." >> $env:GITHUB_STEP_SUMMARY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-replay
+          path: replay.txt
+          retention-days: 7
+          if-no-files-found: error
