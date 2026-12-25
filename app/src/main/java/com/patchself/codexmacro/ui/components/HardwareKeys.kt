@@ -346,6 +346,11 @@ private fun HardwareKey(
             }
             val iconSize = minOf(if (largeIcon) 28.dp else 25.dp, minOf(maxWidth, maxHeight) * 0.42f)
             val labelLineHeight = if (minOf(maxWidth, maxHeight) < 60.dp) 10.sp else androidx.compose.ui.unit.TextUnit.Unspecified
+            // The slot number is essential at narrow large-font sizes.
+            // Read BoxWithConstraints dimensions before entering Column's scope.
+            val shownLabel = if (compactLabel != null && maxWidth < 52.dp &&
+                LocalDensity.current.fontScale >= 1.25f) compactLabel else label
+            val singleLatinWord = shownLabel.isNotEmpty() && shownLabel.all { it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' }
             Column(Modifier.padding(horizontal = 2.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 val customIcon = rememberUploadedIcon(customIconUri)
                 if (customIcon != null) {
@@ -373,11 +378,6 @@ private fun HardwareKey(
                     // A single Latin word should not break in the middle on a
                     // compact large-text key (e.g. Approv/e). Keep its full semantic
                     // description, user font scale and the native key target.
-                    // The slot number is essential; on the actual narrow/large-font
-                    // combination prefer a numbered cap to six indistinguishable "Agent…" labels.
-                    val shownLabel = if (compactLabel != null && maxWidth < 52.dp &&
-                        LocalDensity.current.fontScale >= 1.25f) compactLabel else label
-                    val singleLatinWord = shownLabel.isNotEmpty() && shownLabel.all { it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' }
                     Text(shownLabel, fontSize = 8.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
                         lineHeight = labelLineHeight, softWrap = !singleLatinWord,
                         maxLines = if (singleLatinWord) 1 else 2, overflow = TextOverflow.Ellipsis)
