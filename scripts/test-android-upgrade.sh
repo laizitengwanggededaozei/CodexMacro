@@ -10,7 +10,7 @@ cleanup() {
 trap cleanup EXIT
 apk=app/build/outputs/apk/debug/app-debug.apk
 cp "$apk" "$work/new-debug.apk"
-./gradlew -Pandroid.builder.sdkDownload=true -PcodexMacroFixtureVersionCode=4 :app:assembleDebug
+./gradlew -Pandroid.builder.sdkDownload=true -PcodexMacroFixtureVersionCode=5 :app:assembleDebug
 cp "$apk" "$work/old-debug.apk"
 # Restore the ordinary current debug artifact even though these fixtures are separate.
 cp "$work/new-debug.apk" "$apk"
@@ -32,13 +32,13 @@ reject() {
   printf '%s\n' "$result"
   grep -Fq "$reason" <<< "$result"
 }
-reject 'APK signer does not match expected certificate' bash scripts/verify-android-package.sh "$work/wrong.apk" "$expected" 4
-reject 'APK versionCode must be greater than 4' bash scripts/verify-android-package.sh "$work/old.apk" "$expected" 4
-bash scripts/verify-android-package.sh "$work/new.apk" "$expected" 4
+reject 'APK signer does not match expected certificate' bash scripts/verify-android-package.sh "$work/wrong.apk" "$expected" 5
+reject 'APK versionCode must be greater than 5' bash scripts/verify-android-package.sh "$work/old.apk" "$expected" 5
+bash scripts/verify-android-package.sh "$work/new.apk" "$expected" 5
 # Verify the actual non-debug release candidate using a disposable key too.
 # This artifact is removed by the trap and never used for publishing.
 "$signer" sign --ks "$work/good.p12" --ks-pass pass:fixture-only --key-pass pass:fixture-only --ks-key-alias fixture --out "$work/release-fixture.apk" app/build/outputs/apk/release/app-release-unsigned.apk
-bash scripts/verify-android-package.sh "$work/release-fixture.apk" "$expected" 4
+bash scripts/verify-android-package.sh "$work/release-fixture.apk" "$expected" 5
 
 if [[ "${RUN_EMULATOR:-false}" != true ]]; then
   echo "Static package gates passed; emulator is not required for this change."
@@ -71,4 +71,4 @@ test "$(adb shell "run-as $id cat files/signing-fixture" | tr -d '\r')" = retain
 downgrade="$(adb install -r "$work/old.apk" 2>&1 || true)"
 grep -q 'INSTALL_FAILED_VERSION_DOWNGRADE' <<< "$downgrade"
 test "$(adb shell "run-as $id cat files/signing-fixture" | tr -d '\r')" = retained-data
-echo "Android package-manager rejected different signer and downgrade; accepted same signer v4 -> current preserving app data." 
+echo "Android package-manager rejected different signer and downgrade; accepted same signer v5 -> current preserving app data."

@@ -25,6 +25,11 @@ jobs:
           packages: platform-tools
       - name: Build app and instrumentation
         run: ./gradlew -Pandroid.builder.sdkDownload=true :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Cache pinned X-ASR smoke model archive
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/codexmacro-xasr-smoke/model.tar.bz2
+          key: codexmacro-xasr-smoke-v1-fa5f63d618e5a01526e275a358bb7772e403f84808a4769fba52cffd8160bf74
       - name: Android 15 UI and microphone capture
         id: capture
         run: bash scripts/test-virtual-mic.sh

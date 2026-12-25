@@ -1,5 +1,6 @@
 package com.patchself.codexmacro.bluetooth
 
+import com.patchself.codexmacro.protocol.CodexProtocol
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
@@ -15,6 +16,7 @@ data class ControllerSettings(
     val autoResume: Boolean = false,
     val showKeyLabels: Boolean = true,
     val bluetoothDataLogging: Boolean = false,
+    val focusComposerBeforeTab: Boolean = true,
     val activeLayer: Int = 0,
     val codexKeycaps: List<CommandKeycap> = CommandKeycap.defaultLayout,
     val customLayers: List<List<CustomKeyBinding>> = CustomKeyBinding.defaultLayers,
@@ -34,6 +36,12 @@ data class CustomKeyBinding(
             if (modifiers and KeyboardModifier.Command.mask != 0) add("Command")
             add(key.label)
         }.joinToString(" + ")
+
+    internal fun inputReport(pressed: Boolean): ByteArray = if (pressed) {
+        CodexProtocol.keyboardReport(modifiers, key.usage)
+    } else {
+        CodexProtocol.keyboardReport(0, 0)
+    }
 
     companion object {
         const val keyCount = 12
@@ -125,6 +133,18 @@ data class CustomKeyBinding(
         )
     }
 }
+
+/** Keep dormant until the desktop shortcut opens the intended Dot directly.
+ * Real Windows reproduction: left/right Ctrl + main period opened Dot while
+ * Help > Keyboard Shortcuts was open, but failed after closing the dialog and
+ * returning to an ordinary workspace conversation. Re-enable only after the
+ * physical shortcut and the phone key both pass in that normal context. */
+internal const val windowsDotShortcutSupported = false
+/** Dormant candidate binding, not a native Codex action. */
+internal val windowsDotShortcut = CustomKeyBinding(key = KeyboardKey.Period, modifiers = KeyboardModifier.Control.mask)
+/** User verified left Ctrl + left Shift + main Space opens Skydive on Windows. */
+internal val windowsSkydiveShortcut = CustomKeyBinding(key = KeyboardKey.Space,
+    modifiers = KeyboardModifier.Control.mask or KeyboardModifier.Shift.mask)
 
 enum class KeyboardModifier(val mask: Int, val label: String) {
     Control(0x01, "Ctrl"),
