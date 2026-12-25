@@ -70,12 +70,15 @@ internal fun ThumbDock(
         // Only completed-tap controls move into it; held controls stay outside.
         val shortDeck = maxHeight < 490.dp
         val layerRow: @Composable () -> Unit = {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            // A DockKey fills its allocated bounds. Give it a bounded width so the
+            // weighted title cannot collapse into one letter per line and hide agents.
+            Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(stringResource(R.string.layer_codex_title), color = Ink, fontWeight = FontWeight.SemiBold,
-                    fontSize = 15.sp, modifier = Modifier.weight(1f))
+                    fontSize = 15.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 val next = stringResource(R.string.thumb_next_layer)
-                DockKey(next, ThumbDeckInput.canCycleLayer(state), Modifier.height(48.dp).widthIn(min = 98.dp), onTap = callbacks.onCycleLayer) {
-                    Text(next, color = Ink, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 10.dp))
+                DockKey(next, ThumbDeckInput.canCycleLayer(state), Modifier.height(48.dp).width(112.dp), onTap = callbacks.onCycleLayer) {
+                    Text(next, color = Ink, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 8.dp),
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }

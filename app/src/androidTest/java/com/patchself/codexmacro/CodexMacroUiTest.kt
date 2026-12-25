@@ -16,6 +16,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
 import androidx.test.platform.app.InstrumentationRegistry
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 
@@ -43,6 +44,10 @@ class CodexMacroUiTest {
             it.appendLine("agent1=" + first.fetchSemanticsNode().boundsInRoot)
         }
         first.assertIsDisplayed()
+        val layerTitle = composeRule.onNodeWithText("Layer 1 · Codex").reveal()
+        val nextLayer = composeRule.onNodeWithContentDescription("Next layer").reveal()
+        assertTrue("Layer title must fit inside the bounded layer control row",
+            layerTitle.fetchSemanticsNode().boundsInRoot.height <= nextLayer.fetchSemanticsNode().boundsInRoot.height)
         // The compact variant may scroll discrete controls; none may be inaccessible.
         (1..6).forEach { index ->
             composeRule.onNodeWithContentDescription("Agent $index").reveal().assertIsNotEnabled()
