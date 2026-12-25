@@ -131,16 +131,31 @@ class PhoneMic(private val context: Context, private val status: (String) -> Uni
 
     private fun run(s: Session) {
         var recorder: AudioRecord? = null
+        var headset: HeadsetRouteLease? = null
         var codec: MediaCodec? = null
         var complete = false
         var started = false
         var result = "idle"
         try {
+            val router = AndroidHeadsetRouting(context)
+            headset = try {
+                openHeadsetRoute(router, { s.held && !s.cancelled })
+            } catch (e: SecurityException) {
+                throw HeadsetRouteException("Headset audio routing not permitted")
+            }
+            val input = headset?.input
+            val source = if (input == null) MediaRecorder.AudioSource.VOICE_RECOGNITION else MediaRecorder.AudioSource.VOICE_COMMUNICATION
             val minimum = AudioRecord.getMinBufferSize(48000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
             check(minimum > 0) { "Unsupported input buffer size: $minimum" }
-            recorder = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, 48000,
+            val capture = AudioRecord(source, 48000,
                 AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(minimum, 7680))
-            check(recorder.state == AudioRecord.STATE_INITIALIZED) { "AudioRecord initialization failed" }
+            recorder = capture
+            check(capture.state == AudioRecord.STATE_INITIALIZED) { "AudioRecord initialization failed" }
+            if (input != null) {
+                val preferred = router.preferredInput(input)
+                    ?: throw HeadsetRouteException("Selected headset input disappeared")
+                if (!capture.setPreferredDevice(preferred)) throw HeadsetRouteException("Recorder rejected headset input")
+            }
             codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_OPUS)
             val encoder = codec!!
             encoder.configure(MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_OPUS, 48000, 1).apply {
@@ -156,19 +171,48 @@ class PhoneMic(private val context: Context, private val status: (String) -> Uni
             check(enqueue(s, MicPackets.packet(MicPackets.START, s.id, s.epoch))) { "START queue unavailable" }
             check(awaitAck(s, MicPackets.START, 1800)) { "Receiver not ready" }
             if (!s.held || s.cancelled) return
+            if (input != null) {
+                // A preferred device is not proof of the active route. Verify while recording
+                // before opening the host's dictation input or transmitting any audio.
+                capture.startRecording()
+                s.recorder = capture
+                if (capture.recordingState != AudioRecord.RECORDSTATE_RECORDING)
+                    throw HeadsetRouteException("Headset recorder did not start")
+                awaitHeadsetInput(input, { capture.routedDevice?.let(::headsetEndpoint) }, { s.held && !s.cancelled })
+                if (!s.held || s.cancelled) return
+                // Discard audio buffered while the route was still being negotiated.
+                val discard = ByteArray(maxOf(minimum, 7680))
+                var drained = false
+                for (attempt in 0 until 8) {
+                    if (!s.held || s.cancelled) return
+                    val before = capture.routedDevice?.let(::headsetEndpoint)
+                    if (!isExpectedHeadsetInput(input, before))
+                        throw HeadsetRouteException("Headset input changed before capture")
+                    val n = capture.read(discard, 0, discard.size, AudioRecord.READ_NON_BLOCKING)
+                    if (!s.held || s.cancelled) return
+                    if (n < 0) throw HeadsetRouteException("Headset buffer could not be cleared")
+                    if (n == 0) { drained = true; break }
+                }
+                if (!drained) throw HeadsetRouteException("Headset input buffer did not settle")
+            }
             val latch = CountDownLatch(1)
             main.post {
                 try {
                     if (active === s && s.held && !s.cancelled && s.service.state.value.readiness.nativeControlReady) {
-                        s.key(1); s.down = true
+                        if (input == null || isExpectedHeadsetInput(input, capture.routedDevice?.let(::headsetEndpoint))) {
+                            s.key(1); s.down = true
+                        }
                     } else s.cancelled = true
                 } finally { latch.countDown() }
             }
             check(latch.await(800, TimeUnit.MILLISECONDS)) { "Key down dispatch timed out" }
             if (!s.held || s.cancelled) return
-            recorder.startRecording(); s.recorder = recorder
-            check(recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING) { "AudioRecord start failed" }
-            main.post { if (active === s && s.held && !s.cancelled) status("recording") }
+            if (input != null && !s.down) throw HeadsetRouteException("Headset input changed before dictation")
+            if (input == null) {
+                capture.startRecording(); s.recorder = capture
+                check(capture.recordingState == AudioRecord.RECORDSTATE_RECORDING) { "AudioRecord start failed" }
+            }
+            main.post { if (active === s && s.held && !s.cancelled) status(if (input == null) "recording" else "headset_recording") }
             var sequence = 0
             val pending = mutableListOf<ByteArray>()
             var pendingSize = MicPackets.HEADER
@@ -223,11 +267,19 @@ class PhoneMic(private val context: Context, private val status: (String) -> Uni
                 }
                 error("Opus encoder input unavailable")
             }
+            fun checkInput(): Boolean {
+                if (input == null || isExpectedHeadsetInput(input, capture.routedDevice?.let(::headsetEndpoint))) return true
+                if (s.held && !s.cancelled) throw HeadsetRouteException("Headset input changed while recording")
+                // If Stop raced a read, don't forward the unresolved final headset sample.
+                return false
+            }
             val limit = SystemClock.elapsedRealtime() + 120_000
             while (s.held && !s.cancelled && s.service.state.value.readiness.nativeControlReady && SystemClock.elapsedRealtime() < limit) {
                 var count = 0
                 while (count < pcm.size && s.held && !s.cancelled) {
-                    val n = recorder.read(pcm, count, pcm.size - count)
+                    if (!checkInput()) break
+                    val n = capture.read(pcm, count, pcm.size - count)
+                    if (!checkInput()) break
                     if (n <= 0) { if (!s.held || s.cancelled) break else error("Microphone read failed") }
                     count += n
                 }
@@ -237,7 +289,9 @@ class PhoneMic(private val context: Context, private val status: (String) -> Uni
                     submit(pcm.size, 0)
                 }
             }
-            runCatching { recorder.stop() }
+            runCatching { capture.stop() }
+            // Windows may still be draining Opus; Android no longer needs the communication route.
+            runCatching { headset?.close() }
             if (!s.cancelled && s.service.state.value.readiness.nativeControlReady) {
                 submit(0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                 val deadline = SystemClock.elapsedRealtime() + 1000
@@ -248,11 +302,19 @@ class PhoneMic(private val context: Context, private val status: (String) -> Uni
                 check(awaitAck(s, MicPackets.END, 3000)) { "Receiver did not drain" }
                 complete = true
             }
+        } catch (_: HeadsetRouteStopped) {
+            // User released/cancelled before the communication input was ready.
+        } catch (e: HeadsetRouteException) {
+            if (!s.cancelled || s.failed) {
+                result = "headset_error"
+                Log.w("PhoneMic", "Headset routing failed: ${e.message}")
+            }
         } catch (e: Exception) {
             if (!s.cancelled || s.failed) { result = "error"; Log.w("PhoneMic", "BLE audio failed: ${e.javaClass.simpleName}: ${e.message}") }
         } finally {
             s.recorder = null
             runCatching { recorder?.release() }
+            runCatching { headset?.close() }
             runCatching { codec?.stop() }; runCatching { codec?.release() }
             if (started && !complete) {
                 val cleared = CountDownLatch(1)

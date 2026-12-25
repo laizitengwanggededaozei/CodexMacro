@@ -99,7 +99,7 @@ class MainActivity : ComponentActivity() {
                 }
                 val shownState = state.copy(message = when {
                     !state.readiness.nativeControlReady -> state.message
-                    micStatus.value == "recording" || micStatus.value == "draining" -> micMessage(micStatus.value)
+                    micStatus.value == "recording" || micStatus.value == "headset_recording" || micStatus.value == "draining" -> micMessage(micStatus.value)
                     settings.activeLayer != 0 -> state.message
                     micStatus.value != "idle" -> micMessage(micStatus.value)
                     !usePhoneMic.value -> getString(R.string.phone_mic_host)
@@ -162,6 +162,8 @@ class MainActivity : ComponentActivity() {
     private fun micMessage(status: String): String = getString(when (status) {
         "connecting" -> R.string.phone_mic_connecting
         "recording" -> R.string.phone_mic_recording
+        "headset_recording" -> R.string.phone_mic_headset_recording
+        "headset_error" -> R.string.phone_mic_headset_error
         "draining" -> R.string.phone_mic_draining
         "pair" -> R.string.phone_mic_pair
         "permission" -> R.string.phone_mic_permission
