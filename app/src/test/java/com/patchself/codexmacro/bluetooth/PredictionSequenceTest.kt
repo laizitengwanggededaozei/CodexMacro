@@ -50,6 +50,19 @@ class PredictionSequenceTest {
     }
 
     @Test
+    fun failedRecoveryBlocksEveryProducerUntilDisconnectReset() {
+        val barrier = PredictionReleaseBarrier()
+        assertTrue(barrier.canNotify)
+        barrier.requireDisconnect()
+        repeat(4) { assertFalse(barrier.canNotify) }
+        // A repeated disconnect request must not unlock the current peer.
+        barrier.requireDisconnect()
+        assertFalse(barrier.canNotify)
+        barrier.reset()
+        assertTrue(barrier.canNotify)
+    }
+
+    @Test
     fun rejectedPressDidNotReachHostSoNoRecoveryOrReconnectIsNeeded() {
         for (step in listOf(PredictionSequence.Step.FocusDown, PredictionSequence.Step.TabDown)) {
             val sequence = PredictionSequence()

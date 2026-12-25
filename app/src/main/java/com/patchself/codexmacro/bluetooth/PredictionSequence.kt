@@ -39,3 +39,12 @@ internal class PredictionSequence {
         }
     }
 }
+
+/** Once a potentially held key cannot be released, no report may pump until link reset. */
+internal class PredictionReleaseBarrier {
+    var canNotify = true
+        private set
+
+    fun requireDisconnect() { canNotify = false }
+    fun reset() { canNotify = true }
+}

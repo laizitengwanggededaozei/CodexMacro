@@ -114,6 +114,7 @@ class CodexMicroService : Service(), MicTransport {
     )
     private data class PredictionDispatch(val sequence: PredictionSequence, val step: PredictionSequence.Step)
     private var activePrediction: PredictionSequence? = null
+    private val predictionReleaseBarrier = PredictionReleaseBarrier()
     private val controlNotifications = ArrayDeque<QueuedGattNotification>()
     private val audioNotifications = ArrayDeque<QueuedGattNotification>()
     private var notificationInFlight: QueuedGattNotification? = null
@@ -501,7 +502,7 @@ class CodexMicroService : Service(), MicTransport {
     }
 
     private fun predictionEligible(): Boolean =
-        controllerStarted && _settings.value.activeLayer == 0 && _settings.value.focusComposerBeforeTab &&
+        predictionReleaseBarrier.canNotify && controllerStarted && _settings.value.activeLayer == 0 && _settings.value.focusComposerBeforeTab &&
             connectedDevice != null && nativeLink.nativeReady && keyboardNotificationsEnabled &&
             _state.value.readiness.nativeControlReady && _state.value.readiness.keyboardReady
 
@@ -524,6 +525,7 @@ class CodexMicroService : Service(), MicTransport {
     // Called on the same main owner as the GATT queue. Each continuation goes
     // to the front: no other pending native or keyboard action can split the sequence.
     private fun completePrediction(notification: QueuedGattNotification, success: Boolean, enqueueRejected: Boolean = false): Boolean {
+        if (!predictionReleaseBarrier.canNotify) return false
         val dispatch = notification.prediction ?: return true
         val sequence = dispatch.sequence
         if (activePrediction !== sequence || notification.device.address != connectedDevice?.address) return true
@@ -531,8 +533,7 @@ class CodexMicroService : Service(), MicTransport {
         if (next == null) {
             activePrediction = null
             if (!success && dispatch.step == PredictionSequence.Step.RecoveryRelease) {
-                traceLink("prediction key release failed; disconnecting to clear possible held key")
-                gattServer?.cancelConnection(notification.device)
+                blockPredictionTransport(notification.device, "prediction key release failed; disconnecting to clear possible held key")
                 return false
             }
             return true
@@ -541,14 +542,23 @@ class CodexMicroService : Service(), MicTransport {
             // Cannot send a release on a revoked keyboard CCCD. Disconnect only
             // when a possibly pressed key cannot be safely neutralized.
             activePrediction = null
-            traceLink("prediction keyboard unsubscribed before release")
-            gattServer?.cancelConnection(notification.device)
+            blockPredictionTransport(notification.device, "prediction keyboard unsubscribed before release")
             return false
         }
         controlNotifications.addFirst(predictionNotification(
             notification.device, notification.characteristic, sequence, next,
         ))
         return true
+    }
+
+    private fun blockPredictionTransport(device: BluetoothDevice, reason: String) {
+        // cancelConnection is asynchronous. Do not let a battery/native/audio
+        // producer pump another report while a modifier may remain held.
+        predictionReleaseBarrier.requireDisconnect()
+        activePrediction?.cancel()
+        activePrediction = null
+        traceLink(reason)
+        gattServer?.cancelConnection(device)
     }
 
     fun sendJoystick(angle: Double, distance: Double) {
@@ -1127,6 +1137,7 @@ class CodexMicroService : Service(), MicTransport {
     private fun resetNotifications() {
         activePrediction?.cancel()
         activePrediction = null
+        predictionReleaseBarrier.reset()
         controlNotifications.clear()
         audioNotifications.clear()
         notificationInFlight = null
@@ -1134,7 +1145,7 @@ class CodexMicroService : Service(), MicTransport {
 
     // Shared Android GATT server: control messages take precedence over audio.
     private fun pumpNotifications() {
-        if (notificationInFlight != null) return
+        if (notificationInFlight != null || !predictionReleaseBarrier.canNotify) return
         while (true) {
             val next = controlNotifications.pollFirst() ?: run {
                 if (!micSubscribed || sendingReports || pendingReports.isNotEmpty() || pendingJoystickJson != null) return
@@ -1159,7 +1170,8 @@ class CodexMicroService : Service(), MicTransport {
                     if (notificationInFlight === next) {
                         traceLink("notification completion timeout")
                         resetMicLink()
-                        gattServer?.cancelConnection(next.device)
+                        if (next.prediction != null) blockPredictionTransport(next.device, "prediction notification completion timed out")
+                        else gattServer?.cancelConnection(next.device)
                     }
                 }, 2000L)
                 return
