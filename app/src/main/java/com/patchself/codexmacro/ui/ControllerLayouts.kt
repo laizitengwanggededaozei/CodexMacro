@@ -70,18 +70,18 @@ internal fun PortraitController(
             onOpenSettings = callbacks.onOpenSettings,
         )
         Spacer(Modifier.weight(1f))
-        ControllerBoard(state, settings, callbacks, Modifier.fillMaxWidth().weight(12f))
-        if (settings.activeLayer == 0) {
-            // Keep the original board geometry. The ordinary keyboard key lives beside its status.
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(Modifier.weight(1f)) { ControllerMessage(state) }
-                PredictionTab(state, callbacks.onShortcut)
-            }
-        } else ControllerMessage(state)
+        ControllerBoard(state, settings, callbacks, Modifier.fillMaxWidth().weight(12f),
+            alignment = Alignment.BottomCenter)
+        // Keep the same board position through all six layers; only Layer 1 exposes Tab.
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) { ControllerMessage(state) }
+            if (settings.activeLayer == 0) PredictionTab(state, callbacks.onShortcut)
+            else Spacer(Modifier.width(88.dp))
+        }
     }
 }
 
@@ -126,8 +126,9 @@ private fun ControllerBoard(
     settings: ControllerSettings,
     callbacks: ControllerCallbacks,
     modifier: Modifier,
+    alignment: Alignment = Alignment.Center,
 ) {
-    BoxWithConstraints(modifier = modifier, contentAlignment = Alignment.Center) {
+    BoxWithConstraints(modifier = modifier, contentAlignment = alignment) {
         val boardWidth = minOf(maxWidth, maxHeight * 0.94f, 560.dp)
         MicroBoard(
             state = state,

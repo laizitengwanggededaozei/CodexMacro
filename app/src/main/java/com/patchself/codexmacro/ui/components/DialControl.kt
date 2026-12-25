@@ -11,6 +11,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -18,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -25,7 +28,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.positionChanged
+import androidx.compose.ui.input.pointer.isOutOfBounds
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -40,7 +43,7 @@ import com.patchself.codexmacro.R
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
-import kotlin.math.hypot
+import kotlin.math.max
 
 /** DialControl handles encoder rotation and center-button gestures. */
 @Composable
@@ -51,6 +54,8 @@ fun DialControl(
 ) {
     val haptics = LocalHapticFeedback.current
     var rotation by remember { mutableFloatStateOf(0f) }
+    var pressed by remember { mutableStateOf(false) }
+    val currentOnKey by rememberUpdatedState(onKey)
     val description = stringResource(R.string.dial_description)
     Box(
         modifier = modifier
@@ -60,58 +65,99 @@ fun DialControl(
                 if (!enabled) return@pointerInput
                 awaitEachGesture {
                     val down = awaitFirstDown()
+                    down.consume()
+                    val dispatch = currentOnKey
                     val center = Offset(size.width / 2f, size.height / 2f)
-                    val distance = hypot(down.position.x - center.x, down.position.y - center.y)
-                    var centerPressed = distance < minOf(size.width, size.height) * 0.28f
-                    var rotating = !centerPressed
-                    var lastAngle = angleFromCenter(down.position, center)
-                    var accumulatedAngle = 0f
-                    val stepAngle = (PI / 12).toFloat()
-
-                    if (centerPressed) {
-                        haptics.performHapticFeedback(HapticFeedbackType.KeyboardTap)
-                        onKey("ENC", 1, null)
-                    }
+                    val diameter = minOf(size.width, size.height).toFloat()
+                    val centerStart = (down.position - center).getDistance() < diameter * 0.30f
+                    var mode = if (centerStart) DialGesture.Pending else DialGesture.Arc
+                    var keyDown = false
+                    var last = down.position
+                    var lastAngle = angleFromCenter(last, center)
+                    var lastTime = down.uptimeMillis
+                    var accumulated = 0f
+                    val arcStep = (PI / 12).toFloat()
+                    val swipeStep = max(9.dp.toPx(), diameter * 0.14f)
+                    val slop = viewConfiguration.touchSlop
+                    val holdTimeout = viewConfiguration.longPressTimeoutMillis
+                    pressed = centerStart
 
                     try {
-                        do {
-                            val event = awaitPointerEvent()
+                        while (true) {
+                            // A center touch is visually pressed immediately, but does not
+                            // dispatch until a completed tap or a deliberate long hold.
+                            val event = if (mode == DialGesture.Pending) {
+                                val remaining = (holdTimeout - (lastTime - down.uptimeMillis)).coerceAtLeast(1L)
+                                withTimeoutOrNull(remaining) { awaitPointerEvent() }
+                            } else awaitPointerEvent()
+                            if (event == null) {
+                                mode = DialGesture.Holding
+                                keyDown = true
+                                haptics.performHapticFeedback(HapticFeedbackType.KeyboardTap)
+                                dispatch("ENC", 1, null)
+                                continue
+                            }
                             val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                            if (change.positionChanged()) {
-                                var startedRotating = false
-                                if (centerPressed && (change.position - down.position).getDistance() > viewConfiguration.touchSlop) {
-                                    centerPressed = false
-                                    rotating = true
-                                    startedRotating = true
-                                    onKey("ENC", 0, null)
-                                }
-
-                                val angle = angleFromCenter(change.position, center)
-                                if (rotating && !startedRotating) {
-                                    accumulatedAngle += normalizedAngle(angle - lastAngle)
-                                }
-                                lastAngle = angle
-                                while (abs(accumulatedAngle) >= stepAngle) {
-                                    val clockwise = accumulatedAngle > 0f
-                                    onKey(if (clockwise) "ENC_CC" else "ENC_CW", 2, null)
-                                    rotation += if (clockwise) 15f else -15f
-                                    accumulatedAngle += if (clockwise) -stepAngle else stepAngle
+                            if (change.isConsumed || (mode == DialGesture.Pending && change.isOutOfBounds(size, extendedTouchPadding))) break
+                            lastTime = change.uptimeMillis
+                            val total = change.position - down.position
+                            if (!change.pressed) {
+                                if (mode == DialGesture.Pending && total.getDistance() <= slop) {
+                                    keyDown = true
                                     haptics.performHapticFeedback(HapticFeedbackType.KeyboardTap)
+                                    dispatch("ENC", 1, null)
                                 }
                                 change.consume()
+                                break
                             }
-                        } while (change.pressed)
-                    } finally {
-                        if (centerPressed) {
-                            onKey("ENC", 0, null)
+
+                            var skipInitialArc = false
+                            if ((mode == DialGesture.Pending || mode == DialGesture.Holding) && total.getDistance() > slop) {
+                                if (keyDown) {
+                                    keyDown = false
+                                    dispatch("ENC", 0, null)
+                                }
+                                mode = if (abs(total.x) >= abs(total.y)) DialGesture.Swipe else DialGesture.Arc
+                                pressed = false
+                                // Near the center an angular delta has no stable meaning.
+                                skipInitialArc = mode == DialGesture.Arc
+                            } else if (mode == DialGesture.Pending && lastTime - down.uptimeMillis >= holdTimeout) {
+                                mode = DialGesture.Holding
+                                keyDown = true
+                                haptics.performHapticFeedback(HapticFeedbackType.KeyboardTap)
+                                dispatch("ENC", 1, null)
+                            }
+
+                            val angle = angleFromCenter(change.position, center)
+                            when (mode) {
+                                DialGesture.Swipe -> accumulated += (change.position.x - last.x) / swipeStep
+                                DialGesture.Arc -> if (!skipInitialArc) {
+                                    accumulated += normalizedAngle(angle - lastAngle) / arcStep
+                                }
+                                else -> Unit
+                            }
+                            last = change.position
+                            lastAngle = angle
+                            while (abs(accumulated) >= 1f) {
+                                val clockwise = accumulated > 0f
+                                dispatch(if (clockwise) "ENC_CC" else "ENC_CW", 2, null)
+                                rotation += if (clockwise) 15f else -15f
+                                accumulated += if (clockwise) -1f else 1f
+                                haptics.performHapticFeedback(HapticFeedbackType.KeyboardTap)
+                            }
+                            change.consume()
                         }
+                    } finally {
+                        pressed = false
+                        if (keyDown) dispatch("ENC", 0, null)
                     }
                 }
             },
         contentAlignment = Alignment.Center,
     ) {
         Box(
-            Modifier.fillMaxSize(0.78f).rotate(rotation).shadow(if (enabled) 8.dp else 0.dp, CircleShape)
+            Modifier.fillMaxSize(0.78f).scale(if (pressed) 0.96f else 1f).rotate(rotation)
+                .shadow(if (enabled && !pressed) 8.dp else 0.dp, CircleShape)
                 .clip(CircleShape).background(Color(0xFFF2F3F0)).border(1.dp, Color(0xFFAAA8A2), CircleShape),
             contentAlignment = Alignment.Center,
         ) {
@@ -136,6 +182,8 @@ fun DialControl(
         }
     }
 }
+
+private enum class DialGesture { Pending, Holding, Swipe, Arc }
 
 private fun angleFromCenter(position: Offset, center: Offset): Float =
     atan2(position.y - center.y, position.x - center.x)

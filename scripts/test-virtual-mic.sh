@@ -54,9 +54,9 @@ adb install -g app/build/outputs/apk/debug/app-debug.apk
 adb install -g app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 pkg=com.patchself.codexmacro
 run_suite() {
-    local name=$1 count=$2
-    local report="$out/$name.txt"
-    timeout 180 adb shell am instrument -w -e virtualMic true -e class "$pkg.$name" \
+    local name=$1 count=$2 viewport=${3:-default}
+    local report="$out/$name${viewport:+-$viewport}.txt"
+    timeout 180 adb shell am instrument -w -e virtualMic true -e viewport "$viewport" -e class "$pkg.$name" \
         "$pkg.test/androidx.test.runner.AndroidJUnitRunner" | tr -d '\r' | tee "$report" || return 1
     if ! grep -Fxq "OK ($count)" "$report" || grep -Eq 'INSTRUMENTATION_FAILED|FAILURES!!!|^INSTRUMENTATION_STATUS_CODE: -|^I+$' "$report"; then
         local message
@@ -85,7 +85,7 @@ if run_suite VirtualMicTest '2 tests'; then
 else
     failed=1
 fi
-run_suite DialControlTest '3 tests' || failed=1
+run_suite DialControlTest '4 tests' || failed=1
 run_suite CodexMacroUiTest '5 tests' || failed=1
 # Preserve the actual offline Activity viewport of the original controller board.
 for file in controller-portrait.png controller-portrait.txt; do
@@ -94,12 +94,38 @@ for file in controller-portrait.png controller-portrait.txt; do
     fi
 done
 run_suite PredictionTabTest '1 test' || failed=1
+# The same app/test APK is exercised in the real tall, landscape, compact and larger-font viewports.
+run_controller_viewport() {
+    local viewport=$1
+    run_suite ControllerGestureTest '1 test' "$viewport" || failed=1
+    for file in "controller-$viewport.txt" "controller-$viewport-native.png" "controller-$viewport-custom.png"; do
+        if adb shell run-as "$pkg" test -s "files/$file"; then
+            adb exec-out run-as "$pkg" cat "files/$file" > "$out/$file"
+        else
+            echo "::error::Missing controller evidence: $file"
+            failed=1
+        fi
+    done
+}
+run_controller_viewport tall
 # Exercise the original landscape board in a real wide emulator viewport.
 adb shell wm user-rotation lock 1
 run_suite PredictionTabLandscapeTest '1 test' || failed=1
+run_controller_viewport landscape
 if adb shell run-as "$pkg" test -s files/controller-landscape-virtual.png; then
     adb exec-out run-as "$pkg" cat files/controller-landscape-virtual.png > "$out/controller-landscape-virtual.png"
 fi
 adb shell wm user-rotation lock 0
+# Display overrides are confined to this disposable emulator, never a user's phone.
+adb shell wm density 420
+adb shell wm size 840x1260
+adb shell settings put system font_scale 1.0
+run_controller_viewport compact
+adb shell wm size 1600x2100
+adb shell settings put system font_scale 1.5
+run_controller_viewport large-font
+adb shell settings put system font_scale 1.0
+adb shell wm size reset
+adb shell wm density reset
 adb shell wm user-rotation free
 exit "$failed"

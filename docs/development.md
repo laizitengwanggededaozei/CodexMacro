@@ -26,6 +26,12 @@ if ($result.ExitCode -ne 0) { throw "Receiver self-test failed: $($result.ExitCo
 
 The Build and verify GitHub Actions workflow runs both jobs for main PRs and main pushes. Debug APKs are only test artifacts; never promote them to releases. It exposes the Android unit-test XML, binary SHA-256 hashes, and the tested APK and self-contained EXE. Inspect the run associated with the actual PR/commit instead of relying on a green run from another ref. A PR run tests the prospective merge; the main push run is the release source.
 
+## Controller interaction and adaptive viewport
+
+The original four-column board remains the same across all six layers. The native dial offers a rim rotation and a center-origin horizontal swipe (both send the existing detent reports); a completed center tap sends one press/release, and a deliberate long hold sends down until release or cancellation. A drag never starts by pressing the center. The joystick uses a relative touch-down origin and size-aware radial travel, with the existing angle/distance convention and neutral on release/cancel. The cap stays within its visual socket. Standard system haptics accompany real detents/presses rather than continuous vibration.
+
+The board fits measured available width and height after system insets, not a model-specific resolution. Decorative padding/gaps reduce on a narrow/short board before keys shrink. Where four 48dp targets physically cannot fit, all four positions remain present at reduced size; expand or rotate the window for full-size targets. The original custom-layer bindings, landscape board, and independent keyboard Tab remain. See [Android window size classes](https://developer.android.com/develop/adaptive-apps/guides/use-window-size-classes) and [haptics guidance](https://developer.android.com/develop/ui/views/haptics/haptics-principles). Emulator pointer/viewport tests establish geometry and event dispatch, not physical haptic sensation or live host acceptance.
+
 ## Real-device acceptance
 
 CI checks framing/decoding, unit behavior and packaging, **not** physical Bluetooth, Windows input endpoints, or native ChatGPT behavior. Record the exact commit or both artifact SHA-256 hashes, model, Android and Windows versions, and pass/fail/not-tested per relevant row. Use a harmless test chat.

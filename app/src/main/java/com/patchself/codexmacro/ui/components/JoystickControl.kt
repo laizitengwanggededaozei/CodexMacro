@@ -1,7 +1,8 @@
 package com.patchself.codexmacro.ui.components
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
@@ -10,6 +11,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -36,6 +38,8 @@ import com.patchself.codexmacro.R
 import kotlin.math.PI
 import kotlin.math.atan2
 import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 /** JoystickControl converts drag gestures into radial controller input. */
@@ -47,6 +51,7 @@ fun JoystickControl(
 ) {
     var offset by remember { mutableStateOf(Offset.Zero) }
     val haptics = LocalHapticFeedback.current
+    val currentOnJoystick by rememberUpdatedState(onJoystick)
     val description = stringResource(R.string.analog_stick_description)
     Box(
         modifier = modifier
@@ -54,41 +59,40 @@ fun JoystickControl(
             .semantics { contentDescription = description; role = Role.Button; if (!enabled) disabled() }
             .pointerInput(enabled) {
                 if (!enabled) return@pointerInput
-                var dragOffset = Offset.Zero
-                detectDragGestures(
-                    onDragStart = {
-                        dragOffset = Offset.Zero
+                awaitEachGesture {
+                    val down = awaitFirstDown()
+                    down.consume()
+                    val dispatch = currentOnJoystick
+                    val diameter = minOf(size.width, size.height).toFloat()
+                    val deadZone = min(8.dp.toPx(), max(4.dp.toPx(), diameter * 0.07f))
+                    val maxTravel = max(deadZone + 8.dp.toPx(), diameter * 0.30f)
+                    // The visible cap remains inside its original circular socket.
+                    val visualTravel = diameter * 0.10f
+                    var moving = false
+                    try {
+                        while (true) {
+                            val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                            if (change.isConsumed || !change.pressed) break
+                            val vector = change.position - down.position
+                            val distance = hypot(vector.x, vector.y)
+                            if (distance > deadZone) {
+                                if (!moving) haptics.performHapticFeedback(HapticFeedbackType.KeyboardTap)
+                                moving = true
+                                val strength = ((distance - deadZone) / (maxTravel - deadZone)).coerceIn(0f, 1f)
+                                val angle = (atan2(vector.y, vector.x) / (2 * PI) + 1.0) % 1.0
+                                offset = vector * (visualTravel * strength / distance)
+                                dispatch(angle, strength.toDouble())
+                            } else if (moving) {
+                                moving = false
+                                offset = Offset.Zero
+                                dispatch(0.0, 0.0)
+                            }
+                            change.consume()
+                        }
+                    } finally {
                         offset = Offset.Zero
-                        haptics.performHapticFeedback(HapticFeedbackType.KeyboardTap)
-                    },
-                    onDragEnd = {
-                        dragOffset = Offset.Zero
-                        offset = Offset.Zero
-                        onJoystick(0.0, 0.0)
-                    },
-                    onDragCancel = {
-                        dragOffset = Offset.Zero
-                        offset = Offset.Zero
-                        onJoystick(0.0, 0.0)
-                    },
-                ) { change, dragAmount ->
-                    change.consume()
-                    dragOffset += dragAmount
-                    val maxOffset = 24.dp.toPx()
-                    val dragDistance = hypot(dragOffset.x, dragOffset.y)
-                    offset = if (dragDistance > maxOffset) {
-                        dragOffset * (maxOffset / dragDistance)
-                    } else {
-                        dragOffset
-                    }
-                    val deadZone = 12.dp.toPx()
-                    if (dragDistance > deadZone) {
-                        val angle = (atan2(dragOffset.y, dragOffset.x) / (2 * PI) + 1.0) % 1.0
-                        val distance = ((dragDistance - deadZone) / (maxOffset - deadZone))
-                            .coerceIn(0f, 1f)
-                        onJoystick(angle, distance.toDouble())
-                    } else {
-                        onJoystick(0.0, 0.0)
+                        // No stale analog direction after release, cancel or readiness loss.
+                        dispatch(0.0, 0.0)
                     }
                 }
             },

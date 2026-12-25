@@ -16,10 +16,12 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -58,6 +60,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -299,7 +302,7 @@ private fun HardwareKey(
         color = face,
         contentColor = content,
     ) {
-        Box(
+        BoxWithConstraints(
             Modifier.fillMaxSize().background(Brush.radialGradient(listOf(visibleGlow, Color.Transparent))),
             contentAlignment = Alignment.Center,
         ) {
@@ -310,29 +313,33 @@ private fun HardwareKey(
                     .clip(CircleShape)
                     .hardwareKeyFingerDivot(isPressed, enabled),
             )
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            val iconSize = minOf(if (largeIcon) 28.dp else 25.dp, minOf(maxWidth, maxHeight) * 0.42f)
+            Column(Modifier.padding(horizontal = 2.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 val customIcon = rememberUploadedIcon(customIconUri)
                 if (customIcon != null) {
                     Image(
                         bitmap = customIcon,
                         contentDescription = null,
-                        modifier = Modifier.size(25.dp),
+                        modifier = Modifier.size(iconSize),
                     )
                 } else if (iconRes != null) {
                     Image(
                         painter = painterResource(iconRes),
                         contentDescription = null,
-                        modifier = Modifier.size(if (largeIcon) 28.dp else 25.dp),
+                        modifier = Modifier.size(iconSize),
                     )
                 } else {
                     Text(
                         text = symbol.orEmpty(),
                         fontSize = if (symbol.orEmpty().length > 3) 11.sp else 20.sp,
                         fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
                 if (showLabel) {
-                    Text(label, fontSize = 8.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+                    Text(label, fontSize = 8.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
             }
         }

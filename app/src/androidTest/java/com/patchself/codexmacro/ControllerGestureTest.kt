@@ -1,0 +1,189 @@
+package com.patchself.codexmacro
+
+import android.graphics.Bitmap
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.hapticfeedback.HapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performTouchInput
+import androidx.test.platform.app.InstrumentationRegistry
+import com.patchself.codexmacro.bluetooth.ControllerSettings
+import com.patchself.codexmacro.bluetooth.CustomKeyBinding
+import com.patchself.codexmacro.bluetooth.KeyboardKey
+import com.patchself.codexmacro.protocol.ControllerPhase
+import com.patchself.codexmacro.protocol.ControllerReadiness
+import com.patchself.codexmacro.protocol.ControllerState
+import com.patchself.codexmacro.ui.CodexMicroApp
+import com.patchself.codexmacro.ui.theme.CodexMacroTheme
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+
+/** Same production entry point and same installed APK at each real emulator viewport. */
+class ControllerGestureTest {
+    @get:Rule val composeRule = createComposeRule()
+
+    @Test
+    fun originalGeometryGesturesAndAllLayersAtActualViewport() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        val viewport = InstrumentationRegistry.getArguments().getString("viewport") ?: "default"
+        val keys = listOf(KeyboardKey.A, KeyboardKey.B, KeyboardKey.D, KeyboardKey.E, KeyboardKey.F)
+        val settings = mutableStateOf(ControllerSettings(customLayers = keys.map { key ->
+            CustomKeyBinding.defaultLayout.mapIndexed { index, binding ->
+                if (index == 0) binding.copy(key = key) else binding
+            }
+        }))
+        val native = mutableListOf<Triple<String, Int, Int?>>()
+        val analog = mutableListOf<Pair<Double, Double>>()
+        val keyboard = mutableListOf<Pair<CustomKeyBinding, Boolean>>()
+        val ticks = mutableListOf<HapticFeedbackType>()
+        composeRule.setContent {
+            CompositionLocalProvider(LocalHapticFeedback provides object : HapticFeedback {
+                override fun performHapticFeedback(hapticFeedbackType: HapticFeedbackType) { ticks += hapticFeedbackType }
+            }) {
+                CodexMacroTheme {
+                    CodexMicroApp(
+                        state = ControllerState(
+                            phase = ControllerPhase.CONNECTED,
+                            readiness = ControllerReadiness(bluetoothLinked = true, nativeControlReady = true, keyboardReady = true),
+                        ),
+                        settings = settings.value,
+                        onSettingsChange = { settings.value = it },
+                        onStart = {}, onStop = {}, onOpenBluetoothSettings = {},
+                        onKey = { key, action, agent -> native.add(Triple(key, action, agent)) },
+                        onShortcut = { binding, pressed -> keyboard.add(binding to pressed) },
+                        onJoystick = { angle, distance -> analog.add(angle to distance) },
+                        onCycleLayer = { settings.value = settings.value.copy(activeLayer = (settings.value.activeLayer + 1) % 6) },
+                    )
+                }
+            }
+        }
+        fun bounds(label: String): Rect =
+            composeRule.onNodeWithContentDescription(label).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        fun snapshot(name: String) {
+            context.openFileOutput(name, 0).use {
+                check(composeRule.onRoot().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it))
+            }
+        }
+        val root = composeRule.onRoot().fetchSemanticsNode().boundsInRoot
+        val density = context.resources.displayMetrics.density
+        when (viewport) {
+            "tall" -> assertTrue(root.height > root.width)
+            "landscape" -> assertTrue(root.width > root.height)
+            "compact" -> assertTrue("Expected actual compact display $root / $density",
+                root.width / density <= 330 && root.height / density <= 500)
+            "large-font" -> assertTrue("Expected actual medium-width display and large text",
+                root.width / density >= 600 && context.resources.configuration.fontScale >= 1.4f)
+        }
+        val row1 = listOf("Dial", "Agent 1", "Agent 2", "Analog stick").map(::bounds)
+        val row2 = (3..6).map { bounds("Agent $it") }
+        val row3 = listOf("Fast", "Approve", "Reject", "Split").map(::bounds)
+        val row4 = listOf("Layer 1", "Mic", "Codex").map(::bounds)
+        val tab = bounds("Tab")
+        val all = row1 + row2 + row3 + row4 + tab
+        context.openFileOutput("controller-$viewport.txt", 0).bufferedWriter().use {
+            it.appendLine("viewport=$viewport root=$root density=$density fontScale=" + context.resources.configuration.fontScale)
+            it.appendLine("minimumTargetDp=" + all.minOf { b -> minOf(b.width, b.height) / density })
+            it.appendLine("row1=$row1")
+        }
+        snapshot("controller-$viewport-native.png")
+        listOf(row1, row2, row3, row4).forEach { row ->
+            assertTrue("Original columns out of order in $viewport", row.zipWithNext().all { (a, b) -> a.center.x < b.center.x })
+        }
+        assertTrue("Original rows out of order", row1[0].center.y < row2[0].center.y &&
+            row2[0].center.y < row3[0].center.y && row3[0].center.y < row4[0].center.y)
+        assertTrue("Mic must remain double-width", row4[1].width > row4[2].width * 1.6f)
+        assertTrue("48dp targets should fit the tested viewport $viewport: $root",
+            all.all { it.width >= 48 * density - 2 && it.height >= 48 * density - 2 })
+        (1..6).forEach { composeRule.onNodeWithText("Agent $it", useUnmergedTree = true).assertIsDisplayed() }
+
+        // Compare two real dial gestures on the very same cell and viewport.
+        val dial = composeRule.onNodeWithContentDescription("Dial")
+        dial.performTouchInput { down(center); moveTo(Offset(width * .9f, height / 2f), 90); up() }
+        var swipeCount = 0
+        composeRule.runOnIdle {
+            swipeCount = native.size
+            assertTrue(swipeCount > 0)
+            assertTrue(native.all { it.first == "ENC_CC" && it.second == 2 })
+            native.clear()
+        }
+        dial.performTouchInput { down(Offset(width * .9f, height / 2f)); moveTo(Offset(width / 2f, height * .9f), 150); up() }
+        var arcCount = 0
+        composeRule.runOnIdle {
+            arcCount = native.size
+            assertTrue(arcCount >= 5)
+            assertTrue(native.all { it.first == "ENC_CC" && it.second == 2 })
+            native.clear()
+        }
+        dial.performTouchInput { click() }
+        composeRule.runOnIdle {
+            assertEquals(listOf(Triple("ENC", 1, null), Triple("ENC", 0, null)), native)
+            native.clear()
+        }
+        val stick = composeRule.onNodeWithContentDescription("Analog stick")
+        stick.performTouchInput { down(center); moveTo(Offset(width * .75f, height / 2f), 90); up() }
+        var centerStrength = 0.0
+        composeRule.runOnIdle {
+            val active = analog.first { it.second > 0 }
+            assertEquals(0.0, active.first, .001)
+            centerStrength = active.second
+            assertEquals(0.0 to 0.0, analog.last())
+            analog.clear()
+        }
+        stick.performTouchInput {
+            down(Offset(width * .2f, height / 2f))
+            moveTo(Offset(width * .45f, height / 2f), 90)
+            cancel()
+        }
+        composeRule.runOnIdle {
+            val active = analog.first { it.second > 0 }
+            assertEquals(0.0, active.first, .001)
+            assertEquals(centerStrength, active.second, .04)
+            assertEquals(0.0 to 0.0, analog.last())
+            analog.clear()
+        }
+        context.openFileOutput("controller-$viewport.txt", android.content.Context.MODE_APPEND).bufferedWriter().use {
+            it.appendLine("centerSwipeDetents=$swipeCount quarterArcDetents=$arcCount relativeJoystickStrength=$centerStrength")
+        }
+
+        // Cycle every real layer, keeping the same physical slots and actual stored mappings.
+        for (layer in 1..5) {
+            composeRule.onNodeWithContentDescription("Layer $layer").performTouchInput { click() }
+            composeRule.onNodeWithContentDescription(keys[layer - 1].label).assertIsEnabled()
+            assertEquals(row1[1], bounds(keys[layer - 1].label))
+            composeRule.onNodeWithContentDescription("Dial").assertIsNotEnabled()
+            composeRule.onNodeWithContentDescription("Analog stick").assertIsNotEnabled()
+            if (layer == 1) snapshot("controller-$viewport-custom.png")
+            val tickCount = composeRule.runOnIdle { ticks.size }
+            dial.performTouchInput { down(center); moveTo(Offset(width * .9f, height / 2f), 90); up() }
+            stick.performTouchInput { down(center); moveTo(Offset(width * .75f, height / 2f), 90); up() }
+            composeRule.runOnIdle {
+                assertTrue(native.isEmpty() && analog.isEmpty())
+                assertEquals(tickCount, ticks.size)
+            }
+            composeRule.onNodeWithContentDescription(keys[layer - 1].label).performTouchInput { click() }
+            composeRule.runOnIdle {
+                assertEquals(listOf(true, false), keyboard.map { it.second })
+                assertTrue(keyboard.all { it.first.key == keys[layer - 1] })
+                keyboard.clear()
+            }
+        }
+        composeRule.onNodeWithContentDescription("Layer 6").performTouchInput { click() }
+        assertEquals(row1[1], bounds("Agent 1"))
+    }
+}

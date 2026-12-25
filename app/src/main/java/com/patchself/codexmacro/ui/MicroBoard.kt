@@ -12,6 +12,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -35,6 +36,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import android.graphics.Matrix
 import android.graphics.SweepGradient as AndroidSweepGradient
 import androidx.compose.ui.tooling.preview.Preview
@@ -118,188 +120,198 @@ internal fun MicroBoard(
         lightingPhase = 0f
         lightingPulse = 1f
     }
-    Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(32.dp),
-        color = Color(0xFFD6F4E3),
-        shadowElevation = if (controlsReady) 18.dp else 0.dp,
-        tonalElevation = 0.dp,
-    ) {
-        Box(Modifier.fillMaxSize()) {
-            Surface(
-                modifier = Modifier.fillMaxSize().padding(11.dp),
-                shape = RoundedCornerShape(24.dp),
-                color = Color(0xFFF0F2EF),
-                border = BorderStroke(1.dp, Color(0xFFB8BFBB)),
-            ) {
-                Box(Modifier.fillMaxSize()) {
-                    Column(Modifier.fillMaxSize().padding(16.dp)) {
-                        BoardMarkings()
-                        Column(
-                            Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                DialControl(controlsReady && isCodexLayer, Modifier.weight(1f).fillMaxSize(), onKey)
-                                repeat(2) { index ->
-                                    if (isCodexLayer) {
-                                        AgentKey(
-                                            index,
-                                            state.threads[index],
-                                            controlsReady,
-                                            settings.showKeyLabels,
-                                            Modifier.weight(1f).fillMaxSize(),
-                                            onKey,
-                                        )
-                                    } else {
-                                        CustomKey(
-                                            customKeys!![index],
-                                            controlsReady,
-                                            settings.showKeyLabels,
-                                            lightingColor(state.keys, lightingPhase - index * 30f, lightingPulse, true),
-                                            Modifier.weight(1f).fillMaxSize(),
-                                            description = onEditSlot?.let {
-                                                stringResource(
-                                                    R.string.key_description,
-                                                    index + 1,
-                                                    localizedShortcutLabel(customKeys[index]),
-                                                )
-                                            },
-                                            onClick = onEditSlot?.let { edit -> { edit(index) } },
-                                            onShortcut = onShortcut,
-                                        )
+    BoxWithConstraints(modifier) {
+        // Preserve the four-column hardware geometry. Spend less space on the
+        // decorative bezel/gaps before shrinking actual touch targets.
+        val shortSide = minOf(maxWidth, maxHeight)
+        val tight = shortSide < 270.dp
+        val compact = shortSide < 310.dp
+        val frameInset = if (tight) 4.dp else if (compact) 6.dp else 11.dp
+        val boardInset = if (tight) 4.dp else if (compact) 8.dp else 16.dp
+        val keyGap = if (tight) 3.dp else if (compact) 4.dp else 8.dp
+        Surface(
+            modifier = Modifier.fillMaxSize(),
+            shape = RoundedCornerShape(32.dp),
+            color = Color(0xFFD6F4E3),
+            shadowElevation = if (controlsReady) 18.dp else 0.dp,
+            tonalElevation = 0.dp,
+        ) {
+            Box(Modifier.fillMaxSize()) {
+                Surface(
+                    modifier = Modifier.fillMaxSize().padding(frameInset),
+                    shape = RoundedCornerShape(24.dp),
+                    color = Color(0xFFF0F2EF),
+                    border = BorderStroke(1.dp, Color(0xFFB8BFBB)),
+                ) {
+                    Box(Modifier.fillMaxSize()) {
+                        Column(Modifier.fillMaxSize().padding(boardInset)) {
+                            BoardMarkings()
+                            Column(
+                                Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(keyGap),
+                            ) {
+                                Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(keyGap)) {
+                                    DialControl(controlsReady && isCodexLayer, Modifier.weight(1f).fillMaxSize(), onKey)
+                                    repeat(2) { index ->
+                                        if (isCodexLayer) {
+                                            AgentKey(
+                                                index,
+                                                state.threads[index],
+                                                controlsReady,
+                                                settings.showKeyLabels,
+                                                Modifier.weight(1f).fillMaxSize(),
+                                                onKey,
+                                            )
+                                        } else {
+                                            CustomKey(
+                                                customKeys!![index],
+                                                controlsReady,
+                                                settings.showKeyLabels,
+                                                lightingColor(state.keys, lightingPhase - index * 30f, lightingPulse, true),
+                                                Modifier.weight(1f).fillMaxSize(),
+                                                description = onEditSlot?.let {
+                                                    stringResource(
+                                                        R.string.key_description,
+                                                        index + 1,
+                                                        localizedShortcutLabel(customKeys[index]),
+                                                    )
+                                                },
+                                                onClick = onEditSlot?.let { edit -> { edit(index) } },
+                                                onShortcut = onShortcut,
+                                            )
+                                        }
+                                    }
+                                    JoystickControl(controlsReady && isCodexLayer, Modifier.weight(1f).fillMaxSize(), onJoystick)
+                                }
+                                Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(keyGap)) {
+                                    repeat(4) { offset ->
+                                        val index = offset + 2
+                                        if (isCodexLayer) {
+                                            AgentKey(
+                                                index,
+                                                state.threads[index],
+                                                controlsReady,
+                                                settings.showKeyLabels,
+                                                Modifier.weight(1f).fillMaxSize(),
+                                                onKey,
+                                            )
+                                        } else {
+                                            CustomKey(
+                                                customKeys!![index],
+                                                controlsReady,
+                                                settings.showKeyLabels,
+                                                lightingColor(state.keys, lightingPhase - index * 30f, lightingPulse, true),
+                                                Modifier.weight(1f).fillMaxSize(),
+                                                description = onEditSlot?.let {
+                                                    stringResource(
+                                                        R.string.key_description,
+                                                        index + 1,
+                                                        localizedShortcutLabel(customKeys[index]),
+                                                    )
+                                                },
+                                                onClick = onEditSlot?.let { edit -> { edit(index) } },
+                                                onShortcut = onShortcut,
+                                            )
+                                        }
                                     }
                                 }
-                                JoystickControl(controlsReady && isCodexLayer, Modifier.weight(1f).fillMaxSize(), onJoystick)
-                            }
-                            Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                repeat(4) { offset ->
-                                    val index = offset + 2
-                                    if (isCodexLayer) {
-                                        AgentKey(
-                                            index,
-                                            state.threads[index],
-                                            controlsReady,
-                                            settings.showKeyLabels,
-                                            Modifier.weight(1f).fillMaxSize(),
-                                            onKey,
-                                        )
-                                    } else {
-                                        CustomKey(
-                                            customKeys!![index],
-                                            controlsReady,
-                                            settings.showKeyLabels,
-                                            lightingColor(state.keys, lightingPhase - index * 30f, lightingPulse, true),
-                                            Modifier.weight(1f).fillMaxSize(),
-                                            description = onEditSlot?.let {
-                                                stringResource(
-                                                    R.string.key_description,
-                                                    index + 1,
-                                                    localizedShortcutLabel(customKeys[index]),
-                                                )
-                                            },
-                                            onClick = onEditSlot?.let { edit -> { edit(index) } },
-                                            onShortcut = onShortcut,
-                                        )
+                                Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(keyGap)) {
+                                    repeat(4) { index ->
+                                        if (isCodexLayer) {
+                                            CommandKey(
+                                                commandKeycaps[index],
+                                                "ACT${(index + 6).toString().padStart(2, '0')}",
+                                                controlsReady,
+                                                settings.showKeyLabels,
+                                                lightingColor(state.keys, lightingPhase - index * 60f, lightingPulse, true),
+                                                Modifier.weight(1f).fillMaxSize(),
+                                                description = onEditSlot?.let {
+                                                    stringResource(
+                                                        R.string.key_description,
+                                                        index + 1,
+                                                        localizedKeycapLabel(commandKeycaps[index]),
+                                                    )
+                                                },
+                                                onClick = onEditSlot?.let { edit -> { edit(index) } },
+                                                onKey = onKey,
+                                            )
+                                        } else {
+                                            CustomKey(
+                                                customKeys!![index + 6],
+                                                controlsReady,
+                                                settings.showKeyLabels,
+                                                lightingColor(state.keys, lightingPhase - index * 60f, lightingPulse, true),
+                                                Modifier.weight(1f).fillMaxSize(),
+                                                description = onEditSlot?.let {
+                                                    stringResource(
+                                                        R.string.key_description,
+                                                        index + 7,
+                                                        localizedShortcutLabel(customKeys[index + 6]),
+                                                    )
+                                                },
+                                                onClick = onEditSlot?.let { edit -> { edit(index + 6) } },
+                                                onShortcut = onShortcut,
+                                            )
+                                        }
                                     }
                                 }
-                            }
-                            Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                repeat(4) { index ->
-                                    if (isCodexLayer) {
-                                        CommandKey(
-                                            commandKeycaps[index],
-                                            "ACT${(index + 6).toString().padStart(2, '0')}",
-                                            controlsReady,
-                                            settings.showKeyLabels,
-                                            lightingColor(state.keys, lightingPhase - index * 60f, lightingPulse, true),
-                                            Modifier.weight(1f).fillMaxSize(),
-                                            description = onEditSlot?.let {
-                                                stringResource(
-                                                    R.string.key_description,
-                                                    index + 1,
-                                                    localizedKeycapLabel(commandKeycaps[index]),
-                                                )
-                                            },
-                                            onClick = onEditSlot?.let { edit -> { edit(index) } },
-                                            onKey = onKey,
-                                        )
-                                    } else {
-                                        CustomKey(
-                                            customKeys!![index + 6],
-                                            controlsReady,
-                                            settings.showKeyLabels,
-                                            lightingColor(state.keys, lightingPhase - index * 60f, lightingPulse, true),
-                                            Modifier.weight(1f).fillMaxSize(),
-                                            description = onEditSlot?.let {
-                                                stringResource(
-                                                    R.string.key_description,
-                                                    index + 7,
-                                                    localizedShortcutLabel(customKeys[index + 6]),
-                                                )
-                                            },
-                                            onClick = onEditSlot?.let { edit -> { edit(index + 6) } },
-                                            onShortcut = onShortcut,
-                                        )
-                                    }
-                                }
-                            }
-                            Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                LayerControl(
-                                    activeLayer,
-                                    onEditSlot != null || state.isRunning && state.readiness.bluetoothLinked,
-                                    onCycleLayer,
-                                    Modifier.weight(1f).fillMaxSize(),
-                                )
-                                listOf(4 to 2f, 5 to 1f).forEach { (index, weight) ->
-                                    if (isCodexLayer) {
-                                        CommandKey(
-                                            commandKeycaps[index],
-                                            if (index == 4) "ACT10" else "ACT12",
-                                            controlsReady,
-                                            settings.showKeyLabels,
-                                            lightingColor(state.keys, lightingPhase - index * 60f, lightingPulse, true),
-                                            Modifier.weight(weight).fillMaxSize(),
-                                            description = onEditSlot?.let {
-                                                stringResource(
-                                                    R.string.key_description,
-                                                    index + 1,
-                                                    localizedKeycapLabel(commandKeycaps[index]),
-                                                )
-                                            },
-                                            onClick = onEditSlot?.let { edit -> { edit(index) } },
-                                            onKey = onKey,
-                                        )
-                                    } else {
-                                        CustomKey(
-                                            customKeys!![index + 6],
-                                            controlsReady,
-                                            settings.showKeyLabels,
-                                            lightingColor(state.keys, lightingPhase - index * 60f, lightingPulse, true),
-                                            Modifier.weight(weight).fillMaxSize(),
-                                            description = onEditSlot?.let {
-                                                stringResource(
-                                                    R.string.key_description,
-                                                    index + 7,
-                                                    localizedShortcutLabel(customKeys[index + 6]),
-                                                )
-                                            },
-                                            onClick = onEditSlot?.let { edit -> { edit(index + 6) } },
-                                            onShortcut = onShortcut,
-                                        )
+                                Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(keyGap)) {
+                                    LayerControl(
+                                        activeLayer,
+                                        onEditSlot != null || state.isRunning && state.readiness.bluetoothLinked,
+                                        onCycleLayer,
+                                        Modifier.weight(1f).fillMaxSize(),
+                                    )
+                                    listOf(4 to 2f, 5 to 1f).forEach { (index, weight) ->
+                                        if (isCodexLayer) {
+                                            CommandKey(
+                                                commandKeycaps[index],
+                                                if (index == 4) "ACT10" else "ACT12",
+                                                controlsReady,
+                                                settings.showKeyLabels,
+                                                lightingColor(state.keys, lightingPhase - index * 60f, lightingPulse, true),
+                                                Modifier.weight(weight).fillMaxSize(),
+                                                description = onEditSlot?.let {
+                                                    stringResource(
+                                                        R.string.key_description,
+                                                        index + 1,
+                                                        localizedKeycapLabel(commandKeycaps[index]),
+                                                    )
+                                                },
+                                                onClick = onEditSlot?.let { edit -> { edit(index) } },
+                                                onKey = onKey,
+                                            )
+                                        } else {
+                                            CustomKey(
+                                                customKeys!![index + 6],
+                                                controlsReady,
+                                                settings.showKeyLabels,
+                                                lightingColor(state.keys, lightingPhase - index * 60f, lightingPulse, true),
+                                                Modifier.weight(weight).fillMaxSize(),
+                                                description = onEditSlot?.let {
+                                                    stringResource(
+                                                        R.string.key_description,
+                                                        index + 7,
+                                                        localizedShortcutLabel(customKeys[index + 6]),
+                                                    )
+                                                },
+                                                onClick = onEditSlot?.let { edit -> { edit(index + 6) } },
+                                                onShortcut = onShortcut,
+                                            )
+                                        }
                                     }
                                 }
                             }
                         }
                     }
                 }
+                AmbientLighting(
+                    light = state.ambient,
+                    phase = lightingPhase,
+                    pulse = lightingPulse,
+                    modifier = Modifier.fillMaxSize(),
+                )
             }
-            AmbientLighting(
-                light = state.ambient,
-                phase = lightingPhase,
-                pulse = lightingPulse,
-                modifier = Modifier.fillMaxSize(),
-            )
         }
     }
 }
@@ -487,9 +499,10 @@ private fun BoardMarkings() {
         modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text("WORK LOUDER × OPENAI", color = Color(0xFF8C8981), fontSize = 8.sp, letterSpacing = 1.sp)
-        Spacer(Modifier.weight(1f))
-        Text("2026", color = Color(0xFF8C8981), fontSize = 8.sp, fontWeight = FontWeight.Bold)
+        Text("WORK LOUDER × OPENAI", color = Color(0xFF8C8981), fontSize = 8.sp, letterSpacing = 1.sp,
+            modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text("2026", color = Color(0xFF8C8981), fontSize = 8.sp, fontWeight = FontWeight.Bold,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 

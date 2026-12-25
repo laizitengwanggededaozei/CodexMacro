@@ -114,7 +114,7 @@
     <string name="phone_mic_error">Audio link failed — release and retry</string>
     <string name="phase_bluetooth_linked">BLUETOOTH LINKED</string>
     <string name="phase_keyboard_ready">KEYBOARD READY</string>
-    <string name="phone_mic_receiver_linked">Audio receiver linked — hold Mic to test</string>
+    <string name="phone_mic_receiver_linked">Audio receiver linked</string>
     <string name="phone_mic_draining">Finishing phone audio…</string>
     <string name="keyboard_tab_context">Accept a prediction only when the Codex chat composer is focused and a prediction is visible; otherwise follows the host keyboard behavior.</string>
     <string name="keyboard_tab_unavailable">Keyboard unavailable</string>

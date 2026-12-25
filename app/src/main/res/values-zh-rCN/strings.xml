@@ -114,7 +114,7 @@
     <string name="phone_mic_error">音频连接失败，请松开后重试</string>
     <string name="phase_bluetooth_linked">蓝牙已连接</string>
     <string name="phase_keyboard_ready">键盘就绪</string>
-    <string name="phone_mic_receiver_linked">音频接收器已连接，请长按语音键测试</string>
+    <string name="phone_mic_receiver_linked">音频接收器已连接</string>
     <string name="phone_mic_draining">正在结束手机语音…</string>
     <string name="keyboard_tab_context">聊天输入框聚焦且有灰字预测时采纳；其他界面遵循主机键盘行为。</string>
     <string name="keyboard_tab_unavailable">键盘未就绪</string>
