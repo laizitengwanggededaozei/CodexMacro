@@ -1,6 +1,11 @@
 package com.patchself.codexmacro
 
 import android.graphics.Bitmap
+import android.view.KeyEvent
+import android.view.Window
+import java.lang.reflect.Proxy
+import com.patchself.codexmacro.ui.BorrowedJoystick
+import com.patchself.codexmacro.ui.CrossEscapeCallback
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -39,6 +44,41 @@ import org.junit.Test
 /** Same production entry point and same installed APK at each real emulator viewport. */
 class ControllerGestureTest {
     @get:Rule val composeRule = createComposeRule()
+
+    @Test
+    fun windowEscapeDelegatesOrdinaryKeysAndConsumesOnlyCrossClose() {
+        val received = mutableListOf<Pair<Int, Int>>()
+        val original = Proxy.newProxyInstance(javaClass.classLoader,
+            arrayOf(Window.Callback::class.java)) { _, method, args ->
+            check(method.name == "dispatchKeyEvent")
+            val event = args!![0] as KeyEvent
+            received += event.keyCode to event.action
+            true
+        } as Window.Callback
+        val cross = BorrowedJoystick()
+        val callback = CrossEscapeCallback(original) { cross }
+        fun send(code: Int) {
+            assertTrue(callback.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, code)))
+            assertTrue(callback.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, code)))
+        }
+        run {
+            send(KeyEvent.KEYCODE_ESCAPE)
+            assertEquals(listOf(KeyEvent.KEYCODE_ESCAPE to KeyEvent.ACTION_DOWN,
+                KeyEvent.KEYCODE_ESCAPE to KeyEvent.ACTION_UP), received)
+            received.clear()
+            cross.show()
+            send(KeyEvent.KEYCODE_A)
+            assertTrue(cross.open)
+            assertEquals(listOf(KeyEvent.KEYCODE_A to KeyEvent.ACTION_DOWN,
+                KeyEvent.KEYCODE_A to KeyEvent.ACTION_UP), received)
+            received.clear()
+            send(KeyEvent.KEYCODE_ESCAPE)
+            assertTrue(!cross.open)
+            assertTrue(received.isEmpty())
+            send(KeyEvent.KEYCODE_ESCAPE)
+            assertEquals(2, received.size)
+        }
+    }
 
     @Test
     fun originalGeometryGesturesAndAllLayersAtActualViewport() {
@@ -337,6 +377,13 @@ class ControllerGestureTest {
         composeRule.onRoot().performTouchInput { up() }
         assertClosed()
         composeRule.runOnIdle { assertTrue(pulses.isEmpty() && analog.isEmpty()) }
+        // The actual activity window handles the key independently of Compose focus.
+        // Also test Escape after a tap opens the cross, without a held pointer.
+        openCross()
+        composeRule.onNodeWithContentDescription("Down").assertIsDisplayed()
+        instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_ESCAPE)
+        assertClosed()
+        composeRule.runOnIdle { assertTrue(pulses.isEmpty() && analog.isEmpty()) }
         openCross()
         composeRule.runOnIdle { state.value = state.value.copy(readiness = state.value.readiness.copy(nativeControlReady = false)) }
         assertClosed()
@@ -348,7 +395,7 @@ class ControllerGestureTest {
         assertClosed()
         composeRule.runOnIdle { assertTrue(pulses.isEmpty() && analog.isEmpty()) }
         context.openFileOutput("controller-$viewport.txt", android.content.Context.MODE_APPEND).bufferedWriter().use {
-            it.appendLine("centerSwipeDetents=$swipeCount quarterArcDetents=$arcCount crossCardinalTapAndDrag=9 cancellation=7")
+            it.appendLine("centerSwipeDetents=$swipeCount quarterArcDetents=$arcCount crossCardinalTapAndDrag=9 cancellation=8 windowEscapeHeldAndOpen=2")
         }
 
         // Cycle every real layer, keeping the same physical slots and actual stored mappings.
