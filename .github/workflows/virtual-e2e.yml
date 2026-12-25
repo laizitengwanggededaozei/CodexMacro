@@ -53,7 +53,17 @@ jobs:
       - name: Decode Android trace and verify ACKs and loss handling
         shell: pwsh
         run: |
-          dotnet run --project tests/VirtualReceiver -c Release -- capture/mic.trace 2>&1 | Tee-Object -FilePath replay.txt
+          $receipt = Get-Content capture/receipt.txt
+          if ($receipt[0] -ne "source=$env:GITHUB_SHA" -or (git rev-parse HEAD) -ne $env:GITHUB_SHA) {
+            throw "Source mismatch for captured trace"
+          }
+          $traceEntry = @($receipt | Where-Object { $_ -cmatch '^[0-9a-f]{64}  build/virtual/mic\.trace$' })
+          $traceHash = (Get-FileHash -Algorithm SHA256 capture/mic.trace).Hash.ToLowerInvariant()
+          if ($traceEntry.Count -ne 1 -or $traceEntry[0].Split(' ')[0] -ne $traceHash) {
+            throw "Trace digest mismatch"
+          }
+          "Android source $env:GITHUB_SHA; trace SHA-256 $traceHash" > replay.txt
+          dotnet run --project tests/VirtualReceiver -c Release -- capture/mic.trace 2>&1 | Tee-Object -FilePath replay.txt -Append
           if ($LASTEXITCODE -ne 0) {
             $message = (Get-Content replay.txt -Tail 12) -join ' '
             Write-Output "::error title=Receiver replay::$message"

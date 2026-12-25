@@ -1,7 +1,18 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-# Run on a disposable Ubuntu runner only. Never use a connected physical device.
+# This script changes emulator/audio settings, so refuse local or self-hosted runners.
+if [[ "${GITHUB_ACTIONS:-}" != true || "${RUNNER_ENVIRONMENT:-}" != github-hosted ]]; then
+    echo "BLOCKED: use the GitHub-hosted disposable Virtual microphone E2E runner" >&2
+    exit 2
+fi
+# Pin the evidence to the exact checked-out commit (the merge SHA on pull requests).
+source_sha=$(git rev-parse HEAD)
+if [[ "$source_sha" != "${GITHUB_SHA:-}" ]]; then
+    echo "BLOCKED: checked-out source does not match GITHUB_SHA" >&2
+    exit 2
+fi
+# Never use a connected physical device.
 export ANDROID_SERIAL=emulator-5558
 out=build/virtual
 mkdir -p "$out"
@@ -64,6 +75,12 @@ if run_suite VirtualMicTest '1 test'; then
         test -s "$out/$file"
     done
     file "$out/mic.png" | grep -q 'PNG image data'
+    {
+        printf 'source=%s\n' "$source_sha"
+        sha256sum app/build/outputs/apk/debug/app-debug.apk \
+            app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk \
+            "$out/mic.trace" "$out/mic.png"
+    } > "$out/receipt.txt"
     echo "trace_ready=true" >> "$GITHUB_OUTPUT"
 else
     failed=1

@@ -27,14 +27,18 @@ and the packaged Windows receiver self-test.
 
 Download `emulator-evidence` and `windows-replay` from the same Actions run
 within seven days. Inspect the instrumentation transcripts, `mic.png`, logcat,
-and `replay.txt`. To repeat the receiver checks on Windows with the .NET 8 SDK,
+and `replay.txt`. The Android `receipt.txt` records the actual checkout SHA,
+APK/test APK, trace and screenshot SHA-256; the Windows step refuses a different
+checkout or trace digest. On PRs the receipt uses the prospective merge SHA,
+not the head commit. To repeat the receiver checks on Windows with the .NET 8 SDK,
 run this from the tested checkout with the extracted trace:
 
 ```powershell
 dotnet run --project tests/VirtualReceiver -c Release -- capture/mic.trace
 ```
 
-Use the workflow's disposable Linux runner for the Android step. Its script
+The Android script refuses local and self-hosted runners: use the workflow's
+disposable GitHub-hosted Linux runner. Its script
 sets up a fresh AVD and grants permissions to the debug app. Do not use real
 recordings or upload private device logs. The opt-in virtual microphone test
 is skipped on ordinary device runs.
