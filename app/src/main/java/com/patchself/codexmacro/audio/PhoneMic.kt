@@ -196,18 +196,54 @@ class PhoneMic(private val context: Context, private val status: (String) -> Uni
                 if (!drained) throw HeadsetRouteException("Headset input buffer did not settle")
             }
             val latch = CountDownLatch(1)
-            main.post {
+            val dispatched = AtomicBoolean(false)
+            val pressDeadline = SystemClock.elapsedRealtime() + 800L
+            val pressAdmission = MicKeyAdmission(pressDeadline, SystemClock::elapsedRealtime)
+            fun canPress() = active === s && s.held && !s.cancelled &&
+                s.service.state.value.readiness.nativeControlReady
+            val pressDispatch = Runnable {
                 try {
-                    if (active === s && s.held && !s.cancelled && s.service.state.value.readiness.nativeControlReady) {
-                        if (input == null || isExpectedHeadsetInput(input, capture.routedDevice?.let(::headsetEndpoint))) {
-                            s.key(1); s.down = true
-                        }
-                    } else s.cancelled = true
+                    dispatched.set(pressAdmission.run(
+                        verify = {
+                            canPress() && (input == null || (s.recorder === capture &&
+                                runCatching { isExpectedHeadsetInput(input, capture.routedDevice?.let(::headsetEndpoint)) }.getOrDefault(false)))
+                        },
+                        down = {
+                            if (!canPress()) false
+                            else {
+                                // If delivery throws after a possible down, cleanup still releases it.
+                                s.down = true
+                                s.key(1)
+                                true
+                            }
+                        },
+                    ))
+                } catch (e: Exception) {
+                    s.failed = true
+                    Log.w("PhoneMic", "Key down dispatch failed: " + e.javaClass.simpleName)
                 } finally { latch.countDown() }
             }
-            check(latch.await(800, TimeUnit.MILLISECONDS)) { "Key down dispatch timed out" }
+            main.post(pressDispatch)
+            val remaining = pressDeadline - SystemClock.elapsedRealtime()
+            val completedDispatch = try {
+                remaining > 0 && latch.await(remaining, TimeUnit.MILLISECONDS)
+            } catch (_: InterruptedException) { false }
+            if (!completedDispatch) {
+                pressAdmission.cancel()
+                main.removeCallbacks(pressDispatch)
+                if (s.held && !s.cancelled) {
+                    s.failed = true
+                    s.cancelled = true
+                    s.held = false
+                    error("Key down dispatch timed out")
+                }
+                return
+            }
             if (!s.held || s.cancelled) return
-            if (input != null && !s.down) throw HeadsetRouteException("Headset input changed before dictation")
+            if (!dispatched.get()) {
+                if (input != null) throw HeadsetRouteException("Headset input changed before dictation")
+                error("Key down dispatch unavailable")
+            }
             if (input == null) {
                 capture.startRecording(); s.recorder = capture
                 check(capture.recordingState == AudioRecord.RECORDSTATE_RECORDING) { "AudioRecord start failed" }
