@@ -41,6 +41,27 @@ CI checks framing/decoding, unit behavior and packaging, **not** physical Blueto
 
 Beta.1 evidence: [released source](https://github.com/laizitengwanggededaozei/CodexMacro/tree/277cb521cdb66f7898d717709f53590262208b93) and [CI run 51548743138](https://github.com/laizitengwanggededaozei/CodexMacro/actions/runs/51548743138). Native switch/status and BLE transport tests on one Android/Windows combination were observed earlier. Successful Bluetooth probe packets are not a successful real microphone transcription. Do not claim the final BLE mic/first-install path has been verified until the actual entry point is tested.
 
+### Focused Windows Tab smoke check
+
+The following development entry checks the existing controller's Tab gesture end to end to a **local, harmless focused Windows test window**, not a real Codex conversation. It never installs APKs, changes pairing/debug/audio settings, reads chat text, or sends a prompt. Build and verify runs the offline sequence/target self-test and the missing-artifact BLOCKED check on every run; that CI never touches a physical device. No new dependencies beyond Python 3.9+ with its standard Tk support and Android platform-tools on the Windows development PC.
+
+Prepare once (human, only if needed):
+- Use a test phone with the intended build already installed, Bluetooth paired, an already authorized ADB connection, and the controller started. Keep the phone on the enabled **Tab** button. If the build has no dedicated Tab, configure one unmodified Tab binding in a test custom layer; restore your setting afterward.
+- From the exact CI receipt for the installed APK, copy the artifact source SHA and confirm the APK SHA-256. The receiver is not required for keyboard delivery; optionally supply its path for the receipt if relevant. Do not uninstall an existing app or enable USB debugging simply to unblock the check.
+- Keep the Windows test window focused during the one controlled tap. Don't use your physical keyboard or phone meanwhile.
+
+From the repository root in PowerShell:
+
+```powershell
+python tools/verify-device.py self-test
+python tools/verify-device.py doctor --commit <40-character-source-SHA> --apk <path-to-tested.apk>
+python tools/verify-device.py tab --commit <40-character-source-SHA> --apk <path-to-tested.apk> --evidence "$env:TEMP\codexmacro-tab-check.json"
+```
+
+Replace the placeholders with actual values. Use a fresh evidence filename for every run. Doctor is read-only and refuses missing/unauthorized/multiple devices and an installed APK whose hash does not match. Click **Run one safe Tab tap** in the local window: the script reads the Android UI hierarchy, finds exactly one enabled Tab on the CodexMacro screen, makes one ADB touch and observes Windows key-down/up events in the focused window. In the custom-layer controller, the exact accessibility label Tab comes from the binding's keyboard usage (KeyboardKey.Tab = 0x2B) and modifier flags, not the customizable icon; modified Tab and editor labels are not exact matches. A single down/up with no Enter or other key is PASS; missing, repeated, modified or unexpected events fail. Lost focus, unavailable tools/device or unknown/ambiguous UI is BLOCKED, not success. It checks the native foreground window before dispatch and polls focus while the tap command is in flight; a focus change invalidates the run. A touch already dispatched cannot be undone, so keep both screens stable and do not use other controls during the check. It closes its own window, captures only key categories (no typed text), and stores the report locally; no chat is opened or switched. Do not bypass a blocked precondition with guessed screen coordinates.
+
+The JSON records UTC, operator-declared artifact source SHA, supplied/installed APK digest, optional receiver digest, OS/model versions, event sequence and result. Compare the artifact digest with CI before using the receipt as release evidence. This demonstrates Windows keyboard delivery under controlled input, not authenticated proof of BLE or device origin (these are focused Tk events, not Windows Raw Input), the actual host's prediction behavior, or any other Codex command. Afterward, manually confirm native prediction adoption does not submit in a harmless test chat, and retain that separate observation with the same build evidence. Do not report Codex acceptance from a local Tab test. A Linux runner or synthetic self-test alone cannot validate actual Windows keyboard delivery.
+
 ## Beta release (separate decision)
 
 1. Merge reviewed work after the applicable automated tests pass. Specify unverified physical behavior. Do not treat a merge as a release.

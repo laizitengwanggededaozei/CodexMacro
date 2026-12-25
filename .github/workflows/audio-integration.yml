@@ -15,6 +15,15 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      - name: Offline focused Tab verification checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 tools/verify-device.py self-test
+          rc=0
+          python3 tools/verify-device.py doctor --commit "$GITHUB_SHA" || rc=$?
+          test "$rc" -eq 2
+          echo "Focused Tab offline checks passed; real Windows/Android and Codex behavior NOT TESTED." >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
