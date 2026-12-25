@@ -93,12 +93,12 @@ for file in controller-portrait.png controller-portrait.txt; do
         adb exec-out run-as "$pkg" cat "files/$file" > "$out/$file"
     fi
 done
-run_suite PredictionTabTest '2 tests' || failed=1
+run_suite PredictionTabTest '3 tests' || failed=1
 run_suite ControllerPresentationTest '2 tests' || failed=1
 # The same app/test APK is exercised in the real tall, landscape, compact and larger-font viewports.
 run_controller_viewport() {
     local viewport=$1
-    run_suite ControllerGestureTest '1 test' "$viewport" || failed=1
+    run_suite ControllerGestureTest '2 tests' "$viewport" || failed=1
     for file in "controller-$viewport.txt" "controller-$viewport-native.png" "controller-$viewport-custom.png" "controller-$viewport-cross.png"; do
         if adb shell run-as "$pkg" test -s "files/$file"; then
             adb exec-out run-as "$pkg" cat "files/$file" > "$out/$file"
