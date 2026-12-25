@@ -42,7 +42,6 @@ import com.patchself.codexmacro.audio.MicLinkHandshake
 import com.patchself.codexmacro.MainActivity
 import com.patchself.codexmacro.R
 import com.patchself.codexmacro.audio.MicPackets
-import com.patchself.codexmacro.protocol.CodexFrameDecoder
 import com.patchself.codexmacro.protocol.CodexProtocol
 import com.patchself.codexmacro.protocol.CodexRpcEngine
 import com.patchself.codexmacro.protocol.ControllerPhase
@@ -66,10 +65,8 @@ import kotlin.math.roundToInt
 class CodexMicroService : Service(), MicTransport {
     private val binder = LocalBinder()
     private val handler = Handler(Looper.getMainLooper())
-    private val decoder = CodexFrameDecoder()
     private val pendingReports = ArrayDeque<ByteArray>()
     private val pendingServices = ArrayDeque<BluetoothGattService>()
-    private val preparedOutput = ByteArrayOutputStream()
     private val _state = MutableStateFlow(ControllerState())
     private val _settings = MutableStateFlow(ControllerSettings())
 
@@ -989,10 +986,12 @@ class CodexMicroService : Service(), MicTransport {
         replies.forEach(::enqueueControlJson)
     }
 
-    private fun clearPendingNativeReports() {
+    private fun clearPendingNativeReports(preserveInput: Boolean = false) {
         nativeReportGeneration++
-        decoder.reset()
-        preparedOutput.reset()
+        if (!preserveInput) connectedDevice?.let { hostAdmission.candidate(it.address) }?.apply {
+            decoder.reset()
+            prepared.reset()
+        }
         pendingReports.clear()
         pendingJoystickJson = null
         sendingReports = false
@@ -1032,9 +1031,9 @@ class CodexMicroService : Service(), MicTransport {
         micSubscribed = device.bondState == BluetoothDevice.BOND_BONDED &&
             preferences.getBoolean("audio_cccd_" + device.address, false)
         micLink.subscription(micSubscribed)
-        preparedOutput.reset()
-        decoder.reset()
-        clearPendingNativeReports()
+        // The authenticated peer may already have an unfinished RPC or prepared
+        // ATT write before subscribing. Keep its exact decoder/buffer on promotion.
+        clearPendingNativeReports(preserveInput = true)
         stopAdvertising()
         if (controllerStarted) updateHostPhase() else {
             setPhase(ControllerPhase.STOPPED, device.name ?: getString(R.string.default_host_name),
@@ -1048,8 +1047,6 @@ class CodexMicroService : Service(), MicTransport {
         connectedDevice = null
         resetMicLink()
         resetNotifications()
-        preparedOutput.reset()
-        decoder.reset()
         clearPendingNativeReports()
         if (controllerStarted) {
             setPhase(
@@ -1087,9 +1084,7 @@ class CodexMicroService : Service(), MicTransport {
     }
 
     private fun preparedFor(device: BluetoothDevice): ByteArrayOutputStream? =
-        if (nativeLink.isCurrent(device.address)) preparedOutput
-        else if (pairingAuthorized(device)) hostAdmission.candidate(device.address)?.prepared
-        else null
+        hostAdmission.outputPeer(device.address, pairingAuthorized(device))?.prepared
 
     private fun handleOutputWrite(
         device: BluetoothDevice,
@@ -1122,10 +1117,7 @@ class CodexMicroService : Service(), MicTransport {
     }
 
     private fun processOutputReport(device: BluetoothDevice, value: ByteArray) {
-        val peerDecoder = if (nativeLink.isCurrent(device.address)) decoder
-            else if (pairingAuthorized(device)) hostAdmission.candidate(device.address)?.decoder
-            else null
-        if (peerDecoder == null) return
+        val peerDecoder = hostAdmission.outputPeer(device.address, pairingAuthorized(device))?.decoder ?: return
         logBluetoothReceive(value)
         when (val result = peerDecoder.consume(value)) {
             is DecodeResult.Complete -> {
@@ -1416,8 +1408,6 @@ class CodexMicroService : Service(), MicTransport {
         pendingReports.clear()
         pendingJoystickJson = null
         pendingServices.clear()
-        preparedOutput.reset()
-        decoder.reset()
         sendingReports = false
     }
 

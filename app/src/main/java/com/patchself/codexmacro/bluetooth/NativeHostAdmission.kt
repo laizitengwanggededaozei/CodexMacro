@@ -32,6 +32,10 @@ internal class NativeHostAdmission(private val link: NativeControlLink) {
 
     fun candidate(address: String): Peer? = if (!link.hasHost || link.isCurrent(address)) peers[address] else null
 
+    /** Same per-peer decoder and prepared buffer before and after admission. */
+    fun outputPeer(address: String, authorized: Boolean): Peer? =
+        if (link.isCurrent(address) || authorized) candidate(address) else null
+
     /** The caller has already passed Android's encrypted permissions for this HID CCCD. */
     fun hidSubscription(address: String, report: NativeControlLink.Report, enabled: Boolean, authorized: Boolean): Boolean {
         val peer = candidate(address) ?: return false

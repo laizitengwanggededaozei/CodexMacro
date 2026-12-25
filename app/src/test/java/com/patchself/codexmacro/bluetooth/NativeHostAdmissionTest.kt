@@ -85,6 +85,33 @@ class NativeHostAdmissionTest {
         assertTrue(link.nativeReady)
     }
 
+    @Test fun partialRpcAndPreparedAttWriteSurviveHidAdmissionOnSamePeer() {
+        val link = NativeControlLink()
+        val peers = NativeHostAdmission(link)
+        peers.connected("pc", bonded = false, storedBits = 0)
+        val before = peers.outputPeer("pc", authorized = true)!!
+        val longRpc = "{\"method\":\"sys.version\",\"id\":1,\"padding\":\"" + "x".repeat(100) + "\"}"
+        val fragments = CodexProtocol.frame(longRpc)
+        assertTrue(fragments.size > 1)
+        assertEquals(DecodeResult.Incomplete, before.decoder.consume(fragments.first()))
+        val preparedFrame = CodexProtocol.frame("""{"method":"device.status","id":2}""").single()
+        val split = preparedFrame.size / 2
+        before.prepared.write(preparedFrame.copyOfRange(0, split))
+        assertTrue(peers.hidSubscription("pc", Report.Vendor, true, authorized = true))
+        val after = peers.outputPeer("pc", authorized = true)!!
+        assertSame(before, after)
+        var result: DecodeResult = DecodeResult.Incomplete
+        for (fragment in fragments.drop(1)) result = after.decoder.consume(fragment)
+        assertTrue(result is DecodeResult.Complete)
+        after.prepared.write(preparedFrame.copyOfRange(split, preparedFrame.size))
+        val execute = after.prepared.toByteArray()
+        after.prepared.reset()
+        assertArrayEquals(preparedFrame, execute)
+        assertTrue(after.decoder.consume(execute) is DecodeResult.Complete)
+        assertTrue(peers.disconnected("pc"))
+        assertNull(peers.outputPeer("pc", authorized = true))
+    }
+
     @Test fun candidateBuffersAreIsolatedAndRevocationClearsPriorProof() {
         val link = NativeControlLink()
         val peers = NativeHostAdmission(link)
