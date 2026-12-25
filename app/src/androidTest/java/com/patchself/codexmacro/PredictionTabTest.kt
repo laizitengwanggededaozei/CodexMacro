@@ -1,6 +1,9 @@
 package com.patchself.codexmacro
 
 import android.graphics.Bitmap
+import android.content.pm.ActivityInfo
+import android.content.res.Configuration
+import androidx.activity.ComponentActivity
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -14,6 +17,7 @@ import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performTouchInput
@@ -218,10 +222,16 @@ class PredictionTabTest {
 
 /** Executed on the rotated disposable emulator, not an artificially cramped preview. */
 class PredictionTabLandscapeTest {
-    @get:Rule val composeRule = createComposeRule()
+    @get:Rule val composeRule = createAndroidComposeRule<ComponentActivity>()
 
     @Test
     fun originalLandscapeBoardAndCustomLayersKeepTheirNativeControls() {
+        composeRule.activityRule.scenario.onActivity {
+            it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+        }
+        composeRule.waitUntil(timeoutMillis = 10_000L) {
+            composeRule.activity.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        }
         val settings = mutableStateOf(ControllerSettings())
         val keyboardEvents = mutableListOf<Boolean>()
         val nativeEvents = mutableListOf<Triple<String, Int, Int?>>()
@@ -240,6 +250,10 @@ class PredictionTabLandscapeTest {
                     onJoystick = { _, _ -> }, onCycleLayer = {},
                 )
             }
+        }
+        composeRule.waitUntil(timeoutMillis = 10_000L) {
+            val actual = composeRule.onRoot().fetchSemanticsNode().boundsInRoot
+            actual.width > actual.height
         }
         val root = composeRule.onRoot()
         val bounds = root.fetchSemanticsNode().boundsInRoot

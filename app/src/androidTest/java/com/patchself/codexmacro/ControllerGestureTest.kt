@@ -1,6 +1,9 @@
 package com.patchself.codexmacro
 
 import android.graphics.Bitmap
+import android.content.pm.ActivityInfo
+import android.content.res.Configuration
+import androidx.activity.ComponentActivity
 import android.view.KeyEvent
 import android.view.Window
 import java.lang.reflect.Proxy
@@ -15,7 +18,7 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onAllNodesWithText
@@ -45,7 +48,7 @@ import org.junit.Test
 
 /** Same production entry point and same installed APK at each real emulator viewport. */
 class ControllerGestureTest {
-    @get:Rule val composeRule = createComposeRule()
+    @get:Rule val composeRule = createAndroidComposeRule<ComponentActivity>()
 
     @Test
     fun windowEscapeDelegatesOrdinaryKeysAndConsumesOnlyCrossClose() {
@@ -87,6 +90,17 @@ class ControllerGestureTest {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
         val viewport = InstrumentationRegistry.getArguments().getString("viewport") ?: "default"
+        if (viewport == "landscape") {
+            // A fresh test Activity can launch before the emulator's locked
+            // rotation settles (the earlier landscape suite may have exited).
+            // Set the test Activity orientation before composing its content.
+            composeRule.activityRule.scenario.onActivity {
+                it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+            }
+            composeRule.waitUntil(timeoutMillis = 10_000L) {
+                composeRule.activity.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+            }
+        }
         val keys = listOf(KeyboardKey.A, KeyboardKey.B, KeyboardKey.D, KeyboardKey.E, KeyboardKey.F)
         val settings = mutableStateOf(ControllerSettings(customLayers = keys.map { key ->
             CustomKeyBinding.defaultLayout.mapIndexed { index, binding ->
@@ -138,11 +152,19 @@ class ControllerGestureTest {
                 check(composeRule.onRoot().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it))
             }
         }
+        if (viewport == "landscape") {
+            // Still demand a real wide Android window, never a preview or scaled
+            // fallback. This waits only for the actual root layout to settle.
+            composeRule.waitUntil(timeoutMillis = 10_000L) {
+                val actual = composeRule.onRoot().fetchSemanticsNode().boundsInRoot
+                actual.width > actual.height
+            }
+        }
         val root = composeRule.onRoot().fetchSemanticsNode().boundsInRoot
         val density = context.resources.displayMetrics.density
         when (viewport) {
             "tall" -> assertTrue(root.height > root.width)
-            "landscape" -> assertTrue(root.width > root.height)
+            "landscape" -> assertTrue("Expected actual landscape window, got $root", root.width > root.height)
             "compact" -> assertTrue("Expected actual compact display $root / $density",
                 root.width / density <= 330 && root.height / density <= 500)
             "compact-font" -> assertTrue("Expected short narrow display with larger text",

@@ -132,6 +132,8 @@ adb shell wm density reset
 # Exercise the original landscape board in a real wide emulator viewport.
 adb shell wm user-rotation lock 1
 run_suite PredictionTabLandscapeTest '1 test' || failed=1
+# Reassert for the fresh Activity; each landscape test also waits for its actual root.
+adb shell wm user-rotation lock 1
 run_controller_viewport landscape
 if adb shell run-as "$pkg" test -s files/controller-landscape-virtual.png; then
     adb exec-out run-as "$pkg" cat files/controller-landscape-virtual.png > "$out/controller-landscape-virtual.png"
