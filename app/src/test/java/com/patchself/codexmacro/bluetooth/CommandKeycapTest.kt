@@ -5,6 +5,7 @@ import com.patchself.codexmacro.bluetooth.CustomKeyBinding
 import com.patchself.codexmacro.bluetooth.KeyboardKey
 import com.patchself.codexmacro.bluetooth.KeyboardModifier
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertArrayEquals
 import org.junit.Test
 
 class CommandKeycapTest {
@@ -44,6 +45,17 @@ class CommandKeycapTest {
         layers[4][11] = CustomKeyBinding(keycap = CommandKeycap.Yeet, key = KeyboardKey.F12)
 
         assertEquals(layers, CustomKeyBinding.decodeLayers(CustomKeyBinding.encodeLayers(layers)))
+    }
+
+    @Test
+    fun unmodifiedTabRoundTripsAndEmitsOnlyTabPressAndRelease() {
+        val layers = CustomKeyBinding.defaultLayers.map { it.toMutableList() }
+        layers[0][0] = CustomKeyBinding(key = KeyboardKey.Tab)
+        val restored = CustomKeyBinding.decodeLayers(CustomKeyBinding.encodeLayers(layers))[0][0]
+
+        assertEquals("Tab", restored.shortcutLabel)
+        assertArrayEquals(byteArrayOf(0, 0, 0x2B, 0, 0, 0, 0, 0), restored.inputReport(pressed = true))
+        assertArrayEquals(ByteArray(8), restored.inputReport(pressed = false))
     }
 
     @Test
