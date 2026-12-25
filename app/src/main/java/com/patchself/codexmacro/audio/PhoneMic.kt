@@ -14,6 +14,13 @@ import android.os.SystemClock
 import android.util.Log
 import androidx.core.content.ContextCompat
 import com.patchself.codexmacro.protocol.ControllerState
+import com.patchself.codexmacro.audio.asr.LocalRecognitionLease
+import com.patchself.codexmacro.audio.asr.VoiceBackend
+import com.patchself.codexmacro.audio.asr.XasrTransport
+import com.patchself.codexmacro.audio.asr.XasrWarmModel
+import com.patchself.codexmacro.bluetooth.XasrTextLink
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import kotlinx.coroutines.flow.StateFlow
 import java.security.SecureRandom
 import java.util.concurrent.CountDownLatch
@@ -44,6 +51,12 @@ class PhoneMic internal constructor(private val context: Context, private val st
         get() = preferences.getBoolean("enabled", true)
         set(value) { preferences.edit().putBoolean("enabled", value).apply() }
 
+    internal var voiceBackend: VoiceBackend
+        get() = VoiceBackend.restore(preferences.getString("voice_backend", null))
+        set(value) { preferences.edit().putString("voice_backend", value.name).apply() }
+
+    private data class Local(val transport: XasrTransport, val lease: LocalRecognitionLease)
+
     private companion object {
         // Across Activity recreation, one live capture/cleanup owner. A stuck
         // driver must fail closed instead of overlapping a new AudioRecord or
@@ -51,7 +64,8 @@ class PhoneMic internal constructor(private val context: Context, private val st
         val captureOwner = AtomicReference<Session?>()
     }
 
-    private class Session(val service: MicTransport, val key: (Int) -> Unit, val limit: Int, val epoch: Int) {
+    private class Session(val service: MicTransport, val key: (Int) -> Unit, val limit: Int, val epoch: Int,
+        val local: Local? = null) {
         val id = SecureRandom().nextInt()
         val pressTime = SystemClock.elapsedRealtime()
         fun stamp(stage: String) { Log.i("PhoneMic", "ptt=$id stage=$stage elapsedMs=${SystemClock.elapsedRealtime() - pressTime}") }
@@ -60,6 +74,7 @@ class PhoneMic internal constructor(private val context: Context, private val st
         @Volatile var cancelled = false
         @Volatile var failed = false
         @Volatile var failureStatus = "error"
+        @Volatile var explicitLocalCancel = false
         @Volatile var recorder: AudioRecord? = null
         private val recorderStopped = AtomicBoolean(false)
         // AudioRecord is stopped only by the background capture/record worker.
@@ -82,25 +97,44 @@ class PhoneMic internal constructor(private val context: Context, private val st
     }
     private var active: Session? = null
     val isBusy: Boolean get() = active != null || captureOwner.get() != null
-    fun press(service: MicTransport, key: (Int) -> Unit): Boolean {
-        if (active != null) return false
-        if (captureOwner.get() != null) { status("error"); return false }
-        if (!service.state.value.readiness.nativeControlReady || service.micPayloadLimit < MicPackets.MIN_LINK_PAYLOAD || service.micEpoch <= 0) { status("pair"); return false }
-        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            status("permission"); return false
-        }
-        val s = Session(service, key, service.micPayloadLimit, service.micEpoch)
-        if (!captureOwner.compareAndSet(null, s)) { status("error"); return false }
+    fun press(service: MicTransport, key: (Int) -> Unit): Boolean = pressInternal(service, key, null)
+
+    /** Same capture owner and route as the native mic; there is no second AudioRecord. */
+    internal fun pressLocal(service: MicTransport, transport: XasrTransport,
+        lease: LocalRecognitionLease? = XasrWarmModel.acquire()): Boolean {
+        if (lease == null) { status("asr_setup"); return false }
+        return pressInternal(service, {}, Local(transport, lease))
+    }
+
+    private fun pressInternal(service: MicTransport, key: (Int) -> Unit, local: Local?): Boolean {
+        fun reject(reason: String): Boolean { local?.lease?.close(); status(reason); return false }
+        if (active != null) { local?.lease?.close(); return false }
+        if (captureOwner.get() != null) return reject("error")
+        if (!service.state.value.readiness.nativeControlReady || service.micEpoch <= 0 ||
+            (local == null && service.micPayloadLimit < MicPackets.MIN_LINK_PAYLOAD) ||
+            (local != null && !local.transport.available.value))
+            return reject(if (local == null) "pair" else "asr_pair")
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
+            return reject("permission")
+        val s = Session(service, key, service.micPayloadLimit, service.micEpoch, local)
+        if (!captureOwner.compareAndSet(null, s)) return reject("error")
         active = s
         s.stamp("press")
-        service.micAckListener = { value ->
-            if (value.size == 5 && MicPackets.session(value) == s.id) s.acknowledgements.offer(value[0].toInt())
-        }
-        service.micFailureListener = {
-            s.failed = true
-            s.cancelled = true
-            s.held = false
-            releaseNative(s)
+        if (local == null) {
+            service.micAckListener = { value ->
+                if (value.size == 5 && MicPackets.session(value) == s.id) s.acknowledgements.offer(value[0].toInt())
+            }
+            service.micFailureListener = {
+                s.failed = true
+                s.cancelled = true
+                s.held = false
+                releaseNative(s)
+            }
+        } else if (!local.transport.begin()) {
+            local.lease.close()
+            s.resourcesFinished()
+            finishMain(s, "asr_pair")
+            return false
         }
         status("connecting")
         s.captureDeadline = Runnable {
@@ -116,6 +150,8 @@ class PhoneMic internal constructor(private val context: Context, private val st
         try { Thread({ run(s) }, "ble-microphone").start() }
         catch (_: Exception) {
             s.failed = true
+            local?.transport?.abort()
+            local?.lease?.close()
             s.resourcesFinished()
             finishMain(s, "error")
             return false
@@ -142,20 +178,43 @@ class PhoneMic internal constructor(private val context: Context, private val st
         s.drainDeadline = Runnable {
             if (active === s) {
                 s.failed = true
+                if (s.local != null) s.failureStatus = "asr_unconfirmed"
                 cancel()
-                status("error") // A watchdog timeout is not a completed drain.
+                status(s.failureStatus) // A watchdog timeout is not a completed drain.
             }
         }
-        main.postDelayed(s.drainDeadline!!, 4000)
+        main.postDelayed(s.drainDeadline!!, if (s.local == null) 4000 else 11000)
     }
 
-    fun cancel() {
+    fun cancel(removeOwnedText: Boolean = false) {
         val s = active ?: return
         s.captureDeadline?.let(main::removeCallbacks)
         s.held = false
         s.cancelled = true
-        runCatching { s.service.clearMicQueue() }.onFailure { s.failed = true }
-        releaseNative(s)
+        if (s.local == null) {
+            runCatching { s.service.clearMicQueue() }.onFailure { s.failed = true }
+            releaseNative(s)
+        } else if (removeOwnedText) {
+            s.explicitLocalCancel = true
+            s.local.transport.cancel()
+            status("draining")
+            if (s.drainDeadline == null) {
+                s.drainDeadline = Runnable {
+                    if (active === s) {
+                        if (s.local.transport.state.value != XasrTextLink.State.Cancelled) s.local.transport.abort()
+                        s.failed = true
+                        s.failureStatus = if (s.local.transport.state.value == XasrTextLink.State.Cancelled)
+                            "error" else "asr_unconfirmed"
+                        // Keep the process-wide resource lease until the actual reader/JNI cleanup returns.
+                        finishMain(s, s.failureStatus)
+                    }
+                }
+                main.postDelayed(s.drainDeadline!!, 6500L)
+            }
+        } else {
+            s.explicitLocalCancel = false
+            s.local.transport.abort()
+        }
     }
 
     private fun releaseNative(s: Session) {
@@ -173,12 +232,16 @@ class PhoneMic internal constructor(private val context: Context, private val st
         s.drainDeadline?.let(main::removeCallbacks)
         s.cleanupDeadline?.let(main::removeCallbacks)
         releaseNative(s)
-        s.service.micAckListener = null
-        s.service.micFailureListener = null
+        if (s.local == null) {
+            s.service.micAckListener = null
+            s.service.micFailureListener = null
+        }
         active = null
         s.mainFinished()
         s.stamp("finished")
-        status(if (s.failed) s.failureStatus else if (s.cancelled) "idle" else result)
+        status(if (s.failed) s.failureStatus
+            else if (s.local != null && result in setOf("asr_unconfirmed", "asr_blocked")) result
+            else if (s.cancelled) "idle" else result)
     }
 
     private fun enqueue(s: Session, packet: ByteArray, allowCancelled: Boolean = false, whileHeld: Boolean = false): Boolean {
@@ -219,6 +282,65 @@ class PhoneMic internal constructor(private val context: Context, private val st
             if (result == MicPackets.CANCEL) return false
         }
         return false
+    }
+
+    private fun localCurrent(local: Local): Boolean = local.transport.available.value &&
+        local.transport.state.value in setOf(XasrTextLink.State.Connecting, XasrTextLink.State.Recording, XasrTextLink.State.Finishing)
+
+    private fun awaitLocalTerminal(s: Session, expected: XasrTextLink.State, timeoutMs: Long): Boolean {
+        val local = requireNotNull(s.local)
+        val deadline = SystemClock.elapsedRealtime() + timeoutMs
+        while (SystemClock.elapsedRealtime() < deadline) {
+            val stage = local.transport.state.value
+            if (stage == expected) return true
+            if (stage in setOf(XasrTextLink.State.Blocked, XasrTextLink.State.Unconfirmed,
+                    XasrTextLink.State.Idle, XasrTextLink.State.Finished, XasrTextLink.State.Cancelled))
+                return false
+            if (!local.transport.available.value || (s.cancelled && expected != XasrTextLink.State.Cancelled)) return false
+            Thread.sleep(20)
+        }
+        return false
+    }
+
+    private fun runLocal(s: Session, prebuffer: PcmPrebuffer, permissionGranted: () -> Boolean): Boolean {
+        val local = requireNotNull(s.local)
+        fun deliver(text: String, final: Boolean) {
+            check(!s.cancelled && localCurrent(local))
+            val deadline = SystemClock.elapsedRealtime() + 700L
+            val admitted = MicAdmission(deadline, SystemClock::elapsedRealtime)
+            val applied = AtomicBoolean(false)
+            val latch = CountDownLatch(1)
+            val callback = Runnable {
+                try {
+                    if (active === s && !s.cancelled && localCurrent(local) && permissionGranted())
+                        applied.set(admitted.run { local.transport.offer(text, final) })
+                } finally { latch.countDown() }
+            }
+            main.post(callback)
+            val remaining = deadline - SystemClock.elapsedRealtime()
+            if (remaining <= 0 || !latch.await(remaining, TimeUnit.MILLISECONDS)) {
+                admitted.cancel()
+                main.removeCallbacks(callback)
+                error("Local recognition result delivery expired")
+            }
+            check(applied.get()) { "Local recognition target unavailable" }
+        }
+        local.lease.newSession(::deliver).use { decoder ->
+            while (!s.cancelled && localCurrent(local)) {
+                prebuffer.throwFailure()
+                check(permissionGranted()) { "Microphone permission revoked" }
+                val pcm = prebuffer.poll()
+                if (pcm != null) {
+                    val samples = ShortArray(pcm.size / 2)
+                    ByteBuffer.wrap(pcm).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(samples)
+                    decoder.acceptPcm16(samples, samples.size, 48000)
+                } else if (prebuffer.drained) break
+            }
+            prebuffer.throwFailure()
+            if (s.cancelled || !localCurrent(local) || !permissionGranted()) return false
+            decoder.finish()
+        }
+        return awaitLocalTerminal(s, XasrTextLink.State.Finished, 10_000)
     }
 
     private fun run(s: Session) {
@@ -299,8 +421,9 @@ class PhoneMic internal constructor(private val context: Context, private val st
                 return false
             }
             fun permissionGranted() = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-            fun canCapture() = s.held && !s.cancelled &&
-                s.service.state.value.readiness.nativeControlReady && s.service.micEpoch == s.epoch
+            fun linkCurrent() = s.service.state.value.readiness.nativeControlReady && s.service.micEpoch == s.epoch &&
+                (s.local == null || localCurrent(s.local))
+            fun canCapture() = s.held && !s.cancelled && linkCurrent()
             // Pull PCM continuously from the first verified sample. AudioRecord's
             // small hardware buffer cannot retain speech during a slow START ACK.
             reader = Thread({
@@ -325,7 +448,7 @@ class PhoneMic internal constructor(private val context: Context, private val st
                             if (first) { first = false; s.stamp("first_pcm") }
                             count += n
                         }
-                        if (s.cancelled || !s.service.state.value.readiness.nativeControlReady || s.service.micEpoch != s.epoch) break
+                        if (s.cancelled || !linkCurrent()) break
                         if (count > 0) {
                             if (count < frame.size) frame.fill(0, count)
                             if (!prebuffer.offer(frame)) break
@@ -354,6 +477,18 @@ class PhoneMic internal constructor(private val context: Context, private val st
                     s.stopRecorder()
                 }
             }, "ble-microphone-reader").apply { start() }
+
+            if (s.local != null) {
+                // Start inference on the already warm model immediately. Until the PC's Ready
+                // receipt, the text link only coalesces partials; the common PCM reader never
+                // waits for PC readiness or opens another recorder.
+                main.post { if (active === s && s.held && !s.cancelled)
+                    status(if (input == null) "recording" else "headset_recording") }
+                complete = runLocal(s, prebuffer, permissionGranted = ::permissionGranted)
+                if (!complete && !s.cancelled) result = if (s.local.transport.state.value == XasrTextLink.State.Blocked)
+                    "asr_blocked" else "asr_unconfirmed"
+                return
+            }
 
             codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_OPUS)
             val encoder = codec!!
@@ -514,19 +649,36 @@ class PhoneMic internal constructor(private val context: Context, private val st
                 Log.w("PhoneMic", "Headset routing failed: ${e.message}")
             }
         } catch (e: Exception) {
-            if (!s.cancelled || s.failed) { result = "error"; Log.w("PhoneMic", "BLE audio failed: ${e.javaClass.simpleName}: ${e.message}") }
+            if (!s.cancelled || s.failed) {
+                result = when {
+                    s.local == null -> "error"
+                    s.local.transport.state.value == XasrTextLink.State.Blocked -> "asr_blocked"
+                    else -> "asr_unconfirmed"
+                }
+                Log.w("PhoneMic", "Microphone failed: " + e.javaClass.simpleName)
+            }
         } finally {
             val readerStopped = stopReader()
             prebuffer.finish()
             prebuffer.discard()
             // Always release host dictation before a stuck Android provider can
             // block resource cleanup. CANCEL remains the existing protocol.
+            if (s.local != null) {
+                // Explicit cancel is honored only by a matching receiver receipt.
+                // Ordinary lifecycle failures preserve any already-applied text.
+                if (!complete && !s.explicitLocalCancel) main.post { if (active === s) s.local.transport.abort() }
+                if (s.explicitLocalCancel && !awaitLocalTerminal(s, XasrTextLink.State.Cancelled, 5500))
+                    result = "asr_unconfirmed"
+                s.local.lease.close()
+            }
             val cleared = CountDownLatch(1)
             main.post {
                 try {
                     if (active === s) {
-                        if (!complete) runCatching { s.service.clearMicQueue() }.onFailure { s.failed = true }
-                        releaseNative(s)
+                        if (s.local == null) {
+                            if (!complete) runCatching { s.service.clearMicQueue() }.onFailure { s.failed = true }
+                            releaseNative(s)
+                        }
                     }
                 } finally { cleared.countDown() }
             }

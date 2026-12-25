@@ -306,7 +306,7 @@ internal fun MicroBoard(
                                                 onClick = onEditSlot?.let { edit -> { edit(index) } } ?: if (index == 4) onMicToggle else null,
                                                 mic = if (index == 4 && onEditSlot == null) mic else null,
                                                 micDetail = if (index == 4 && onEditSlot == null) mic.detail(state) else null,
-                                                receiverLinked = state.readiness.receiverLinked,
+                                                receiverLinked = if (index == 4 && mic.localMode) mic.localReady else state.readiness.receiverLinked,
                                                 onKey = onKey,
                                             )
                                         } else {

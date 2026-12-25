@@ -134,7 +134,13 @@ data class CustomKeyBinding(
     }
 }
 
-/** Windows desktop's user-confirmed Open your Dot shortcut. Not a native Codex action. */
+/** Keep dormant until the desktop shortcut opens the intended Dot directly.
+ * Real Windows reproduction: left/right Ctrl + main period opened Dot while
+ * Help > Keyboard Shortcuts was open, but failed after closing the dialog and
+ * returning to an ordinary workspace conversation. Re-enable only after the
+ * physical shortcut and the phone key both pass in that normal context. */
+internal const val windowsDotShortcutSupported = false
+/** Dormant candidate binding, not a native Codex action. */
 internal val windowsDotShortcut = CustomKeyBinding(key = KeyboardKey.Period, modifiers = KeyboardModifier.Control.mask)
 
 enum class KeyboardModifier(val mask: Int, val label: String) {

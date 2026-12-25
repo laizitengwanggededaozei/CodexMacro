@@ -6,10 +6,12 @@ namespace CodexMacro.Receiver;
 
 /// Same HELLO/ACK/COMMIT encoding as Android, with a fresh process/session identity.
 /// A successful ATT write alone is not audio readiness. One writer serializes GATT operations.
-internal sealed class AudioHandshake(int epoch, int payload)
+internal sealed class AudioHandshake(int epoch, int payload, bool nativeAudio = true)
 {
     private int sequence;
     internal int Epoch => epoch;
+    internal bool NativeAudio => nativeAudio;
+    internal const ushort TextOnlyFlag = 0x8000;
     internal static int NewEpoch() => RandomNumberGenerator.GetInt32(1, int.MaxValue);
     internal async Task NegotiateAsync(ChannelReader<byte[]> acknowledgements, Func<byte[], CancellationToken, Task> write,
         TimeSpan timeout, CancellationToken stop)
@@ -22,7 +24,7 @@ internal sealed class AudioHandshake(int epoch, int payload)
         var hello = new byte[11];
         BinaryPrimitives.WriteInt32LittleEndian(hello.AsSpan(1), epoch);
         BinaryPrimitives.WriteInt32LittleEndian(hello.AsSpan(5), probe);
-        BinaryPrimitives.WriteUInt16LittleEndian(hello.AsSpan(9), (ushort)payload);
+        // Legacy Android rejects a payload above 512, thus a text-only\n        // HELLO cannot commit a misleading native-audio lease on old clients.\n        BinaryPrimitives.WriteUInt16LittleEndian(hello.AsSpan(9), (ushort)(payload | (nativeAudio ? 0 : TextOnlyFlag)));
         // One retry of the same probe tolerates a dropped ACK; stale replies never advance a new probe.
         for (var attempt = 0; attempt < 2; attempt++) {
             token.ThrowIfCancellationRequested();

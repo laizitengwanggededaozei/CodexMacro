@@ -237,9 +237,9 @@ class ControllerGestureTest {
             assertEquals(1, clearActions)
             assertTrue(keyboard.isEmpty() && native.isEmpty())
         }
-        composeRule.onNodeWithContentDescription(dotLabel).performTouchInput { click() }
+        composeRule.onNodeWithContentDescription(dotLabel).assertIsNotEnabled().performTouchInput { click() }
         composeRule.runOnIdle {
-            assertEquals(1, dotActions)
+            assertEquals(0, dotActions)
             assertTrue(keyboard.isEmpty() && native.isEmpty() && pulses.isEmpty())
         }
         listOf(row1, row2, row3, row4).forEach { row ->

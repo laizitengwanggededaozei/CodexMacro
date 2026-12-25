@@ -56,16 +56,19 @@ internal sealed class ComposerClearSession<T>(int epoch, Func<T?> capture, Func<
 internal sealed class ComposerClearWorker : IDisposable
 {
     private readonly record struct Work(byte[] Bytes, long Generation, long Deadline);
-    private readonly Channel<Work> queue = Channel.CreateBounded<Work>(new BoundedChannelOptions(4) {
+    private readonly Channel<Work> queue = Channel.CreateBounded<Work>(new BoundedChannelOptions(ComposerTextWire.MaxChunks) {
         SingleReader = true, SingleWriter = true, FullMode = BoundedChannelFullMode.Wait
     });
     private long generation;
     private int disposed;
+    private int highestTextBegin; // Single ATT reader owns ingress.
     private readonly Func<bool> connected;
+    private readonly int? textEpoch;
 
     internal ComposerClearWorker(IComposerClearSession composer, Func<byte[],Task> reply,
-        Func<bool> connected, Action completed) {
+        Func<bool> connected, Action completed, int? textEpoch = null) {
         this.connected = connected;
+        this.textEpoch = textEpoch;
         _ = Task.Run(async () => {
             long ownerGeneration = -1;
             try {
@@ -89,8 +92,18 @@ internal sealed class ComposerClearWorker : IDisposable
         });
     }
     internal void Enqueue(byte[] bytes) {
-        if (Volatile.Read(ref disposed) == 0 && connected())
-            queue.Writer.TryWrite(new Work(bytes, Volatile.Read(ref generation), Environment.TickCount64 + 1_500));
+        if (Volatile.Read(ref disposed) != 0 || !connected()) return;
+        if (textEpoch is int epoch && bytes.Length > 0 && bytes[0] == ComposerTextWire.PacketType) {
+            if (ComposerTextWire.ReadHeader(bytes, epoch) is not { } packet) return;
+            if (packet.Op == ComposerTextWire.Begin) {
+                if (!ComposerTextWire.ValidRequest(packet, bytes.Length, 120) ||
+                    packet.Session <= highestTextBegin) return;
+                highestTextBegin = packet.Session;
+                Cancel(); // Fresh explicit Begin revokes older queued work before any new capture.
+            } else if (packet.Session != highestTextBegin) return;
+        }
+        if (!queue.Writer.TryWrite(new Work(bytes, Volatile.Read(ref generation), Environment.TickCount64 + 1_500)))
+            Cancel(); // A complete text revision may span many packets; overflow invalidates, never drops a prefix silently.
     }
     internal void Cancel() => Interlocked.Increment(ref generation);
     public void Dispose() {

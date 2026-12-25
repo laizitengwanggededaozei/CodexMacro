@@ -5,13 +5,16 @@ import com.patchself.codexmacro.bluetooth.CustomKeyBinding
 import com.patchself.codexmacro.bluetooth.KeyboardKey
 import com.patchself.codexmacro.bluetooth.KeyboardModifier
 import com.patchself.codexmacro.bluetooth.windowsDotShortcut
+import com.patchself.codexmacro.bluetooth.windowsDotShortcutSupported
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertArrayEquals
 import org.junit.Test
 
 class CommandKeycapTest {
     @Test
     fun windowsDotShortcutIsCtrlPeriodAndNeutralOnly() {
+        assertFalse(windowsDotShortcutSupported) // Binding retained but not deliverable.
         assertArrayEquals(byteArrayOf(1, 0, 0x37, 0, 0, 0, 0, 0), windowsDotShortcut.inputReport(true))
         assertArrayEquals(ByteArray(8), windowsDotShortcut.inputReport(false))
     }

@@ -83,18 +83,18 @@ class PredictionTabTest {
             })
             assertTrue(nativeEvents.isEmpty())
         }
-        // Dot is independent of Tab, the vendor handshake, and the audio receiver.
+        // Dot stays visible but must not dispatch until the host shortcut is verified.
         val dot = composeRule.onNodeWithContentDescription(context.getString(R.string.keyboard_dot_label), substring = false)
-        dot.assertIsDisplayed().assertIsEnabled()
+        dot.assertIsDisplayed().assertIsNotEnabled()
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription,
-                context.getString(R.string.keyboard_dot_context)))
+                context.getString(R.string.keyboard_dot_host_unverified)))
         val clear = composeRule.onNodeWithContentDescription(context.getString(R.string.composer_clear_label))
         clear.assertIsNotEnabled().performTouchInput { click() } // old receiver, no capability
         composeRule.runOnIdle { assertEquals(0, clearActions) }
         dot.performTouchInput { click() }
         composeRule.runOnIdle {
             assertEquals(2, keyboardEvents.size) // no raw modifier shortcut
-            assertEquals(1, dotActions) // dedicated completion-driven service entry
+            assertEquals(0, dotActions) // no dedicated action or raw HID
             assertTrue(nativeEvents.isEmpty())
             state.value = state.value.copy(readiness = state.value.readiness.copy(keyboardReady = false))
         }
@@ -105,7 +105,7 @@ class PredictionTabTest {
         dot.assertIsNotEnabled().performTouchInput { click() }
         composeRule.runOnIdle {
             assertEquals(2, keyboardEvents.size)
-            assertEquals(1, dotActions)
+            assertEquals(0, dotActions)
             assertTrue(nativeEvents.isEmpty())
         }
     }

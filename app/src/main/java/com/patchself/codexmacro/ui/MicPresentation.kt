@@ -12,6 +12,9 @@ data class MicPresentation(
     val phase: MicPhase = MicPhase.Idle,
     val phoneInput: Boolean = true,
     val keyHeld: Boolean = false,
+    val localMode: Boolean = false,
+    val localReady: Boolean = false,
+    val localDetail: String? = null,
 ) {
     val recording: Boolean get() = phase == MicPhase.RecordingPhone || phase == MicPhase.RecordingHeadset
     val suppressHaptics: Boolean get() = keyHeld || phase in setOf(
@@ -20,7 +23,8 @@ data class MicPresentation(
     val error: Boolean get() = phase in setOf(MicPhase.Error, MicPhase.HeadsetError, MicPhase.Permission)
 
     @Composable
-    fun detail(state: ControllerState): String = stringResource(when (phase) {
+    fun detail(state: ControllerState): String = if (localMode && localDetail != null) localDetail
+    else stringResource(when (phase) {
         MicPhase.Connecting -> R.string.phone_mic_connecting
         MicPhase.RecordingPhone -> R.string.phone_mic_recording
         MicPhase.RecordingHeadset -> R.string.phone_mic_headset_recording

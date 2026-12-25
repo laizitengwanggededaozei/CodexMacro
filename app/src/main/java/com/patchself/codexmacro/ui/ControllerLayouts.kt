@@ -40,6 +40,7 @@ import com.patchself.codexmacro.R
 import com.patchself.codexmacro.bluetooth.ControllerSettings
 import com.patchself.codexmacro.bluetooth.CustomKeyBinding
 import com.patchself.codexmacro.bluetooth.KeyboardKey
+import com.patchself.codexmacro.bluetooth.windowsDotShortcutSupported
 import com.patchself.codexmacro.protocol.ComposerClearStatus
 import com.patchself.codexmacro.protocol.ControllerState
 import com.patchself.codexmacro.ui.components.ControllerStatus
@@ -214,11 +215,15 @@ private fun DotShortcutKey(
     modifier: Modifier,
     blocked: Boolean,
 ) {
-    val ready = !blocked && state.readiness.keyboardReady
+    val ready = windowsDotShortcutSupported && !blocked && state.readiness.keyboardReady
     AuxiliaryKey(
         label = "dot",
         description = stringResource(R.string.keyboard_dot_label),
-        context = stringResource(if (ready) R.string.keyboard_dot_context else R.string.keyboard_tab_unavailable),
+        context = stringResource(when {
+            !windowsDotShortcutSupported -> R.string.keyboard_dot_host_unverified
+            ready -> R.string.keyboard_dot_context
+            else -> R.string.keyboard_tab_unavailable
+        }),
         ready = ready,
         modifier = modifier,
     ) { callbacks.onOpenDot() }

@@ -24,6 +24,8 @@ internal sealed class ComposerTarget
     }
 
     internal bool IsEmpty => originalText.Length == 0;
+    // Kept in the receiver only; never serialized or logged.
+    internal string SnapshotText => originalText;
 
     internal static ComposerTarget? Capture()
     {
@@ -32,7 +34,11 @@ internal sealed class ComposerTarget
     }
 
     /// <summary>Only a current, unchanged observed target may be mutated once.</summary>
-    internal byte Clear(Func<bool> current, long deadline)
+    internal byte Clear(Func<bool> current, long deadline) =>
+        ReplaceExact(originalText, string.Empty, current, deadline);
+
+    /// <summary>Compare the observed draft and mutate at most once. UIA offers no atomic compare-and-set.</summary>
+    internal byte ReplaceExact(string expected, string replacement, Func<bool> current, long deadline)
     {
         bool attempted = false;
         try
@@ -40,22 +46,22 @@ internal sealed class ComposerTarget
             if (!StillCurrent(current, deadline)) return Blocked;
             var fresh = CaptureCore(identity);
             if (fresh is null || !identity.Matches(fresh.identity) ||
-                !string.Equals(originalText, fresh.originalText, StringComparison.Ordinal))
+                !string.Equals(expected, fresh.originalText, StringComparison.Ordinal))
                 return Blocked;
             if (!StillCurrent(current, deadline) || !MatchesFocusedWindow(identity) ||
                 !ReadPlain(fresh.edit, out var pattern, out var value) ||
-                !string.Equals(originalText, value, StringComparison.Ordinal))
+                !string.Equals(expected, value, StringComparison.Ordinal))
                 return Blocked;
             // CaptureCore proved the full path/scope. Immediately recheck that
             // the exact editing element and foreground window are still current.
             if (!MatchesFocusedWindow(identity, revalidatePath: true, revalidateScope: true) ||
                 !StillCurrent(current, deadline) || !ReadPlain(fresh.edit, out pattern, out value) ||
-                !string.Equals(originalText, value, StringComparison.Ordinal) ||
+                !string.Equals(expected, value, StringComparison.Ordinal) ||
                 !MatchesFocusedWindow(identity, revalidatePath: false) || !StillCurrent(current, deadline))
                 return Blocked;
-            if (value.Length == 0) return Cleared; // No mutation for already-empty text.
+            if (string.Equals(value, replacement, StringComparison.Ordinal)) return Cleared; // Read-only verification if unchanged.
             attempted = true;
-            pattern!.SetValue(string.Empty);
+            pattern!.SetValue(replacement);
             if (!StillCurrent(current, deadline)) return Unconfirmed;
             // A provider may publish the new value asynchronously. Allow a
             // short strictly read-only settle window, never a repeated SetValue.
@@ -67,8 +73,8 @@ internal sealed class ComposerTarget
                 var after = CaptureCore(identity);
                 if (after is not null)
                 {
-                    if (after.IsEmpty && StillCurrent(current, deadline)) return Cleared;
-                    if (!string.Equals(originalText, after.originalText, StringComparison.Ordinal)) return Unconfirmed;
+                    if (string.Equals(after.originalText, replacement, StringComparison.Ordinal) && StillCurrent(current, deadline)) return Cleared;
+                    if (!string.Equals(expected, after.originalText, StringComparison.Ordinal)) return Unconfirmed;
                 }
                 long remaining = verifyUntil - Environment.TickCount64;
                 if (remaining <= 0) break;

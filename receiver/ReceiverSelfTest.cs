@@ -23,6 +23,12 @@ internal static class ReceiverSelfTest
         CheckCablePackage();
         ComposerTargetSelfTest.Run();
         await CheckComposerProtocol();
+        ComposerTextSessionSelfTest.Run();
+        await CheckComposerTextRouting();
+        await CheckComposerTextWorkerTimeout();
+        await CheckComposerTextSupersession();
+        await CheckTextOnlyLeaseInterop();
+        await CheckTextOnlyReceiverRouting();
     }
 
     private static async Task CheckComposerProtocol() {
@@ -155,6 +161,248 @@ internal static class ReceiverSelfTest
             throw new Exception("Fresh action did not commit once");
         worker.Dispose();
         await done.Task.WaitAsync(deadline.Token);
+    }
+
+    private static async Task CheckComposerTextRouting() {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        const int epoch = 18;
+        string draft = "base ";
+        int mutations = 0;
+        var text = new ComposerTextSession<string>(epoch, 120, () => draft, s => s,
+            (_, expected, replacement, active, until) => {
+                if (!active() || Environment.TickCount64 >= until || draft != expected)
+                    return ComposerMutationResult.Blocked;
+                if (draft != replacement) { draft = replacement; mutations++; }
+                return ComposerMutationResult.Verified;
+            }, () => Environment.TickCount64);
+        var clear = new ComposerClearSession<string>(epoch, () => draft, string.IsNullOrEmpty,
+            (_, _, _) => throw new Exception("Unexpected clear mutation"), () => Environment.TickCount64);
+        var input = Channel.CreateUnbounded<byte[]>();
+        var audioReply = Channel.CreateUnbounded<byte>();
+        var textReply = Channel.CreateUnbounded<byte[]>();
+        var receiver = new BleReceiver(_ => {});
+        var sink = new SelfTestSink();
+        byte[] T(byte op, int serial, int revision = 0, byte[]? suffix = null) =>
+            ComposerTextWire.Packet(epoch, serial, revision, op, payload: suffix);
+        var running = receiver.ProcessAudio(input.Reader, () => true, () => sink,
+            packet => { audioReply.Writer.TryWrite(packet[0]); return Task.CompletedTask; }, deadline.Token, epoch,
+            new ComposerActionSession(epoch, clear, text),
+            packet => { textReply.Writer.TryWrite(packet); return Task.CompletedTask; });
+        try {
+            input.Writer.TryWrite(T(ComposerTextWire.Begin, 1));
+            if (ComposerTextSessionSelfTest.Reply(await textReply.Reader.ReadAsync(deadline.Token)) != ComposerTextWire.Ready)
+                throw new Exception("Text BEGIN did not reach shared worker");
+            input.Writer.TryWrite(T(ComposerTextWire.Update, 1, 1, System.Text.Encoding.UTF8.GetBytes("speech")));
+            if (ComposerTextSessionSelfTest.Reply(await textReply.Reader.ReadAsync(deadline.Token)) != ComposerTextWire.Applied ||
+                draft != "base speech" || mutations != 1)
+                throw new Exception("Text UPDATE did not reach shared worker exactly once");
+
+            var start = new byte[9]; start[0] = 1;
+            BinaryPrimitives.WriteInt32LittleEndian(start.AsSpan(1), 11);
+            BinaryPrimitives.WriteInt32LittleEndian(start.AsSpan(5), epoch);
+            input.Writer.TryWrite(start);
+            if (await audioReply.Reader.ReadAsync(deadline.Token) != 1) throw new Exception("Native START unavailable");
+            input.Writer.TryWrite(T(ComposerTextWire.Update, 1, 2, [65]));
+            var end = new byte[9]; end[0] = 3;
+            BinaryPrimitives.WriteInt32LittleEndian(end.AsSpan(1), 11);
+            input.Writer.TryWrite(end);
+            if (await audioReply.Reader.ReadAsync(deadline.Token) != 3 || !sink.Drained)
+                throw new Exception("Native END unavailable");
+
+            // Old owner was invalidated by native START. Its late packet cannot
+            // replace a current draft; a fresh explicit begin can acquire it.
+            input.Writer.TryWrite(T(ComposerTextWire.Update, 1, 2, [66]));
+            input.Writer.TryWrite(T(ComposerTextWire.Begin, 2));
+            if (ComposerTextSessionSelfTest.Reply(await textReply.Reader.ReadAsync(deadline.Token)) != ComposerTextWire.Ready ||
+                draft != "base speech" || mutations != 1)
+                throw new Exception("Native audio did not invalidate stale text authority");
+            input.Writer.TryWrite(T(ComposerTextWire.Finish, 2));
+            if (ComposerTextSessionSelfTest.Reply(await textReply.Reader.ReadAsync(deadline.Token)) != ComposerTextWire.Finished ||
+                mutations != 1) throw new Exception("Fresh text finish attempted a mutation");
+        } finally {
+            input.Writer.TryComplete();
+            await running.WaitAsync(deadline.Token);
+            while (receiver.ComposerWorkerRunning) await Task.Delay(10, deadline.Token);
+        }
+        Console.WriteLine("PASS streaming text shared worker/native audio isolation");
+    }
+
+    private static async Task CheckComposerTextWorkerTimeout() {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        const int epoch = 18;
+        var replies = Channel.CreateUnbounded<byte[]>();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var expired = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int writes = 0;
+        var text = new ComposerTextSession<string>(epoch, 120, () => "base", s => s,
+            (_, _, _, current, until) => {
+                entered.TrySetResult();
+                // An external provider that takes longer than the worker deadline.
+                // The production current/deadline guard must block its unissued write.
+                while (current() && Environment.TickCount64 < until) Thread.Sleep(10);
+                if (current() && Environment.TickCount64 < until) writes++;
+                expired.TrySetResult();
+                return ComposerMutationResult.Blocked;
+            }, () => Environment.TickCount64);
+        using var worker = new ComposerClearWorker(text, packet => {
+            replies.Writer.TryWrite(packet); return Task.CompletedTask;
+        }, () => true, () => done.TrySetResult());
+        byte[] P(byte op, int session, int revision = 0, byte[]? value = null) =>
+            ComposerTextWire.Packet(epoch, session, revision, op, payload: value);
+        worker.Enqueue(P(ComposerTextWire.Begin, 1));
+        if (ComposerTextSessionSelfTest.Reply(await replies.Reader.ReadAsync(deadline.Token)) != ComposerTextWire.Ready)
+            throw new Exception("Expected text Ready");
+        worker.Enqueue(P(ComposerTextWire.Update, 1, 1, [65]));
+        await entered.Task.WaitAsync(deadline.Token);
+        await expired.Task.WaitAsync(deadline.Token);
+        // No acknowledgement for the expired update. A new explicit session can
+        // acquire the editor; the worker must neither replay the old write nor
+        // send an optimistic Applied response.
+        worker.Enqueue(P(ComposerTextWire.Begin, 2));
+        var reply = await replies.Reader.ReadAsync(deadline.Token);
+        if (ComposerTextSessionSelfTest.Reply(reply) != ComposerTextWire.Ready ||
+            BinaryPrimitives.ReadInt32LittleEndian(reply.AsSpan(7)) != 2 || writes != 0)
+            throw new Exception("Expired text mutation survived or replied");
+        worker.Dispose();
+        await done.Task.WaitAsync(deadline.Token);
+        Console.WriteLine("PASS streaming text worker deadline blocks unissued mutation and suppresses stale reply");
+    }
+
+    private static async Task CheckComposerTextSupersession() {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        const int epoch = 23;
+        var replies = Channel.CreateUnbounded<byte[]>();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        string draft = "base ";
+        int writes = 0;
+        var text = new ComposerTextSession<string>(epoch, 120, () => draft, s => s,
+            (_, expected, replacement, current, until) => {
+                if (replacement.EndsWith("stale")) {
+                    entered.TrySetResult();
+                    while (current() && Environment.TickCount64 < until) Thread.Sleep(5);
+                }
+                if (!current() || Environment.TickCount64 >= until || draft != expected)
+                    return ComposerMutationResult.Blocked;
+                if (draft != replacement) { draft = replacement; writes++; }
+                return ComposerMutationResult.Verified;
+            }, () => Environment.TickCount64);
+        using var worker = new ComposerClearWorker(text, packet => {
+            replies.Writer.TryWrite(packet); return Task.CompletedTask;
+        }, () => true, () => done.TrySetResult(), epoch);
+        byte[] P(byte op, int serial, int rev = 0, string? suffix = null) =>
+            ComposerTextWire.Packet(epoch, serial, rev, op, payload: suffix == null ? null : System.Text.Encoding.UTF8.GetBytes(suffix));
+        async Task Expect(byte op, int serial) {
+            var reply = await replies.Reader.ReadAsync(deadline.Token);
+            if (ComposerTextSessionSelfTest.Reply(reply) != op || BinaryPrimitives.ReadInt32LittleEndian(reply.AsSpan(7)) != serial)
+                throw new Exception("Unexpected supersession receipt");
+        }
+        worker.Enqueue(P(ComposerTextWire.Begin, 1)); await Expect(ComposerTextWire.Ready, 1);
+        worker.Enqueue(P(ComposerTextWire.Update, 1, 1, "owned ")); await Expect(ComposerTextWire.Applied, 1);
+        worker.Enqueue(P(ComposerTextWire.Update, 1, 2, "stale"));
+        await entered.Task.WaitAsync(deadline.Token);
+        worker.Enqueue(P(ComposerTextWire.Update, 1, 3, "queued stale"));
+        worker.Enqueue(P(ComposerTextWire.Begin, 2)); // actual ingress revokes unissued queued and in-flight work
+        worker.Enqueue(P(ComposerTextWire.Begin, 1)); // old replay cannot revoke new generation
+        worker.Enqueue(P(ComposerTextWire.Update, 1, 4, "late stale"));
+        await Expect(ComposerTextWire.Ready, 2);
+        worker.Enqueue(P(ComposerTextWire.Update, 2, 1, "new")); await Expect(ComposerTextWire.Applied, 2);
+        worker.Enqueue(P(ComposerTextWire.Cancel, 2, 1)); await Expect(ComposerTextWire.Cancelled, 2);
+        if (draft != "base owned " || writes != 3) throw new Exception("Old owner or its queued work changed the fresh base");
+        worker.Dispose();
+        await done.Task.WaitAsync(deadline.Token);
+        Console.WriteLine("PASS fresh text Begin revokes queued stale owner and preserves acknowledged draft");
+    }
+
+    private static async Task CheckTextOnlyLeaseInterop() {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        const int epoch = 42, payload = 244;
+        async Task<byte[]> Drive(bool nativeAudio, bool legacyPeer) {
+            var replies = Channel.CreateUnbounded<byte[]>();
+            var observed = new List<byte>();
+            var handshake = new AudioHandshake(epoch, payload, nativeAudio);
+            bool committed = false;
+            try {
+                await handshake.NegotiateAsync(replies.Reader, (bytes, token) => {
+                    token.ThrowIfCancellationRequested();
+                    observed.Add(bytes[0]);
+                    if (bytes[0] == 0) {
+                        int raw = BinaryPrimitives.ReadUInt16LittleEndian(bytes.AsSpan(9));
+                        if (nativeAudio && raw != payload || !nativeAudio && raw != (payload | AudioHandshake.TextOnlyFlag))
+                            throw new Exception("HELLO flag changed its wire encoding");
+                        // This is the legacy Android 120..512 predicate, applied
+                        // to the actual transmitted HELLO bytes. No ACK, no COMMIT.
+                        bool valid = legacyPeer ? (raw is >= 120 and <= 512) :
+                            ((raw & 0x7fff) is >= 120 and <= 512);
+                        if (valid) replies.Writer.TryWrite(bytes[..9]);
+                    }
+                    return Task.CompletedTask;
+                }, TimeSpan.FromMilliseconds(100), deadline.Token);
+                committed = true;
+            } catch (IOException) when (legacyPeer && !nativeAudio) {}
+            if (committed == (legacyPeer && !nativeAudio))
+                throw new Exception("Incompatible text-only lease committed or compatible lease rejected");
+            return observed.ToArray();
+        }
+        if (!(await Drive(true, true)).SequenceEqual(new byte[] { 0, 5 }))
+            throw new Exception("Legacy native audio changed");
+        if (!(await Drive(true, false)).SequenceEqual(new byte[] { 0, 5 }))
+            throw new Exception("New peer did not accept unflagged old-native encoding");
+        if (!(await Drive(false, true)).SequenceEqual(new byte[] { 0, 0 }))
+            throw new Exception("Legacy peer accepted text-only HELLO");
+        if (!(await Drive(false, false)).SequenceEqual(new byte[] { 0, 5 }))
+            throw new Exception("Text-only peer did not commit matching epoch");
+        Console.WriteLine("PASS text-only HELLO wire interop: old peer never commits flagged lease; native unchanged");
+    }
+
+    private static async Task CheckTextOnlyReceiverRouting() {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        const int epoch = 44;
+        string draft = "base ";
+        var text = new ComposerTextSession<string>(epoch, 120, () => draft, s => s,
+            (_, expected, replacement, active, until) => {
+                if (!active() || Environment.TickCount64 >= until || draft != expected) return ComposerMutationResult.Blocked;
+                draft = replacement;
+                return ComposerMutationResult.Verified;
+            }, () => Environment.TickCount64);
+        var clear = new ComposerClearSession<string>(epoch, () => draft, string.IsNullOrEmpty,
+            (_, _, _) => throw new Exception("Unexpected clear"), () => Environment.TickCount64);
+        var input = Channel.CreateUnbounded<byte[]>();
+        var reply = Channel.CreateUnbounded<byte>();
+        var textReply = Channel.CreateUnbounded<byte[]>();
+        var receiver = new BleReceiver(_ => {});
+        // Same routing with the text-only epoch's intentionally unavailable native sink.
+        var running = receiver.ProcessAudio(input.Reader, () => true, () => null,
+            packet => { reply.Writer.TryWrite(packet[0]); return Task.CompletedTask; }, deadline.Token, epoch,
+            new ComposerActionSession(epoch, clear, text),
+            packet => { textReply.Writer.TryWrite(packet); return Task.CompletedTask; });
+        byte[] T(byte op, int serial, int revision = 0, byte[]? bytes = null) =>
+            ComposerTextWire.Packet(epoch, serial, revision, op, payload: bytes);
+        try {
+            input.Writer.TryWrite(T(ComposerTextWire.Begin, 1));
+            if (ComposerTextSessionSelfTest.Reply(await textReply.Reader.ReadAsync(deadline.Token)) != ComposerTextWire.Ready)
+                throw new Exception("Text-only Begin blocked by absent sink");
+            input.Writer.TryWrite(T(ComposerTextWire.Update, 1, 1, [65]));
+            if (ComposerTextSessionSelfTest.Reply(await textReply.Reader.ReadAsync(deadline.Token)) != ComposerTextWire.Applied ||
+                draft != "base A") throw new Exception("Text-only Update failed");
+            input.Writer.TryWrite(T(ComposerTextWire.Cancel, 1, 1));
+            if (ComposerTextSessionSelfTest.Reply(await textReply.Reader.ReadAsync(deadline.Token)) != ComposerTextWire.Cancelled ||
+                draft != "base ") throw new Exception("Text-only cancel failed");
+            // Even a spurious native START never receives READY when no audio
+            // sink is available. It must not affect the text already in editor.
+            var start = new byte[9]; start[0] = 1;
+            BinaryPrimitives.WriteInt32LittleEndian(start.AsSpan(1), 11);
+            BinaryPrimitives.WriteInt32LittleEndian(start.AsSpan(5), epoch);
+            input.Writer.TryWrite(start);
+            if (await reply.Reader.ReadAsync(deadline.Token) != 4 || draft != "base ")
+                throw new Exception("Text-only lease gave native READY");
+        } finally {
+            input.Writer.TryComplete();
+            await running.WaitAsync(deadline.Token);
+            while (receiver.ComposerWorkerRunning) await Task.Delay(10, deadline.Token);
+        }
+        Console.WriteLine("PASS text-only receiver routes/cancels text without a virtual audio sink; rejects native START");
     }
 
     private sealed class SelfTestSink : IAudioSink {

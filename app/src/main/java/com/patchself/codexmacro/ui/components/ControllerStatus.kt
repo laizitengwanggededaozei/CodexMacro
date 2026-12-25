@@ -82,6 +82,7 @@ fun ControllerStatus(
             stringResource(R.string.status_codex_waiting)
         state.readiness.bluetoothLinked && activeLayer != 0 && !state.readiness.keyboardReady ->
             stringResource(R.string.service_waiting_keyboard_subscription)
+        mic.localMode -> mic.detail(state)
         mic.phase == MicPhase.Pair -> stringResource(R.string.status_audio_not_ready)
         mic.phoneInput && state.readiness.nativeControlReady && !state.readiness.receiverLinked ->
             stringResource(R.string.status_audio_waiting)
@@ -163,15 +164,16 @@ private fun StatusIndicators(state: ControllerState, mic: MicPresentation, modif
         else if (state.readiness.bluetoothLinked) R.string.status_codex_waiting else R.string.phase_offline)
     val receiverState = stringResource(if (state.readiness.receiverLinked) R.string.phone_mic_receiver_linked
         else R.string.status_audio_offline)
-    val micState = if (mic.phase != MicPhase.Idle || !mic.phoneInput || mic.keyHeld)
+    val micState = if (mic.localMode) mic.detail(state)
+    else if (mic.phase != MicPhase.Idle || !mic.phoneInput || mic.keyHeld)
         "$receiverState · ${mic.detail(state)}" else receiverState
     Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
         StatusIcon(R.drawable.ic_status_pc, stringResource(R.string.status_pc_label),
             state.hostName?.takeIf { it.isNotBlank() }?.let { "$pcState · $it" } ?: pcState, pcColor)
         StatusIcon(R.drawable.ic_key_codex, stringResource(R.string.status_codex_label), codexState,
             if (state.readiness.nativeControlReady) readyColor else if (state.readiness.bluetoothLinked) waitingColor else offlineColor)
-        StatusIcon(R.drawable.ic_key_mic, stringResource(R.string.status_audio_label), micState,
-            if (state.readiness.receiverLinked) readyColor else offlineColor)
+        StatusIcon(R.drawable.ic_key_mic, stringResource(if (mic.localMode) R.string.asr_local_status else R.string.status_audio_label), micState,
+            if (if (mic.localMode) mic.localReady else state.readiness.receiverLinked) readyColor else offlineColor)
     }
 }
 

@@ -123,6 +123,7 @@
     <string name="settings_focus_composer">Tab 前聚焦聊天输入框（Alt+L）</string>
     <string name="settings_focus_composer_description">适用于 Codex 桌面端主聊天输入框快捷键为 Alt+L 的用户。开启后以采纳键替代普通 Tab，其他主机或绑定请保持关闭。</string>
     <string name="keyboard_dot_label">打开你的 dot</string>
+    <string name="keyboard_dot_host_unverified">桌面端 dot 快捷键待确认，暂不可用。</string>
     <string name="keyboard_dot_context">Windows 桌面端打开 dot：Ctrl+句号。请在 ChatGPT 前台且此快捷键已设置时使用。不会发送消息。</string>
     <string name="keyboard_accept_label">采纳</string>
     <string name="keyboard_accept_context">先按 Alt+L，再按 Tab。仅在 Codex 桌面端位于前台且有可见预测时使用；其他情况遵循主机键盘行为。不会自动发送消息。</string>
@@ -162,4 +163,20 @@
     <string name="composer_clear_unconfirmed">未确认清空，请查看电脑草稿。</string>
     <string name="phone_mic_connecting_short">启动中</string>
     <string name="phone_mic_active_short">麦克风开启</string>
+    <string name="asr_local_mode">手机离线听写（X-ASR）</string>
+    <string name="asr_download_explanation">下载已校验的中英语音模型（约134 MB，安装需约400 MB可用空间）？识别在手机本地完成，文字传给已配对的电脑，不会自动发送。</string>
+    <string name="asr_download_action">下载模型</string>
+    <string name="asr_download_required">点击下载 X-ASR 模型</string>
+    <string name="asr_progress">模型下载中 %1$d%%</string>
+    <string name="asr_downloading">模型下载中…</string>
+    <string name="asr_warming">准备本地听写…</string>
+    <string name="asr_setup_error">模型不可用，点击重试</string>
+    <string name="asr_receiver_waiting">等待文字接收器</string>
+    <string name="asr_target_blocked">输入框不可用，请检查草稿</string>
+    <string name="asr_unconfirmed">文字结果未确认，请检查草稿</string>
+    <string name="asr_ready">本地听写就绪</string>
+    <string name="asr_connecting">启动本地听写…</string>
+    <string name="asr_recording">本地听写，点击停止</string>
+    <string name="asr_finishing">正在完成听写…</string>
+    <string name="asr_local_status">本地文字</string>
 </resources>

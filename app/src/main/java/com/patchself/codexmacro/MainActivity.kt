@@ -3,6 +3,11 @@ package com.patchself.codexmacro
 import android.Manifest
 import android.app.AlertDialog
 import com.patchself.codexmacro.audio.PhoneMic
+import com.patchself.codexmacro.audio.asr.VoiceBackend
+import com.patchself.codexmacro.audio.asr.XasrModelStore
+import com.patchself.codexmacro.audio.asr.XasrWarmModel
+import com.patchself.codexmacro.bluetooth.XasrTextLink
+import java.io.File
 import android.app.Activity
 import android.bluetooth.BluetoothAdapter
 import android.content.ComponentName
@@ -41,6 +46,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var phoneMic: PhoneMic
     private val micStatus = mutableStateOf("idle")
     private val usePhoneMic = mutableStateOf(true)
+    private val localMode = mutableStateOf(false)
     private var micPress = false
     private var hostMicService: CodexMicroService? = null
     private val micTimer = Handler(Looper.getMainLooper())
@@ -86,6 +92,8 @@ class MainActivity : ComponentActivity() {
             }
         }
         usePhoneMic.value = phoneMic.enabled
+        localMode.value = phoneMic.voiceBackend == VoiceBackend.XasrLocal
+        if (localMode.value) XasrWarmModel.select(this)
         hapticsEnabled.value = getSharedPreferences("controller_ui", MODE_PRIVATE).getBoolean("haptics_enabled", true)
         enableEdgeToEdge()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -117,6 +125,14 @@ class MainActivity : ComponentActivity() {
                 LaunchedEffect(state.readiness.nativeControlReady, settings.activeLayer) {
                     if (!state.readiness.nativeControlReady || settings.activeLayer != 0) cancelMic()
                 }
+                val warm by XasrWarmModel.state.collectAsState()
+                val localPeer = if (service != null) {
+                    val available by service.xasrTextAvailable.collectAsState(); available
+                } else false
+                val textState = if (service != null) {
+                    val stage by service.xasrTextState.collectAsState(); stage
+                } else XasrTextLink.State.Idle
+                val localDetail = if (localMode.value) localMicDetail(warm, localPeer, textState) else null
                 val presentation = MicPresentation(
                     phase = when (micStatus.value) {
                         "connecting" -> MicPhase.Connecting
@@ -125,12 +141,15 @@ class MainActivity : ComponentActivity() {
                         "draining" -> MicPhase.Draining
                         "pair" -> MicPhase.Pair
                         "permission" -> MicPhase.Permission
-                        "error" -> MicPhase.Error
+                        "error", "asr_unconfirmed", "asr_blocked" -> MicPhase.Error
                         "headset_error" -> MicPhase.HeadsetError
                         else -> MicPhase.Idle
                     },
                     phoneInput = usePhoneMic.value,
                     keyHeld = micHeld.value,
+                    localMode = localMode.value,
+                    localReady = localPeer && warm.phase == XasrWarmModel.Phase.Ready,
+                    localDetail = localDetail,
                 )
                 CodexMicroApp(
                     state = state,
@@ -193,12 +212,32 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun toggleMic(service: CodexMicroService?) {
+        if (micHeld.value) {
+            // Native stop preserves its original arbitration. Local stop must finish
+            // the owned text transaction rather than aborting it via cancelPrediction.
+            if (!localMode.value) service?.cancelPrediction()
+            stopMic()
+            return
+        }
         service?.cancelPrediction()
-        if (micHeld.value) { stopMic(); return }
         if (service == null || !service.state.value.readiness.nativeControlReady ||
             service.settings.value.activeLayer != 0 || micStatus.value == "draining") return
         if (phoneMic.isBusy) { micStatus.value = "error"; return }
-        if (phoneMic.enabled) {
+        if (localMode.value) {
+            if (XasrWarmModel.state.value.phase != XasrWarmModel.Phase.Ready) {
+                when (XasrWarmModel.state.value.phase) {
+                    XasrWarmModel.Phase.DownloadRequired, XasrWarmModel.Phase.Error, XasrWarmModel.Phase.Idle -> offerLocalDownload()
+                    else -> Unit
+                }
+                return
+            }
+            if (!service.xasrTextAvailable.value) { micStatus.value = "asr_pair"; return }
+            if (!requestMicPermissions()) { micStatus.value = "permission"; return }
+            if (phoneMic.pressLocal(service, service.xasrTransport)) {
+                micPress = true
+                micHeld.value = true
+            }
+        } else if (phoneMic.enabled) {
             if (!requestMicPermissions()) { micStatus.value = "permission"; return }
             if (phoneMic.press(service) { act -> service.sendKey("ACT10", act, null) }) {
                 micPress = true
@@ -221,11 +260,11 @@ class MainActivity : ComponentActivity() {
         hostMicService = null
     }
 
-    private fun cancelMic() {
+    private fun cancelMic(removeOwnedText: Boolean = false) {
         micTimer.removeCallbacks(hostMicTimeout)
         micPress = false
         micHeld.value = false
-        if (::phoneMic.isInitialized) phoneMic.cancel()
+        if (::phoneMic.isInitialized) phoneMic.cancel(removeOwnedText)
         hostMicService?.sendKey("ACT10", 0, null)
         hostMicService = null
     }
@@ -238,16 +277,57 @@ class MainActivity : ComponentActivity() {
 
     private fun openMicSettings() {
         cancelMic()
-        val choices = arrayOf(getString(R.string.phone_mic_host), getString(R.string.phone_mic_phone))
+        val choices = arrayOf(getString(R.string.phone_mic_host), getString(R.string.phone_mic_phone),
+            getString(R.string.asr_local_mode))
         AlertDialog.Builder(this).setTitle(R.string.phone_mic_settings)
-            .setSingleChoiceItems(choices, if (phoneMic.enabled) 1 else 0) { dialog, which ->
+            .setSingleChoiceItems(choices, if (localMode.value) 2 else if (phoneMic.enabled) 1 else 0) { dialog, which ->
                 dialog.dismiss()
-                phoneMic.enabled = which == 1
+                localMode.value = which == 2
+                phoneMic.voiceBackend = if (localMode.value) VoiceBackend.XasrLocal else VoiceBackend.NativeCodex
+                phoneMic.enabled = which != 0
                 usePhoneMic.value = phoneMic.enabled
                 micStatus.value = "idle"
-                if (phoneMic.enabled) requestMicPermissions()
+                if (localMode.value) {
+                    val marker = File(noBackupFilesDir, "xasr-models/${XasrModelStore.version}/.verified")
+                    XasrWarmModel.select(this)
+                    if (!marker.isFile || XasrWarmModel.state.value.phase in
+                        setOf(XasrWarmModel.Phase.DownloadRequired, XasrWarmModel.Phase.Error)) offerLocalDownload()
+                } else {
+                    XasrWarmModel.deselect()
+                    if (phoneMic.enabled) requestMicPermissions()
+                }
             }
             .setNegativeButton(android.R.string.cancel, null).show()
+    }
+
+    private fun offerLocalDownload() {
+        AlertDialog.Builder(this).setTitle(R.string.asr_local_mode)
+            .setMessage(R.string.asr_download_explanation)
+            .setPositiveButton(R.string.asr_download_action) { _, _ ->
+                if (localMode.value) XasrWarmModel.select(this, download = true)
+            }
+            .setNegativeButton(android.R.string.cancel, null).show()
+    }
+
+    private fun localMicDetail(warm: XasrWarmModel.Snapshot, peer: Boolean,
+        text: XasrTextLink.State): String = when {
+        micStatus.value == "permission" -> getString(R.string.status_mic_permission)
+        micStatus.value == "headset_error" -> getString(R.string.phone_mic_headset_error)
+        micStatus.value == "asr_blocked" -> getString(R.string.asr_target_blocked)
+        micStatus.value == "asr_unconfirmed" -> getString(R.string.asr_unconfirmed)
+        micStatus.value == "error" -> getString(R.string.phone_mic_error)
+        micStatus.value == "draining" -> getString(R.string.asr_finishing)
+        micStatus.value in listOf("recording", "headset_recording") -> getString(R.string.asr_recording)
+        micStatus.value == "connecting" -> getString(R.string.asr_connecting)
+        warm.phase == XasrWarmModel.Phase.Downloading -> warm.percent?.let { getString(R.string.asr_progress, it) }
+            ?: getString(R.string.asr_downloading)
+        warm.phase in setOf(XasrWarmModel.Phase.Checking, XasrWarmModel.Phase.Warming) -> getString(R.string.asr_warming)
+        warm.phase == XasrWarmModel.Phase.Error -> getString(R.string.asr_setup_error)
+        warm.phase != XasrWarmModel.Phase.Ready -> getString(R.string.asr_download_required)
+        !peer -> getString(R.string.asr_receiver_waiting)
+        text == XasrTextLink.State.Blocked -> getString(R.string.asr_target_blocked)
+        text == XasrTextLink.State.Unconfirmed -> getString(R.string.asr_unconfirmed)
+        else -> getString(R.string.asr_ready)
     }
 
     private fun ensureReadyAndStart() {

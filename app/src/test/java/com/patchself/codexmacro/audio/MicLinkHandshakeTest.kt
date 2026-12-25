@@ -62,6 +62,28 @@ class MicLinkHandshakeTest {
         link.disconnect(); assertEquals(0, link.payload); assertNull(link.hello(probe(epoch = 202)))
         link.subscription(true); assertNotNull(link.hello(probe(epoch = 202))); assertTrue(link.commit(202, 1))
     }
+    @Test fun textOnlyFlagPreservesLegacyNativeAndSeparatesReadiness() {
+        val oldHello = byteArrayOf(0, 101,0,0,0, 1,0,0,0, 120,0)
+        val native = requireNotNull(MicLinkHandshake.hello(oldHello))
+        assertTrue(native.nativeAudio)
+        assertEquals(120, native.payload)
+        val flagged = oldHello.copyOf().apply { this[10] = 0x80.toByte() }
+        // Previous parser treated this as unsigned payload 32888 and rejected >512.
+        assertTrue((flagged[9].toInt() and 255) + ((flagged[10].toInt() and 255) shl 8) > 512)
+        val text = requireNotNull(MicLinkHandshake.hello(flagged))
+        assertFalse(text.nativeAudio)
+        assertEquals(120, text.payload)
+        link.subscription(true)
+        assertNotNull(link.hello(text)); assertEquals(0, link.payload); assertEquals(0, link.audioPayload)
+        assertTrue(link.commit(101, 1))
+        assertEquals(101, link.epoch); assertEquals(120, link.payload); assertEquals(0, link.audioPayload)
+        assertNull(link.hello(native.copy(sequence = 2))) // Mode immutable inside epoch.
+        assertNotNull(link.hello(text.copy(sequence = 2))); assertTrue(link.commit(101,2))
+        time = 15
+        assertEquals(0, link.payload); assertEquals(0, link.audioPayload); assertEquals(0, link.epoch)
+        assertNotNull(link.hello(native.copy(epoch = 202)))
+        assertTrue(link.commit(202, 1)); assertEquals(120, link.audioPayload)
+    }
     @Test fun invalidCapacityAndLegacyHelloRejected() {
         link.subscription(true); assertNull(link.hello(probe(limit = 119))); assertNull(link.hello(probe(limit = 513)))
         assertNull(MicLinkHandshake.hello(ByteArray(7)))
