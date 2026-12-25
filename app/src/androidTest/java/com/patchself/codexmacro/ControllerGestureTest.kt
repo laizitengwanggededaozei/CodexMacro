@@ -411,6 +411,64 @@ class ControllerGestureTest {
             composeRule.onNodeWithContentDescription("Reject").assertIsDisplayed()
             composeRule.runOnIdle { assertTrue(native.isEmpty() && keyboard.isEmpty()) }
         }
+        // Real OS key injection requires this Activity's focused window. Observe
+        // actual dispatch without bypassing or calling the production callback directly.
+        fun escapeThroughFocusedWindow(label: String) {
+            var focused = false
+            var callbackPresent = false
+            var original: Window.Callback? = null
+            var observer: Window.Callback? = null
+            val receipt = mutableListOf<Pair<Int, Boolean>>()
+            try {
+                composeRule.waitUntil(timeoutMillis = 5_000L) {
+                    composeRule.activityRule.scenario.onActivity { activity ->
+                        focused = activity.hasWindowFocus()
+                        callbackPresent = activity.window.callback is CrossEscapeCallback
+                    }
+                    focused && callbackPresent
+                }
+                composeRule.activityRule.scenario.onActivity { activity ->
+                    check(activity.hasWindowFocus()) { "Escape $label: activity lost window focus before injection" }
+                    val downstream = activity.window.callback
+                    check(downstream is CrossEscapeCallback) { "Escape $label: production callback missing" }
+                    original = downstream
+                    observer = object : Window.Callback by downstream {
+                        override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+                            val handled = downstream.dispatchKeyEvent(event)
+                            if (event.keyCode == KeyEvent.KEYCODE_ESCAPE) receipt += event.action to handled
+                            return handled
+                        }
+                    }
+                    activity.window.callback = observer!!
+                }
+                instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_ESCAPE)
+                composeRule.waitUntil(timeoutMillis = 5_000L) {
+                    var delivered = false
+                    instrumentation.runOnMainSync { delivered = receipt.size >= 2 }
+                    delivered
+                }
+                composeRule.activityRule.scenario.onActivity {
+                    assertEquals(listOf(KeyEvent.ACTION_DOWN to true, KeyEvent.ACTION_UP to true), receipt)
+                }
+                composeRule.waitUntil(timeoutMillis = 5_000L) {
+                    composeRule.onAllNodesWithContentDescription("Agent 2").fetchSemanticsNodes().size == 1 &&
+                        composeRule.onAllNodesWithContentDescription("Down").fetchSemanticsNodes().isEmpty()
+                }
+            } finally {
+                var receiptSummary = "not captured"
+                var observerStillInstalled = false
+                composeRule.activityRule.scenario.onActivity { activity ->
+                    observerStillInstalled = observer != null && activity.window.callback === observer
+                    receiptSummary = receipt.joinToString(",") { "${it.first}:${it.second}" }
+                    if (observerStillInstalled) activity.window.callback = requireNotNull(original)
+                }
+                val evidence = "escape-$label focused=$focused callback=$callbackPresent observer=$observerStillInstalled receipt=$receiptSummary"
+                context.openFileOutput("controller-$viewport.txt", android.content.Context.MODE_APPEND).bufferedWriter().use {
+                    it.appendLine(evidence)
+                }
+                android.util.Log.i("ControllerGestureTest", evidence)
+            }
+        }
         fun openCross() = stick.performTouchInput { click() }
         fun tapAt(point: Offset) = composeRule.onRoot().performTouchInput { click(point - root.topLeft) }
         fun dragTo(point: Offset, cancelGesture: Boolean = false) = composeRule.onRoot().performTouchInput {
@@ -477,7 +535,7 @@ class ControllerGestureTest {
             moveTo(row3[2].center - root.topLeft, 120)
         }
         composeRule.onNodeWithContentDescription("Down").assertIsDisplayed()
-        instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_ESCAPE)
+        escapeThroughFocusedWindow("held")
         assertClosed()
         composeRule.onRoot().performTouchInput { up() }
         assertClosed()
@@ -486,7 +544,7 @@ class ControllerGestureTest {
         // Also test Escape after a tap opens the cross, without a held pointer.
         openCross()
         composeRule.onNodeWithContentDescription("Down").assertIsDisplayed()
-        instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_ESCAPE)
+        escapeThroughFocusedWindow("open")
         assertClosed()
         composeRule.runOnIdle { assertTrue(pulses.isEmpty() && analog.isEmpty()) }
         openCross()

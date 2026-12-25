@@ -42,6 +42,12 @@ jobs:
           grep -F 'Reusing configuration cache.' "$RUNNER_TEMP/sherpa-cache.txt"
           grep -F ':app:fetchSherpaRuntime UP-TO-DATE' "$RUNNER_TEMP/sherpa-cache.txt"
           echo '7744a3a8f08f017d59c2d8ed8d9b700345561f5abe9f4e06dc6eaef3a0b977b4  app/build/verified-deps/sherpa-onnx-static-link-onnxruntime-2.0.3.aar' | sha256sum -c -
+      - name: Verify compressed universal APK and pinned native bytes
+        run: |
+          set -o pipefail
+          ./gradlew -Pandroid.builder.sdkDownload=true :app:dependencies --configuration releaseRuntimeClasspath > apk-runtime-dependencies.txt
+          python3 scripts/verify-android-native-packaging.py app/build/outputs/apk/release/app-release-unsigned.apk app/build/verified-deps/sherpa-onnx-static-link-onnxruntime-2.0.3.aar apk-runtime-dependencies.txt | tee apk-native-verification.txt
+          cat apk-native-verification.txt >> "$GITHUB_STEP_SUMMARY"
       - name: Verify APK signature and summarize tests
         shell: bash
         run: |
@@ -104,6 +110,8 @@ jobs:
           path: |
             app/build/outputs/apk/release/app-release-unsigned.apk
             unsigned-apk-sha256.txt
+            apk-native-verification.txt
+            apk-runtime-dependencies.txt
           retention-days: 7
           if-no-files-found: error
       - name: Build and verify the maintainer-signed release APK (main push only)

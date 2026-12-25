@@ -52,7 +52,7 @@ jobs:
           notes="docs/release-notes/$RELEASE_TAG.md"
           test -s "$notes"
           test -s LICENSE
-          test -s docs/release-notes/THIRD-PARTY-NOTICES.txt
+          test -s app/src/main/assets/licenses/THIRD-PARTY-NOTICES.txt
           gh api "repos/$GH_REPO/actions/runs/$BUILD_RUN" > run.json
           jq -e --arg sha "$SOURCE_COMMIT" --arg repo "$GH_REPO" '
             .head_sha == $sha and .head_branch == "main" and
@@ -114,7 +114,8 @@ jobs:
           cp /tmp/beta/android/app-release.apk "dist/CodexMacro-$version-Android.apk"
           cp "$windows" "dist/CodexMacro-$version-Windows.exe"
           cp LICENSE dist/LICENSE.txt
-          cp docs/release-notes/THIRD-PARTY-NOTICES.txt dist/THIRD-PARTY-NOTICES.txt
+          cp app/src/main/assets/licenses/THIRD-PARTY-NOTICES.txt dist/THIRD-PARTY-NOTICES.txt
+          unzip -p "dist/CodexMacro-$version-Android.apk" assets/licenses/THIRD-PARTY-NOTICES.txt | cmp -s dist/THIRD-PARTY-NOTICES.txt -
           (cd dist; sha256sum *.apk *.exe > SHA256SUMS.txt)
           cp "docs/release-notes/$RELEASE_TAG.md" /tmp/beta/notes.md
           printf '\n\nBuild provenance: [source %s](https://github.com/%s/tree/%s) · [successful CI run %s](https://github.com/%s/actions/runs/%s)\n\nAndroid signer SHA-256: %s. %s\n\n%s\n\nReal-device acceptance is separate from CI.\n' "$SOURCE_COMMIT" "$GH_REPO" "$SOURCE_COMMIT" "$BUILD_RUN" "$GH_REPO" "$BUILD_RUN" "$EXPECTED_ANDROID_CERT" "$migration_note" "$windows_note" >> /tmp/beta/notes.md

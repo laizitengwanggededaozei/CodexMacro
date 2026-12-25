@@ -141,4 +141,7 @@ if adb shell run-as "$pkg" test -s files/controller-landscape-virtual.png; then
 fi
 adb shell wm user-rotation lock 0
 adb shell wm user-rotation free
+if (( failed == 0 )); then
+    bash scripts/test-xasr-smoke.sh || failed=1
+fi
 exit "$failed"

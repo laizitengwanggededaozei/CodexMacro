@@ -74,6 +74,9 @@ android {
     buildFeatures {
         compose = true
     }
+    // Keep a single universal APK smaller; Android extracts the native libraries on install.
+    // The CI check verifies the original native bytes and ELF segment alignment.
+    packaging { jniLibs { useLegacyPackaging = true } }
 }
 
 // Public, fixed Sherpa runtime; model weights are downloaded only after selection.

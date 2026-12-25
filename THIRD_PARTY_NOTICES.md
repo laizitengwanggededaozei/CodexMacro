@@ -16,9 +16,10 @@ Codex, Codex Micro, ChatGPT, Work Louder, Android, and macOS are trademarks of t
 
 ### Experimental local X-ASR backend
 
+The [full third-party license and attribution texts](app/src/main/assets/licenses/THIRD-PARTY-NOTICES.txt) are packaged in the Android APK and copied unchanged alongside release files. Source-pinned upstream and conservative dependency notices do not certify a complete stripped-binary component inventory.
+
 - [sherpa-onnx v2.0.3](https://github.com/k2-fsa/sherpa-onnx/releases/tag/v2.0.3), Apache-2.0,
-  with ONNX Runtime under MIT. Pinned static-ORT Android AAR; actual APK native inventory
-  must be verified before distribution.
+  with ONNX Runtime under MIT. Pinned static-ORT Android AAR; the build verifies the actual packaged native inventory and hashes.
 - [X-ASR](https://github.com/Gilgamesh-J/X-ASR), Apache-2.0, upstream
   [480 ms bilingual int8 punctuation export](https://k2-fsa.github.io/sherpa/onnx/x-asr/index.html).
   The backend downloads only this public model after opt-in and checks the published SHA-256.
