@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.PaddingValues
@@ -30,6 +31,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.patchself.codexmacro.R
@@ -69,16 +71,15 @@ internal fun PortraitController(
             onOpenBluetoothSettings = callbacks.onOpenBluetoothSettings,
             onOpenSettings = callbacks.onOpenSettings,
         )
-        Spacer(Modifier.weight(1f))
-        ControllerBoard(state, settings, callbacks, Modifier.fillMaxWidth().weight(12f),
+        ControllerBoard(state, settings, callbacks, Modifier.fillMaxWidth().weight(1f),
             alignment = Alignment.BottomCenter)
         // Keep the same board position through all six layers; only Layer 1 exposes Tab.
         Row(
-            Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            Modifier.fillMaxWidth().height(48.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column(Modifier.weight(1f)) { ControllerMessage(state) }
+            Column(Modifier.weight(1f)) { ControllerMessage(state, boundedFooter = true) }
             if (settings.activeLayer == 0) PredictionTab(state, callbacks.onShortcut)
             else Spacer(Modifier.width(88.dp))
         }
@@ -174,14 +175,16 @@ private fun PredictionTab(
 }
 
 @Composable
-private fun ControllerMessage(state: ControllerState) {
+private fun ControllerMessage(state: ControllerState, boundedFooter: Boolean = false) {
     state.message?.let { message ->
         Text(
             text = message,
             color = if (state.phase == ControllerPhase.ERROR) MaterialTheme.colorScheme.error else Color(0xFF5E5A53),
             style = MaterialTheme.typography.labelSmall,
-            modifier = Modifier.padding(top = 6.dp),
-            maxLines = 3,
+            modifier = if (boundedFooter) Modifier.semantics { contentDescription = message }
+                else Modifier.padding(top = 6.dp),
+            maxLines = if (boundedFooter) 2 else 3,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }

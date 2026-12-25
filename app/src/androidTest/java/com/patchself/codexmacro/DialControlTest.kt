@@ -111,6 +111,35 @@ class DialControlTest {
     }
 
     @Test
+    fun rimCrossingCenterDoesNotManufactureHalfTurnDetents() {
+        val events = mutableListOf<String>()
+        composeRule.setContent {
+            DialControl(enabled = true, modifier = Modifier.size(200.dp), onKey = { key, action, _ ->
+                events += "$key:$action"
+            })
+        }
+        val dial = composeRule.onNodeWithContentDescription("Dial")
+        dial.performTouchInput {
+            down(Offset(width * .9f, height / 2f))
+            moveTo(center, 80)
+            moveTo(Offset(width * .1f, height / 2f), 80)
+            up()
+        }
+        composeRule.runOnIdle { assertTrue(events.isEmpty()) }
+        // A sparse event crossing the disk also cannot look like a half turn.
+        dial.performTouchInput {
+            down(Offset(width * .9f, height / 2f))
+            moveTo(Offset(width * .1f, height / 2f), 80)
+            moveTo(Offset(width / 2f, height * .1f), 80)
+            up()
+        }
+        composeRule.runOnIdle {
+            assertTrue(events.size in 5..6)
+            assertTrue(events.all { it == "ENC_CC:2" })
+        }
+    }
+
+    @Test
     fun deliberateHoldCancelsWithOneReleaseAndDisabledControlIsSilent() {
         val events = CopyOnWriteArrayList<String>()
         val ticks = mutableListOf<HapticFeedbackType>()

@@ -77,6 +77,7 @@ fun DialControl(
                     var lastTime = down.uptimeMillis
                     var accumulated = 0f
                     val arcStep = (PI / 12).toFloat()
+                    val arcDeadRadius = diameter * 0.18f
                     val swipeStep = max(9.dp.toPx(), diameter * 0.14f)
                     val slop = viewConfiguration.touchSlop
                     val holdTimeout = viewConfiguration.longPressTimeoutMillis
@@ -131,8 +132,12 @@ fun DialControl(
                             val angle = angleFromCenter(change.position, center)
                             when (mode) {
                                 DialGesture.Swipe -> accumulated += (change.position.x - last.x) / swipeStep
-                                DialGesture.Arc -> if (!skipInitialArc) {
-                                    accumulated += normalizedAngle(angle - lastAngle) / arcStep
+                                DialGesture.Arc -> {
+                                    // atan2 is discontinuous when a straight drag crosses
+                                    // the center. Discard that segment and incomplete step.
+                                    if (skipInitialArc || segmentCrossesCenter(last, change.position, center, arcDeadRadius)) {
+                                        accumulated = 0f
+                                    } else accumulated += normalizedAngle(angle - lastAngle) / arcStep
                                 }
                                 else -> Unit
                             }
@@ -184,6 +189,16 @@ fun DialControl(
 }
 
 private enum class DialGesture { Pending, Holding, Swipe, Arc }
+
+/** Also catches a sparse input event whose chord jumps over the center disk. */
+private fun segmentCrossesCenter(from: Offset, to: Offset, center: Offset, radius: Float): Boolean {
+    val relative = from - center
+    val delta = to - from
+    val lengthSquared = delta.x * delta.x + delta.y * delta.y
+    val progress = if (lengthSquared == 0f) 0f
+        else (-(relative.x * delta.x + relative.y * delta.y) / lengthSquared).coerceIn(0f, 1f)
+    return (relative + delta * progress).getDistance() < radius
+}
 
 private fun angleFromCenter(position: Offset, center: Offset): Float =
     atan2(position.y - center.y, position.x - center.x)

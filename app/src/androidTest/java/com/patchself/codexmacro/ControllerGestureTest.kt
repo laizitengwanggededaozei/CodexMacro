@@ -48,6 +48,11 @@ class ControllerGestureTest {
                 if (index == 0) binding.copy(key = key) else binding
             }
         }))
+        val state = mutableStateOf(ControllerState(
+            phase = ControllerPhase.CONNECTED,
+            readiness = ControllerReadiness(bluetoothLinked = true, nativeControlReady = true, keyboardReady = true),
+            message = context.getString(R.string.phone_mic_recording),
+        ))
         val native = mutableListOf<Triple<String, Int, Int?>>()
         val analog = mutableListOf<Pair<Double, Double>>()
         val keyboard = mutableListOf<Pair<CustomKeyBinding, Boolean>>()
@@ -58,17 +63,23 @@ class ControllerGestureTest {
             }) {
                 CodexMacroTheme {
                     CodexMicroApp(
-                        state = ControllerState(
-                            phase = ControllerPhase.CONNECTED,
-                            readiness = ControllerReadiness(bluetoothLinked = true, nativeControlReady = true, keyboardReady = true),
-                        ),
+                        state = state.value,
                         settings = settings.value,
                         onSettingsChange = { settings.value = it },
                         onStart = {}, onStop = {}, onOpenBluetoothSettings = {},
                         onKey = { key, action, agent -> native.add(Triple(key, action, agent)) },
                         onShortcut = { binding, pressed -> keyboard.add(binding to pressed) },
                         onJoystick = { angle, distance -> analog.add(angle to distance) },
-                        onCycleLayer = { settings.value = settings.value.copy(activeLayer = (settings.value.activeLayer + 1) % 6) },
+                        onCycleLayer = {
+                            val layer = (settings.value.activeLayer + 1) % 6
+                            settings.value = settings.value.copy(activeLayer = layer)
+                            // Deliberately vary real resource strings to exercise the fixed status area.
+                            state.value = state.value.copy(message = context.getString(
+                                if (layer == 0) R.string.phone_mic_recording
+                                else if (layer % 2 == 0) R.string.service_waiting_keyboard_subscription
+                                else R.string.service_custom_layer_connected
+                            ))
+                        },
                     )
                 }
             }
@@ -87,6 +98,9 @@ class ControllerGestureTest {
             "landscape" -> assertTrue(root.width > root.height)
             "compact" -> assertTrue("Expected actual compact display $root / $density",
                 root.width / density <= 330 && root.height / density <= 500)
+            "compact-font" -> assertTrue("Expected short narrow display with larger text",
+                root.width / density <= 330 && root.height / density <= 500 &&
+                    context.resources.configuration.fontScale >= 1.4f)
             "large-font" -> assertTrue("Expected actual medium-width display and large text",
                 root.width / density >= 600 && context.resources.configuration.fontScale >= 1.4f)
         }

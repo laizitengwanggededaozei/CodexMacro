@@ -85,7 +85,7 @@ if run_suite VirtualMicTest '2 tests'; then
 else
     failed=1
 fi
-run_suite DialControlTest '4 tests' || failed=1
+run_suite DialControlTest '5 tests' || failed=1
 run_suite CodexMacroUiTest '5 tests' || failed=1
 # Preserve the actual offline Activity viewport of the original controller board.
 for file in controller-portrait.png controller-portrait.txt; do
@@ -121,8 +121,9 @@ adb shell wm density 420
 adb shell wm size 840x1260
 adb shell settings put system font_scale 1.0
 run_controller_viewport compact
-adb shell wm size 1600x2100
 adb shell settings put system font_scale 1.5
+run_controller_viewport compact-font
+adb shell wm size 1600x2100
 run_controller_viewport large-font
 adb shell settings put system font_scale 1.0
 adb shell wm size reset
