@@ -70,6 +70,28 @@ jobs:
           dotnet-version: 8.0.x
       - name: Publish Windows receiver
         run: dotnet publish receiver/CodexMacro.Receiver.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=None -o publish
+      - name: Verify actual packaged EXE metadata
+        shell: pwsh
+        run: |
+          $exe = (Resolve-Path publish/CodexMacro.Receiver.exe).Path
+          $version = [regex]::Match((Get-Content app/build.gradle.kts -Raw), '(?m)^\s*versionName\s*=\s*"(?<version>[0-9]+\.[0-9]+\.[0-9]+)"')
+          if (-not $version.Success) { throw "Product versionName missing or unsupported" }
+          $expected = $version.Groups['version'].Value
+          $info = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($exe)
+          $receipt = [ordered]@{
+            ProductName = $info.ProductName
+            FileDescription = $info.FileDescription
+            FileVersion = $info.FileVersion
+            ProductVersion = $info.ProductVersion
+          } | ConvertTo-Json -Compress
+          Write-Host $receipt
+          $receipt >> $env:GITHUB_STEP_SUMMARY
+          if ($info.ProductName -ne 'Codex Macro Windows Receiver' -or
+              $info.FileDescription -ne 'Codex Macro Windows Audio Receiver' -or
+              $info.FileVersion -ne "$expected.0" -or
+              $info.ProductVersion -ne $expected) {
+            throw "Packaged receiver metadata does not match the declared identity/version"
+          }
       - name: Self-test packaged receiver
         shell: pwsh
         run: |
