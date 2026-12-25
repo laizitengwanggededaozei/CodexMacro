@@ -71,6 +71,24 @@ jobs:
             RUN_EMULATOR=true
           fi
           bash scripts/test-android-upgrade.sh
+      - name: Record unsigned release APK verification artifact
+        if: github.event_name == 'pull_request'
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk=app/build/outputs/apk/release/app-release-unsigned.apk
+          test -f "$apk"
+          sha256sum "$apk" | tee unsigned-apk-sha256.txt
+          cat unsigned-apk-sha256.txt >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'pull_request'
+        with:
+          name: CodexMacro-android-UNSIGNED-verification-only
+          path: |
+            app/build/outputs/apk/release/app-release-unsigned.apk
+            unsigned-apk-sha256.txt
+          retention-days: 7
+          if-no-files-found: error
       - name: Build and verify the maintainer-signed release APK (main push only)
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.ANDROID_RELEASE_CERT_SHA256 != ''
         shell: bash
