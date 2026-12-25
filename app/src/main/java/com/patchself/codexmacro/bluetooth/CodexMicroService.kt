@@ -1,7 +1,6 @@
 package com.patchself.codexmacro.bluetooth
 
 import android.Manifest
-import com.patchself.codexmacro.audio.MicTransport
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -37,6 +36,7 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.edit
+import com.patchself.codexmacro.audio.MicTransport
 import com.patchself.codexmacro.MainActivity
 import com.patchself.codexmacro.R
 import com.patchself.codexmacro.protocol.CodexFrameDecoder

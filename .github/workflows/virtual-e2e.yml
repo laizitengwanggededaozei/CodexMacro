@@ -11,6 +11,8 @@ jobs:
   emulator:
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    outputs:
+      trace_ready: ${{ steps.capture.outputs.trace_ready }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -24,6 +26,7 @@ jobs:
       - name: Build app and instrumentation
         run: ./gradlew -Pandroid.builder.sdkDownload=true :app:assembleDebug :app:assembleDebugAndroidTest
       - name: Android 15 UI and microphone capture
+        id: capture
         run: bash scripts/test-virtual-mic.sh
       - uses: actions/upload-artifact@v4
         if: always()
@@ -34,6 +37,8 @@ jobs:
           if-no-files-found: error
   replay:
     needs: emulator
+    # Still diagnose the receiver if an unrelated UI assertion failed after capture.
+    if: ${{ !cancelled() && needs.emulator.outputs.trace_ready == 'true' }}
     runs-on: windows-latest
     timeout-minutes: 12
     steps:
@@ -48,8 +53,12 @@ jobs:
       - name: Decode Android trace and verify ACKs and loss handling
         shell: pwsh
         run: |
-          dotnet run --project tests/VirtualReceiver -c Release -- capture/mic.trace | Tee-Object -FilePath replay.txt
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dotnet run --project tests/VirtualReceiver -c Release -- capture/mic.trace 2>&1 | Tee-Object -FilePath replay.txt
+          if ($LASTEXITCODE -ne 0) {
+            $message = (Get-Content replay.txt -Tail 12) -join ' '
+            Write-Output "::error title=Receiver replay::$message"
+            exit 1
+          }
           "### Android 15 → Windows (offline GATT replay) at $env:GITHUB_SHA" >> $env:GITHUB_STEP_SUMMARY
           Get-Content replay.txt | Where-Object { $_ -match '^PASS ' } | ForEach-Object { "- $_" >> $env:GITHUB_STEP_SUMMARY }
           "No physical Bluetooth, VB-CABLE, microphone quality or live latency checks." >> $env:GITHUB_STEP_SUMMARY
