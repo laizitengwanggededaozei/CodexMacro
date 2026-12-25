@@ -13,6 +13,8 @@ import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onAllNodesWithText
+import kotlin.math.ceil
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.performSemanticsAction
@@ -122,9 +124,20 @@ class ControllerGestureTest {
         assertTrue("Original rows out of order", row1[0].center.y < row2[0].center.y &&
             row2[0].center.y < row3[0].center.y && row3[0].center.y < row4[0].center.y)
         assertTrue("Mic must remain double-width", row4[1].width > row4[2].width * 1.6f)
-        assertTrue("48dp targets should fit the tested viewport $viewport: $root",
-            all.all { it.width >= 48 * density - 2 && it.height >= 48 * density - 2 })
-        (1..6).forEach { composeRule.onNodeWithText("Agent $it", useUnmergedTree = true).assertIsDisplayed() }
+        val targetPx = ceil(48 * density)
+        assertTrue("48dp targets must fit the tested viewport $viewport: $root",
+            all.all { it.width >= targetPx && it.height >= targetPx })
+        (1..6).forEach { index ->
+            val full = "Agent $index"
+            val shown = if (composeRule.onAllNodesWithText(full, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty())
+                full else index.toString()
+            val layouts = mutableListOf<TextLayoutResult>()
+            composeRule.onNodeWithText(shown, useUnmergedTree = true).assertIsDisplayed()
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { get -> assertTrue(get(layouts)) }
+            assertTrue("Agent $index must have its unique visible number without clipping", layouts.isNotEmpty() &&
+                layouts.all { !it.hasVisualOverflow && (0 until it.lineCount).none { line -> it.isLineEllipsized(line) } })
+            composeRule.onNodeWithContentDescription(full).assertIsDisplayed()
+        }
         if (viewport == "compact-font") {
             fun statusFits(text: String) {
                 val layouts = mutableListOf<TextLayoutResult>()
@@ -143,7 +156,7 @@ class ControllerGestureTest {
             composeRule.onNodeWithContentDescription("Approve").assertIsDisplayed()
             for (action in listOf(R.string.action_settings, R.string.notification_stop)) {
                 val target = composeRule.onNodeWithText(context.getString(action)).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-                assertTrue("Header action must retain a usable target", target.width >= 48 * density - 2 && target.height >= 48 * density - 2)
+                assertTrue("Header action must retain a usable target", target.width >= targetPx && target.height >= targetPx)
             }
             val connected = state.value
             // Direct recovery/failure status must not consume the already-tight

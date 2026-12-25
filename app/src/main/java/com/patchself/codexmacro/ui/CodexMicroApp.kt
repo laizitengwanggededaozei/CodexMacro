@@ -20,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.dp
 import com.patchself.codexmacro.bluetooth.ControllerSettings
 import com.patchself.codexmacro.bluetooth.CustomKeyBinding
 import com.patchself.codexmacro.protocol.ControllerState
@@ -90,7 +91,7 @@ fun CodexMicroApp(
             if (maxWidth > maxHeight) {
                 LandscapeController(state, settings, callbacks, mic)
             } else {
-                PortraitController(state, settings, callbacks, mic)
+                PortraitController(state, settings, callbacks, mic, compactHeight = maxHeight < 500.dp)
             }
             if (showSettings) {
                 ControllerSettingsDialog(

@@ -63,9 +63,12 @@ internal fun PortraitController(
     settings: ControllerSettings,
     callbacks: ControllerCallbacks,
     mic: MicPresentation,
+    compactHeight: Boolean,
 ) {
+    // Safe system insets are already applied. On short displays reclaim only
+    // decorative outer space, never the key targets or font scale.
     Column(
-        modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 10.dp),
+        modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = if (compactHeight) 4.dp else 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         ControllerStatus(

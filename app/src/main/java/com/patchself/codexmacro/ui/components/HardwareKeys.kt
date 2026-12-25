@@ -50,6 +50,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -109,6 +110,7 @@ fun AgentKey(
     HardwareKey(
         symbol = "+",
         description = stringResource(R.string.agent_description, index + 1),
+        compactLabel = (index + 1).toString(),
         showLabel = showLabel,
         enabled = enabled,
         glow = statusColor.copy(alpha = lightAlpha),
@@ -260,6 +262,7 @@ private fun HardwareKey(
     customIconUri: String? = null,
     description: String,
     label: String = description,
+    compactLabel: String? = null,
     largeIcon: Boolean = false,
     micLamp: Boolean? = null,
     recording: Boolean = false,
@@ -370,8 +373,12 @@ private fun HardwareKey(
                     // A single Latin word should not break in the middle on a
                     // compact large-text key (e.g. Approv/e). Keep its full semantic
                     // description, user font scale and the native key target.
-                    val singleLatinWord = label.isNotEmpty() && label.all { it in 'A'..'Z' || it in 'a'..'z' }
-                    Text(label, fontSize = 8.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
+                    // The slot number is essential; on the actual narrow/large-font
+                    // combination prefer a numbered cap to six indistinguishable "Agent…" labels.
+                    val shownLabel = if (compactLabel != null && maxWidth < 52.dp &&
+                        LocalDensity.current.fontScale >= 1.25f) compactLabel else label
+                    val singleLatinWord = shownLabel.isNotEmpty() && shownLabel.all { it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' }
+                    Text(shownLabel, fontSize = 8.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
                         lineHeight = labelLineHeight, softWrap = !singleLatinWord,
                         maxLines = if (singleLatinWord) 1 else 2, overflow = TextOverflow.Ellipsis)
                 }
