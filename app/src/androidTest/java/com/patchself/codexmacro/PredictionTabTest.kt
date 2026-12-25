@@ -1,9 +1,8 @@
 package com.patchself.codexmacro
 
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.size
+import android.graphics.Bitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
@@ -11,12 +10,13 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performTouchInput
-import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
 import com.patchself.codexmacro.bluetooth.ControllerSettings
 import com.patchself.codexmacro.bluetooth.CustomKeyBinding
@@ -82,29 +82,39 @@ class PredictionTabTest {
         }
     }
 
+}
+
+/** Executed on the rotated disposable emulator, not an artificially cramped preview. */
+class PredictionTabLandscapeTest {
+    @get:Rule val composeRule = createComposeRule()
+
     @Test
     fun originalLandscapeBoardAndCustomLayersKeepTheirNativeControls() {
         val settings = mutableStateOf(ControllerSettings())
         val keyboardEvents = mutableListOf<Boolean>()
         val nativeEvents = mutableListOf<Triple<String, Int, Int?>>()
         composeRule.setContent {
-            // A deliberately wide viewport exercises the production adaptive entry point.
-            Box(Modifier.size(390.dp, 260.dp)) {
-                CodexMacroTheme {
-                    CodexMicroApp(
-                        state = ControllerState(
-                            phase = ControllerPhase.CONNECTED,
-                            readiness = ControllerReadiness(bluetoothLinked = true, nativeControlReady = true),
-                        ),
-                        settings = settings.value,
-                        onSettingsChange = { settings.value = it }, onStart = {}, onStop = {},
-                        onOpenBluetoothSettings = {},
-                        onKey = { key, action, agent -> nativeEvents.add(Triple(key, action, agent)) },
-                        onShortcut = { _, pressed -> keyboardEvents.add(pressed) },
-                        onJoystick = { _, _ -> }, onCycleLayer = {},
-                    )
-                }
+            CodexMacroTheme {
+                CodexMicroApp(
+                    state = ControllerState(
+                        phase = ControllerPhase.CONNECTED,
+                        readiness = ControllerReadiness(bluetoothLinked = true, nativeControlReady = true),
+                    ),
+                    settings = settings.value,
+                    onSettingsChange = { settings.value = it }, onStart = {}, onStop = {},
+                    onOpenBluetoothSettings = {},
+                    onKey = { key, action, agent -> nativeEvents.add(Triple(key, action, agent)) },
+                    onShortcut = { _, pressed -> keyboardEvents.add(pressed) },
+                    onJoystick = { _, _ -> }, onCycleLayer = {},
+                )
             }
+        }
+        val root = composeRule.onRoot()
+        val bounds = root.fetchSemanticsNode().boundsInRoot
+        assertTrue("Expected actual rotated emulator viewport, got $bounds", bounds.width > bounds.height)
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        context.openFileOutput("controller-landscape-virtual.png", 0).use {
+            check(root.captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it))
         }
         val agent = composeRule.onNodeWithContentDescription("Agent 1")
         agent.assertIsDisplayed().assertIsEnabled()

@@ -93,5 +93,13 @@ for file in controller-portrait.png controller-portrait.txt; do
         adb exec-out run-as "$pkg" cat "files/$file" > "$out/$file"
     fi
 done
-run_suite PredictionTabTest '2 tests' || failed=1
+run_suite PredictionTabTest '1 test' || failed=1
+# Exercise the original landscape board in a real wide emulator viewport.
+adb shell wm user-rotation lock 1
+run_suite PredictionTabLandscapeTest '1 test' || failed=1
+if adb shell run-as "$pkg" test -s files/controller-landscape-virtual.png; then
+    adb exec-out run-as "$pkg" cat files/controller-landscape-virtual.png > "$out/controller-landscape-virtual.png"
+fi
+adb shell wm user-rotation lock 0
+adb shell wm user-rotation free
 exit "$failed"
