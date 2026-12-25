@@ -145,7 +145,7 @@ internal fun MicroBoard(
                 ) {
                     Box(Modifier.fillMaxSize()) {
                         Column(Modifier.fillMaxSize().padding(boardInset)) {
-                            BoardMarkings()
+                            BoardMarkings(tight)
                             Column(
                                 Modifier.weight(1f),
                                 verticalArrangement = Arrangement.spacedBy(keyGap),
@@ -494,14 +494,17 @@ private fun BoardScrew(modifier: Modifier) {
 }
 
 @Composable
-private fun BoardMarkings() {
+private fun BoardMarkings(tight: Boolean) {
+    // These are decorative engravings, not body text. Avoid an inherited body-line height
+    // consuming actual touch targets on a small board at larger system text sizes.
+    val engravingLineHeight = if (tight) 10.sp else androidx.compose.ui.unit.TextUnit.Unspecified
     Row(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text("WORK LOUDER × OPENAI", color = Color(0xFF8C8981), fontSize = 8.sp, letterSpacing = 1.sp,
+        Text("WORK LOUDER × OPENAI", color = Color(0xFF8C8981), fontSize = 8.sp, lineHeight = engravingLineHeight, letterSpacing = 1.sp,
             modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text("2026", color = Color(0xFF8C8981), fontSize = 8.sp, fontWeight = FontWeight.Bold,
+        Text("2026", color = Color(0xFF8C8981), fontSize = 8.sp, lineHeight = engravingLineHeight, fontWeight = FontWeight.Bold,
             maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }

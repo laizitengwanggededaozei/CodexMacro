@@ -339,6 +339,7 @@ private fun HardwareKey(
                 }
                 if (showLabel) {
                     Text(label, fontSize = 8.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
+                        lineHeight = if (minOf(maxWidth, maxHeight) < 60.dp) 10.sp else androidx.compose.ui.unit.TextUnit.Unspecified,
                         maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
             }
