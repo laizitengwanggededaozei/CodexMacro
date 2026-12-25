@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""One real-device Windows HID Tab smoke check; no Codex chat or global keyboard hook."""
+"""One focused Windows Tab smoke check; no Codex chat or global keyboard hook."""
 import argparse
 import datetime as dt
 import hashlib
@@ -84,7 +84,7 @@ def doctor(args, report):
             raise Blocked("Receiver artifact not found")
         report["receiver_sha256"] = sha256(args.receiver)
     if platform.system() != "Windows":
-        raise Blocked("Physical HID capture requires Windows")
+        raise Blocked("Focused Windows keyboard capture requires Windows")
     if not shutil.which("adb"):
         raise Blocked("adb is not on PATH; an already authorized Android debug connection is required")
     devices = [line.split() for line in command("adb", "devices").splitlines()[1:] if line.strip()]
@@ -111,15 +111,31 @@ def drive(adb, report):
         window = tk.Tk()
     except Exception:
         raise Blocked("A local interactive Tk window is unavailable") from None
+    # Compare the foreground top-level HWND, not just Tk's remembered focus.
+    import ctypes
+    from ctypes import wintypes
+    user32 = ctypes.windll.user32
+    user32.GetForegroundWindow.restype = wintypes.HWND
+    user32.GetAncestor.argtypes = (wintypes.HWND, wintypes.UINT)
+    user32.GetAncestor.restype = wintypes.HWND
+    window.update_idletasks()
+    hwnd = user32.GetAncestor(window.winfo_id(), 2)  # GA_ROOT
+    def active():
+        return bool(hwnd and user32.GetForegroundWindow() == hwnd and window.focus_get() == window)
+
     events = []
     result = {"status": "BLOCKED", "reason": "Capture not completed"}
     armed = False
     def finish(status, reason):
+        nonlocal armed
+        armed = False
+        if result["reason"] != "Capture not completed":
+            return
         result.update(status=status, reason=reason)
         window.quit()
     def key(event, direction):
         if armed:
-            if window.focus_displayof() is None:
+            if not active():
                 finish("BLOCKED", "Capture window lost focus; discard run")
                 return "break"
             # Never store user text; all other key types are collapsed.
@@ -131,41 +147,65 @@ def drive(adb, report):
                 finish("FAIL", "Unexpected key (including Enter or a modifier)")
         return "break"
     def focus_lost(_):
-        if armed and window.focus_displayof() is None:
+        if armed and not active():
             finish("BLOCKED", "Capture window lost focus; discard run")
     def complete():
-        if window.focus_displayof() is None:
+        if not active():
             finish("BLOCKED", "Capture window lost focus; discard run")
             return
         finish("PASS" if classify(events) else "FAIL",
                "Exactly one Tab down/up observed" if classify(events) else "Missing, repeated, or wrong key")
     def start():
         nonlocal armed
-        if window.focus_displayof() is None:
+        if not active():
             finish("BLOCKED", "Capture window must be focused")
             return
         try:
             xy = find_tab(command(*adb, "shell", "uiautomator", "dump", "/dev/tty"))
             window.update()
-            if window.focus_displayof() is None or result["reason"] != "Capture not completed":
+            if not active() or result["reason"] != "Capture not completed":
                 finish("BLOCKED", "Capture window no longer focused")
                 return
             armed = True
-            command(*adb, "shell", "input", "tap", *xy)
-            window.after(2000, complete)
-        except Blocked as e:
+            # The UI dump is read-only. Dispatch only after checking focus again.
+            # Keep processing focus/keypress events while the single ADB tap is in flight.
+            # Cancellation cannot undo a touch already dispatched to Android.
+            with subprocess.Popen((*adb, "shell", "input", "tap", *xy),
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as proc:
+                deadline = time.monotonic() + 5
+                while proc.poll() is None:
+                    window.update()
+                    if not active() or not armed:
+                        proc.terminate()
+                        finish("BLOCKED", "Focus lost or capture cancelled during tap; discard run")
+                        return
+                    if time.monotonic() >= deadline:
+                        proc.terminate()
+                        finish("BLOCKED", "ADB tap timed out; discard run")
+                        return
+                    time.sleep(0.02)
+                if proc.returncode != 0:
+                    finish("BLOCKED", "ADB tap failed")
+                    return
+            if armed:
+                window.after(2000, complete)
+        except (Blocked, OSError) as e:
             finish("BLOCKED", str(e))
-    window.title("CodexMacro — safe HID check (not a chat)")
+    window.title("CodexMacro — focused Tab check (not a chat)")
     window.geometry("510x210")
     tk.Label(window, text="Keep this window focused; don't type or touch the phone.\n"
             "Prepare the enabled Tab key on the connected controller.\n"
             "The test taps it once via ADB and checks Windows key down/up.\n"
             "No Codex chat, approval, send, or system setting is changed.").pack(padx=12, pady=16)
-    button = tk.Button(window, text="Run one safe Tab tap",
-                       command=lambda: (button.config(state="disabled"), window.after(300, start)))
+    def prepare():
+        button.config(state="disabled")
+        # Capture on the top-level itself, before the default class/all Tab traversal.
+        window.focus_set()
+        window.after(300, start)
+    button = tk.Button(window, text="Run one safe Tab tap", command=prepare)
     button.pack()
-    window.bind_all("<KeyPress>", lambda e: key(e, "down"))
-    window.bind_all("<KeyRelease>", lambda e: key(e, "up"))
+    window.bind("<KeyPress>", lambda e: key(e, "down"))
+    window.bind("<KeyRelease>", lambda e: key(e, "up"))
     window.bind("<FocusOut>", focus_lost)
     window.protocol("WM_DELETE_WINDOW", lambda: finish("BLOCKED", "Capture was cancelled"))
     try:
@@ -209,13 +249,14 @@ def main():
         return 0
     if args.evidence and args.evidence.exists():
         p.error("Evidence path already exists; choose a new file")
-    report = {"test": "windows-hid-tab", "utc": dt.datetime.now(dt.timezone.utc).isoformat(),
+    report = {"test": "windows-focused-tab-smoke", "utc": dt.datetime.now(dt.timezone.utc).isoformat(),
               "mode": args.mode, "status": "BLOCKED", "codex_chat": "NOT_TESTED",
-              "source_provenance": "commit supplied by operator; verify against CI receipt"}
+              "source_provenance": "commit supplied by operator; verify against CI receipt",
+              "device_origin": "NOT_AUTHENTICATED: focused Tk key events, not Windows Raw Input or BLE packets"}
     try:
         adb = doctor(args, report)
         if args.mode == "doctor":
-            report.update(status="READY", reason="Artifact and device checks passed; physical HID NOT TESTED")
+            report.update(status="READY", reason="Artifact and device checks passed; focused Windows Tab NOT TESTED")
         else:
             drive(adb, report)
     except (Blocked, OSError, zipfile.BadZipFile) as e:
