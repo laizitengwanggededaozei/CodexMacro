@@ -19,7 +19,9 @@ internal class MicLinkHandshake(private val now: () -> Long, private val leaseMs
     private val retired = LinkedHashSet<Int>()
     var subscribed = false
         private set
-    val payload: Int get() = if (subscribed && now() < until) committed?.payload ?: 0 else 0
+    val remainingMs: Long get() = if (subscribed && committed != null) (until - now()).coerceAtLeast(0) else 0
+    val payload: Int get() = if (remainingMs > 0) committed?.payload ?: 0 else 0
+    val epoch: Int get() = if (remainingMs > 0) committed?.epoch ?: 0 else 0
     fun invalidate() {
         (pending ?: committed)?.epoch?.let { retired += it }
         if (retired.size > 64) retired.remove(retired.first())
@@ -33,7 +35,8 @@ internal class MicLinkHandshake(private val now: () -> Long, private val leaseMs
     fun isNewEpoch(p: Probe): Boolean = (pending ?: committed)?.epoch?.let { it != p.epoch } ?: false
     /** HELLO ACK is sent only for an accepted probe. Old probes cannot roll back state. */
     fun hello(p: Probe): ByteArray? {
-        if (!subscribed || p.epoch == 0 || p.sequence <= 0 || p.payload !in 120..512 || p.epoch in retired) return null
+        if (committed != null && remainingMs == 0L) invalidate()
+        if (!subscribed || p.epoch <= 0 || p.sequence <= 0 || p.payload !in 120..512 || p.epoch in retired) return null
         val previous = pending ?: committed
         if (previous != null && previous.epoch == p.epoch) {
             if (p.sequence < previous.sequence || p.payload != previous.payload) return null
@@ -47,6 +50,7 @@ internal class MicLinkHandshake(private val now: () -> Long, private val leaseMs
     fun commit(epoch: Int, sequence: Int): Boolean {
         val p = pending ?: return false
         if (!subscribed || p.epoch != epoch || p.sequence != sequence) return false
+        if (committed == p) return remainingMs > 0 // idempotent duplicate, never extends lease
         committed = p
         until = now() + leaseMs
         return true

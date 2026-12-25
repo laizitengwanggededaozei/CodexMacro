@@ -33,6 +33,12 @@ class MicLinkHandshakeTest {
         assertEquals(244, link.payload)
         time = 26; assertEquals(0, link.payload)
     }
+    @Test fun duplicateCommitCannotExtendOrReviveLease() {
+        link.subscription(true); link.hello(probe()); assertTrue(link.commit(101, 1))
+        time = 14; assertTrue(link.commit(101, 1)); assertEquals(1L, link.remainingMs)
+        time = 15; assertFalse(link.commit(101, 1)); assertEquals(0, link.payload)
+        assertNull(link.hello(probe(seq = 2))); assertNotNull(link.hello(probe(epoch = 202))); assertTrue(link.commit(202, 1))
+    }
     @Test fun receiverRestartRejectsOldEpoch() {
         link.subscription(true); link.hello(probe()); assertTrue(link.commit(101, 1))
         assertNotNull(link.hello(probe(epoch = 202)))
@@ -52,6 +58,6 @@ class MicLinkHandshakeTest {
     @Test fun invalidCapacityAndLegacyHelloRejected() {
         link.subscription(true); assertNull(link.hello(probe(limit = 119))); assertNull(link.hello(probe(limit = 513)))
         assertNull(MicLinkHandshake.hello(ByteArray(7)))
-        assertNull(link.hello(probe(epoch = 0))); assertFalse(link.commit(0, 0))
+        assertNull(link.hello(probe(epoch = 0))); assertNull(link.hello(probe(epoch = -1))); assertFalse(link.commit(0, 0))
     }
 }

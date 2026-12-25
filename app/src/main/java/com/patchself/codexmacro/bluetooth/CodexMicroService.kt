@@ -92,6 +92,7 @@ class CodexMicroService : Service(), MicTransport {
     private val _micReadiness = MutableStateFlow(0)
     val micReadiness = _micReadiness.asStateFlow()
     override val micPayloadLimit: Int get() = micLink.payload
+    override val micEpoch: Int get() = micLink.epoch
     private val micLeaseCheck = Runnable {
         if (micLink.payload == 0 && _micReadiness.value != 0) {
             invalidateMicSession()
@@ -231,34 +232,44 @@ class CodexMicroService : Service(), MicTransport {
                 handler.post {
                     if (requestServer == null || requestServer !== gattServer) return@post
                     val valid = characteristic === micCommand && device.address == connectedDevice?.address &&
-                        device.bondState == BluetoothDevice.BOND_BONDED && !preparedWrite && offset == 0 && micSubscribed
+                        device.bondState == BluetoothDevice.BOND_BONDED && responseNeeded && !preparedWrite && offset == 0 && micSubscribed
                     val hello = MicLinkHandshake.hello(bytes)
                     val commit = MicLinkHandshake.commit(bytes)
                     var accepted = false
+                    var audioAck = false
                     if (valid && hello != null) {
                         val newEpoch = micLink.isNewEpoch(hello)
                         val reply = micLink.hello(hello)
                         if (reply != null && micNotify != null) {
                             if (newEpoch) clearMicSessionWork()
                             _micReadiness.value = micLink.payload
+                            // A newer handshake supersedes an unsent ACK, not any native HID notification.
+                            controlNotifications.removeIf { it.audioGeneration != null }
                             // ACK travels on the real subscribed audio characteristic, ahead of audio data.
                             controlNotifications.addLast(QueuedGattNotification(device, micNotify!!, reply, micGeneration))
                             accepted = true
                         }
                     } else if (valid && commit != null) {
                         accepted = micLink.commit(commit.first, commit.second)
-                        if (accepted) {
-                            _micReadiness.value = micLink.payload
-                            handler.removeCallbacks(micLeaseCheck)
-                            handler.postDelayed(micLeaseCheck, 15000L)
-                        }
+
                     } else if (valid && micLink.payload > 0 && bytes.size == 5 && bytes[0].toInt() in listOf(1, 3, 4)) {
-                        micAckListener?.invoke(bytes)
+                        audioAck = true
                         accepted = true
                     }
-                    if (responseNeeded) requestServer.sendResponse(device, requestId,
+                    val responseSent = responseNeeded && requestServer.sendResponse(device, requestId,
                         if (accepted) BluetoothGatt.GATT_SUCCESS else BluetoothGatt.GATT_REQUEST_NOT_SUPPORTED, 0, null)
-                    if (accepted && hello != null) pumpNotifications()
+                    if (accepted && !responseSent) {
+                        invalidateMicSession()
+                        traceLink("audio command response failed")
+                    } else if (accepted) {
+                        if (hello != null) pumpNotifications()
+                        if (commit != null) {
+                            _micReadiness.value = micLink.payload
+                            handler.removeCallbacks(micLeaseCheck)
+                            handler.postDelayed(micLeaseCheck, micLink.remainingMs)
+                        }
+                        if (audioAck) micAckListener?.invoke(bytes)
+                    }
                     if (!accepted) traceLink("audio command rejected size=${bytes.size}")
                 }
                 return
@@ -292,6 +303,17 @@ class CodexMicroService : Service(), MicTransport {
             offset: Int,
             descriptor: BluetoothGattDescriptor,
         ) {
+            if (descriptor.characteristic === micNotify && descriptor.uuid == clientConfigUuid) {
+                val requestServer = gattServer
+                handler.post {
+                    if (requestServer == null || requestServer !== gattServer) return@post
+                    val enabled = descriptor.characteristic === micNotify && device.address == connectedDevice?.address &&
+                        device.bondState == BluetoothDevice.BOND_BONDED && micSubscribed
+                    sendReadResponse(device, requestId, offset, if (enabled)
+                        BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE else BluetoothGattDescriptor.DISABLE_NOTIFICATION_VALUE)
+                }
+                return
+            }
             val value = when (descriptor.uuid) {
                 clientConfigUuid -> when (descriptor.characteristic) {
                     keyboardInputReport -> if (keyboardNotificationsEnabled) {
@@ -300,11 +322,6 @@ class CodexMicroService : Service(), MicTransport {
                         BluetoothGattDescriptor.DISABLE_NOTIFICATION_VALUE
                     }
                     inputReport -> if (inputNotificationsEnabled) {
-                        BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
-                    } else {
-                        BluetoothGattDescriptor.DISABLE_NOTIFICATION_VALUE
-                    }
-                    micNotify -> if (micSubscribed) {
                         BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
                     } else {
                         BluetoothGattDescriptor.DISABLE_NOTIFICATION_VALUE
@@ -348,8 +365,9 @@ class CodexMicroService : Service(), MicTransport {
                             preferences.edit { putBoolean("audio_cccd_" + device.address, enabled) }
                             if (!enabled) invalidateMicSession()
                         }
-                        if (responseNeeded) requestServer.sendResponse(device, requestId,
+                        val responseSent = responseNeeded && requestServer.sendResponse(device, requestId,
                             if (valid) BluetoothGatt.GATT_SUCCESS else BluetoothGatt.GATT_REQUEST_NOT_SUPPORTED, 0, null)
+                        if (valid && !responseSent) invalidateMicSession()
                     }
                     return
                 }

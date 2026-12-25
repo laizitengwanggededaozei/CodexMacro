@@ -9,6 +9,7 @@ namespace CodexMacro.Receiver;
 internal sealed class AudioHandshake(int epoch, int payload)
 {
     private int sequence;
+    internal int Epoch => epoch;
     internal static int NewEpoch() => RandomNumberGenerator.GetInt32(1, int.MaxValue);
     internal async Task NegotiateAsync(ChannelReader<byte[]> acknowledgements, Func<byte[], CancellationToken, Task> write,
         TimeSpan timeout, CancellationToken stop)
@@ -28,17 +29,21 @@ internal sealed class AudioHandshake(int epoch, int payload)
             await write(hello, token);
             using var wait = CancellationTokenSource.CreateLinkedTokenSource(token);
             wait.CancelAfter(timeout);
+            bool matched = false;
             try {
-                while (true) {
+                while (!matched) {
                     var reply = await acknowledgements.ReadAsync(wait.Token);
-                    if (!Matches(reply, epoch, probe)) continue;
-                    var commit = new byte[9]; commit[0] = 5;
-                    BinaryPrimitives.WriteInt32LittleEndian(commit.AsSpan(1), epoch);
-                    BinaryPrimitives.WriteInt32LittleEndian(commit.AsSpan(5), probe);
-                    await write(commit, token);
-                    return;
+                    matched = Matches(reply, epoch, probe);
                 }
             } catch (OperationCanceledException) when (!token.IsCancellationRequested) { }
+            if (matched) {
+                // COMMIT write failure is not an ACK timeout. Abort this GATT session, never advance on ambiguity.
+                var commit = new byte[9]; commit[0] = 5;
+                BinaryPrimitives.WriteInt32LittleEndian(commit.AsSpan(1), epoch);
+                BinaryPrimitives.WriteInt32LittleEndian(commit.AsSpan(5), probe);
+                await write(commit, token);
+                return;
+            }
         }
         throw new IOException("Audio READY acknowledgement was not received");
     }

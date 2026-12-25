@@ -19,6 +19,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -91,6 +92,9 @@ class MainActivity : ComponentActivity() {
                     val value by service.micReadiness.collectAsState()
                     value
                 } else 0
+                LaunchedEffect(audioPayload >= 120) {
+                    if (audioPayload >= 120 && micStatus.value in listOf("pair", "error")) micStatus.value = "idle"
+                }
                 val shownState = when {
                     !state.isConnected || !phoneMic.enabled -> state
                     micStatus.value in listOf("connecting", "recording", "error", "permission") ->

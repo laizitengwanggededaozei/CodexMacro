@@ -35,6 +35,7 @@ class VirtualMicTest {
         override val state = MutableStateFlow(ControllerState(phase = ControllerPhase.CONNECTED))
         private val handshake = MicLinkHandshake(SystemClock::elapsedRealtime, leaseMs = 120_000)
         override val micPayloadLimit get() = handshake.payload
+        override val micEpoch get() = handshake.epoch
         fun establish(epoch: Int) {
             handshake.subscription(true)
             checkNotNull(handshake.hello(MicLinkHandshake.Probe(epoch, 1, 244)))

@@ -40,6 +40,17 @@ async Task VerifyHandshake()
     catch (IOException) { refused = true; }
     if (!refused || sent.Count != 2 || sent.Any(b => b[0] != 0)) throw new InvalidDataException("Receiver committed without phone ACK");
     Console.WriteLine("PASS absent ACK: no ready/COMMIT");
+    var commitFail = Channel.CreateUnbounded<byte[]>();
+    int attempted = 0; bool commitFailure = false;
+    try {
+        await new AudioHandshake(789, 244).NegotiateAsync(commitFail.Reader, (b, _) => {
+            attempted++;
+            if (b[0] == 5) throw new OperationCanceledException("injected COMMIT failure");
+            commitFail.Writer.TryWrite(b[..9]); return Task.CompletedTask;
+        }, TimeSpan.FromMilliseconds(100), stop.Token);
+    } catch (OperationCanceledException) { commitFailure = true; }
+    if (!commitFailure || attempted != 2) throw new InvalidDataException("COMMIT failure retried as ACK loss");
+    Console.WriteLine("PASS COMMIT failure: no misleading HELLO retry");
 }
 await VerifyHandshake();
 var trace = File.ReadAllLines(args.Single());
@@ -50,6 +61,8 @@ if (packets.Length < 5 || packets[0].Type != 1 || packets[^1].Type != 3 ||
     throw new InvalidDataException("Expected one complete Android session with at least three DATA packets");
 int frames = packets.Sum(p => p.Frames.Count);
 var id = packets[0].Id;
+var epoch = packets[0].Sequence;
+if (epoch <= 0) throw new InvalidDataException("START does not bind negotiated receiver epoch");
 string Ack(byte type) => "RX " + Convert.ToBase64String(AudioPacket.Ack(type, id));
 if (trace.Length != packets.Length + 2 || trace[1] != Ack(1) || trace[^1] != Ack(3))
     throw new InvalidDataException("Unexpected Android handshake");
@@ -66,7 +79,7 @@ async Task Replay(string scenario, IEnumerable<byte[]> input, string[] replies, 
         if (value[0] == 3 && !sink.Drained) throw new InvalidDataException("Early END acknowledgement");
         actual.Add("RX " + Convert.ToBase64String(value));
         return Task.CompletedTask;
-    }, timeout.Token);
+    }, timeout.Token, epoch);
     if (!actual.SequenceEqual(replies) || sink.Frames != expectedFrames || sink.Drained != drain || !sink.Disposed)
         throw new InvalidDataException($"{scenario}: ACKs={string.Join(",", actual)}, frames={sink.Frames}, drain={sink.Drained}, disposed={sink.Disposed}");
     Console.WriteLine($"PASS {scenario}: {sink.Frames} PCM frames, {sink.Frames * 20} ms decoded, drained={sink.Drained}");
@@ -76,6 +89,8 @@ await Replay("complete", tx, [trace[1], trace[^1]], frames, true);
 await Replay("drop second DATA", tx.Where((_, i) => i != 2), [trace[1], Ack(4)], packets[1].Frames.Count, false);
 await Replay("drop last DATA", tx.Where((_, i) => i != tx.Count - 2), [trace[1], Ack(4)], frames - packets[^2].Frames.Count, false);
 await Replay("disconnect before END", tx.SkipLast(1), [trace[1]], frames, false);
+var staleStart = tx[0].ToArray(); BinaryPrimitives.WriteInt32LittleEndian(staleStart.AsSpan(5), epoch + 1);
+await Replay("stale epoch START ignored", new [] { staleStart }.Concat(tx), [trace[1], trace[^1]], frames, true);
 
 sealed class ProbeSink : IAudioSink
 {
