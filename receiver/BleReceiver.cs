@@ -135,17 +135,6 @@ internal sealed class BleReceiver(Action<string> status)
             if (result != GattCommunicationStatus.Success) throw new IOException("Bluetooth acknowledgement failed");
         }
 
-        IAudioSink? sink = null;
-        IOpusDecoder? decoder = null;
-        int id = 0, nextSequence = 0, frames = 0;
-        void Cleanup()
-        {
-            sink?.Dispose();
-            decoder?.Dispose();
-            sink = null;
-            decoder = null;
-        }
-
         data.ValueChanged += OnValue;
         device.ConnectionStatusChanged += OnDisconnect;
         try {
@@ -157,11 +146,35 @@ internal sealed class BleReceiver(Action<string> status)
             BinaryPrimitives.WriteUInt16LittleEndian(ready.AsSpan(5), (ushort)payload);
             await Reply(ready);
             status("已连接 " + device.Name + " · 长按手机麦克风说话");
-            while (!stop.IsCancellationRequested && device.ConnectionStatus == BluetoothConnectionStatus.Connected) {
+            await ProcessAudio(queue.Reader, () => device.ConnectionStatus == BluetoothConnectionStatus.Connected,
+                WaveSink.Open, Reply, stop);
+        } finally {
+            data.ValueChanged -= OnValue;
+            device.ConnectionStatusChanged -= OnDisconnect;
+            try { await data.WriteClientCharacteristicConfigurationDescriptorAsync(GattClientCharacteristicConfigurationDescriptorValue.None); } catch { }
+        }
+    }
+
+    internal async Task ProcessAudio(ChannelReader<byte[]> reader, Func<bool> connected,
+        Func<IAudioSink?> openSink, Func<byte[], Task> Reply, CancellationToken stop)
+    {
+        IAudioSink? sink = null;
+        IOpusDecoder? decoder = null;
+        int id = 0, nextSequence = 0, frames = 0;
+        void Cleanup()
+        {
+            sink?.Dispose();
+            decoder?.Dispose();
+            sink = null;
+            decoder = null;
+        }
+
+        try {
+            while (!stop.IsCancellationRequested && connected()) {
                 byte[] raw;
                 using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop)) {
                     timeout.CancelAfter(TimeSpan.FromSeconds(3));
-                    try { raw = await queue.Reader.ReadAsync(timeout.Token); }
+                    try { raw = await reader.ReadAsync(timeout.Token); }
                     catch (OperationCanceledException) when (!stop.IsCancellationRequested) {
                         if (sink != null) { Cleanup(); await Reply(AudioPacket.Ack(4, id)); status("语音传输超时，请松开重试"); }
                         continue;
@@ -173,7 +186,7 @@ internal sealed class BleReceiver(Action<string> status)
                     if (sink != null) { await Reply(AudioPacket.Ack(4, p.Id)); continue; }
                     id = p.Id; nextSequence = 0; frames = 0;
                     try {
-                        sink = WaveSink.Open();
+                        sink = openSink();
                         if (sink == null) { await Reply(AudioPacket.Ack(4, id)); status("请先安装 VB-CABLE"); continue; }
                         decoder = OpusCodecFactory.CreateDecoder(48000, 1);
                     } catch { Cleanup(); await Reply(AudioPacket.Ack(4, id)); continue; }
@@ -208,10 +221,7 @@ internal sealed class BleReceiver(Action<string> status)
                 }
             }
         } finally {
-            data.ValueChanged -= OnValue;
-            device.ConnectionStatusChanged -= OnDisconnect;
             Cleanup();
-            try { await data.WriteClientCharacteristicConfigurationDescriptorAsync(GattClientCharacteristicConfigurationDescriptorValue.None); } catch { }
         }
     }
 }

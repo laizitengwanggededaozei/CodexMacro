@@ -10,9 +10,20 @@ permissions:
 jobs:
   android:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Offline focused Tab verification checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 tools/verify-device.py self-test
+          rc=0
+          python3 tools/verify-device.py doctor --commit "$GITHUB_SHA" || rc=$?
+          test "$rc" -eq 2
+          echo "Focused Tab offline checks passed; real Windows/Android and Codex behavior NOT TESTED." >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -21,8 +32,8 @@ jobs:
       - uses: android-actions/setup-android@v4
         with:
           packages: platform-tools
-      - name: Unit tests and debug APK
-        run: ./gradlew -Pandroid.builder.sdkDownload=true :app:testDebugUnitTest :app:assembleDebug
+      - name: Unit tests, debug APK and unsigned release candidate
+        run: ./gradlew -Pandroid.builder.sdkDownload=true :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease
       - name: Verify APK signature and summarize tests
         shell: bash
         run: |
@@ -49,6 +60,75 @@ jobs:
           print(" | ".join(f"{k}: {v}" for k, v in totals.items()))
           PY
           sha256sum "$apk" >> "$GITHUB_STEP_SUMMARY"
+      - name: Test exact release policy with disposable fixtures
+        run: bash scripts/test-release-policy.sh
+      - name: Test signer/version guards and actual in-place update with disposable keys
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          EXPECTED_CERT: ${{ vars.ANDROID_RELEASE_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          # Keep static package/signing checks on all builds. A real emulator is
+          # required for signing/upgrade changes and release-eligible main pushes.
+          export RUN_EMULATOR=false
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch || ( "$GITHUB_EVENT_NAME" == push && -n "$EXPECTED_CERT" ) ]]; then
+            RUN_EMULATOR=true
+          elif [[ -z "$BASE_SHA" ]] || ! git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null; then
+            RUN_EMULATOR=true
+          elif git diff --name-only "$BASE_SHA" HEAD | grep -E '^(app/build\.gradle\.kts|app/src/main/AndroidManifest\.xml|gradle/.*|gradlew(\.bat)?|gradle\.properties|settings\.gradle\.kts|build\.gradle\.kts|scripts/.*(android|release).*|\.github/workflows/(audio-integration|publish-beta)\.yml)$' >/dev/null; then
+            RUN_EMULATOR=true
+          fi
+          bash scripts/test-android-upgrade.sh
+      - name: Record unsigned release APK verification artifact
+        if: github.event_name == 'pull_request'
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk=app/build/outputs/apk/release/app-release-unsigned.apk
+          test -f "$apk"
+          sha256sum "$apk" | tee unsigned-apk-sha256.txt
+          cat unsigned-apk-sha256.txt >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'pull_request'
+        with:
+          name: CodexMacro-android-UNSIGNED-verification-only
+          path: |
+            app/build/outputs/apk/release/app-release-unsigned.apk
+            unsigned-apk-sha256.txt
+          retention-days: 7
+          if-no-files-found: error
+      - name: Build and verify the maintainer-signed release APK (main push only)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.ANDROID_RELEASE_CERT_SHA256 != ''
+        shell: bash
+        env:
+          RELEASE_KEYSTORE_B64: ${{ secrets.ANDROID_RELEASE_KEYSTORE_B64 }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.ANDROID_RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEY_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.ANDROID_RELEASE_KEY_ALIAS }}
+          EXPECTED_CERT: ${{ vars.ANDROID_RELEASE_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED_CERT" =~ ^[[:xdigit:]]{64}$ ]] || { echo "Set the real public release certificate fingerprint" >&2; exit 1; }
+          test -n "$RELEASE_KEYSTORE_B64" && test -n "$RELEASE_STORE_PASSWORD" && test -n "$RELEASE_KEY_PASSWORD" && test -n "$RELEASE_KEY_ALIAS"
+          # Never persist credentials or upload the keystore. Only the public cert pin belongs in settings.
+          umask 077
+          key="$(mktemp)"
+          trap 'rm -f "$key"' EXIT
+          printf '%s' "$RELEASE_KEYSTORE_B64" | base64 --decode > "$key"
+          signer="$(find "$ANDROID_HOME/build-tools" -maxdepth 2 -type f -name apksigner | sort -V | tail -1)"
+          "$signer" sign --ks "$key" --ks-pass env:RELEASE_STORE_PASSWORD --key-pass env:RELEASE_KEY_PASSWORD --ks-key-alias "$RELEASE_KEY_ALIAS" --out app-release.apk app/build/outputs/apk/release/app-release-unsigned.apk
+          bash scripts/verify-android-package.sh app-release.apk "$EXPECTED_CERT" 4 | tee android-release-receipt.txt
+          sha256sum app-release.apk >> android-release-receipt.txt
+          cat android-release-receipt.txt >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.ANDROID_RELEASE_CERT_SHA256 != ''
+        with:
+          name: CodexMacro-android-release
+          path: |
+            app-release.apk
+            android-release-receipt.txt
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -77,9 +157,15 @@ jobs:
           $result = Start-Process -FilePath $exe -ArgumentList '--self-test' -Wait -PassThru
           if ($result.ExitCode -ne 0) { throw "Receiver self-test failed: $($result.ExitCode)" }
           "Windows receiver self-test passed at $env:GITHUB_SHA" >> $env:GITHUB_STEP_SUMMARY
-          (Get-FileHash -Algorithm SHA256 $exe).Hash >> $env:GITHUB_STEP_SUMMARY
+          $digest = (Get-FileHash -Algorithm SHA256 $exe).Hash
+          $digest >> $env:GITHUB_STEP_SUMMARY
+          $signature = Get-AuthenticodeSignature -LiteralPath $exe
+          [ordered]@{ sha256 = $digest; status = $signature.Status.ToString(); signerThumbprint = $signature.SignerCertificate.Thumbprint } | ConvertTo-Json | Set-Content -Encoding utf8 publish/windows-signature.json
+          "Windows Authenticode status: $($signature.Status)" >> $env:GITHUB_STEP_SUMMARY
       - uses: actions/upload-artifact@v4
         with:
           name: CodexMacro-receiver-win-x64
-          path: publish/CodexMacro.Receiver.exe
+          path: |
+            publish/CodexMacro.Receiver.exe
+            publish/windows-signature.json
           if-no-files-found: error
