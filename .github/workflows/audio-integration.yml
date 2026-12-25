@@ -82,6 +82,7 @@ jobs:
           EXPECTED_CERT: ${{ vars.ANDROID_RELEASE_CERT_SHA256 }}
         run: |
           set -euo pipefail
+          [[ "$EXPECTED_CERT" =~ ^[[:xdigit:]]{64}$ ]] || { echo "Set the real public release certificate fingerprint" >&2; exit 1; }
           test -n "$RELEASE_KEYSTORE_B64" && test -n "$RELEASE_STORE_PASSWORD" && test -n "$RELEASE_KEY_PASSWORD" && test -n "$RELEASE_KEY_ALIAS"
           # Never persist credentials or upload the keystore. Only the public cert pin belongs in settings.
           umask 077

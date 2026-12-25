@@ -80,7 +80,7 @@ jobs:
           set -euo pipefail
           version="${RELEASE_TAG#v}"
           mkdir -p /tmp/beta/android /tmp/beta/windows dist
-          test -n "$EXPECTED_ANDROID_CERT" || { echo "Configure persistent Android release signing first" >&2; exit 1; }
+          [[ "$EXPECTED_ANDROID_CERT" =~ ^[[:xdigit:]]{64}$ ]] || { echo "Configure persistent Android release signing first" >&2; exit 1; }
           gh run download "$BUILD_RUN" -n CodexMacro-android-release -D /tmp/beta/android
           gh run download "$BUILD_RUN" -n CodexMacro-receiver-win-x64 -D /tmp/beta/windows
           # The previous *published* beta is the real compatibility baseline, not a
@@ -98,15 +98,10 @@ jobs:
           gh release download "$previous" --repo "$GH_REPO" --pattern '*-Android.apk' -D /tmp/beta/previous
           mapfile -t old_apks < <(find /tmp/beta/previous -type f -name '*.apk')
           [[ "${#old_apks[@]}" -eq 1 ]]
-          signer="$(find "$ANDROID_HOME/build-tools" -maxdepth 2 -type f -name apksigner | sort -V | tail -1)"
-          old_signature="$("$signer" verify --print-certs "${old_apks[0]}")"
-          mapfile -t old_signers < <(sed -n 's/^Signer #[0-9]\+ certificate SHA-256 digest: //p' <<< "$old_signature")
-          [[ "${#old_signers[@]}" -eq 1 ]]
-          old_cert="${old_signers[0],,}"
-          old_badging="$("$(dirname "$signer")/aapt" dump badging "${old_apks[0]}")"
-          old_code="$(sed -n "s/^package: .*versionCode='\([0-9]*\)'.*/\1/p" <<< "$old_badging")"
+          previous_identity="$(bash scripts/verify-android-package.sh "${old_apks[0]}" --inspect 0)"
+          old_cert="$(sed -n 's/^signerSHA256=//p' <<< "$previous_identity")"
+          old_code="$(sed -n 's/^versionCode=//p' <<< "$previous_identity")"
           [[ "$old_code" =~ ^[0-9]+$ ]] && (( old_code >= 4 ))
-          bash scripts/verify-android-package.sh "${old_apks[0]}" "$old_cert" 0
           bash scripts/verify-android-package.sh /tmp/beta/android/app-release.apk "$EXPECTED_ANDROID_CERT" "$old_code"
           migration_note="$(bash scripts/verify-release-policy.sh android-transition "$previous" "$old_cert" "$EXPECTED_ANDROID_CERT" "$LEGACY_REINSTALL")"
           # Verify the actual artifact hash against the receipt from the exact successful main run.

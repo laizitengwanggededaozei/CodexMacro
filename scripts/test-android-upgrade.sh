@@ -25,9 +25,15 @@ sign good old old
 sign wrong new wrong
 sign good new new
 expected="$(keytool -exportcert -alias fixture -keystore "$work/good.p12" -storepass fixture-only | sha256sum | cut -d' ' -f1)"
-reject() { if "$@"; then echo "Unexpected acceptance" >&2; exit 1; fi; }
-reject bash scripts/verify-android-package.sh "$work/wrong.apk" "$expected" 4
-reject bash scripts/verify-android-package.sh "$work/old.apk" "$expected" 4
+reject() {
+  local reason="$1"; shift
+  local result
+  if result="$("$@" 2>&1)"; then echo "Unexpected acceptance" >&2; exit 1; fi
+  printf '%s\n' "$result"
+  grep -Fq "$reason" <<< "$result"
+}
+reject 'APK signer does not match expected certificate' bash scripts/verify-android-package.sh "$work/wrong.apk" "$expected" 4
+reject 'APK versionCode must be greater than 4' bash scripts/verify-android-package.sh "$work/old.apk" "$expected" 4
 bash scripts/verify-android-package.sh "$work/new.apk" "$expected" 4
 # Verify the actual non-debug release candidate using a disposable key too.
 # This artifact is removed by the trap and never used for publishing.
