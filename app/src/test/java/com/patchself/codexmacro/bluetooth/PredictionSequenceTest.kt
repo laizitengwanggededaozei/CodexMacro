@@ -6,10 +6,15 @@ import org.junit.Test
 class PredictionSequenceTest {
     @Test
     fun exactFourReportsUseHidAltLReleaseTabReleaseAndNeverEnter() {
-        val sequence = PredictionSequence()
+        var now = 0L
+        val sequence = PredictionSequence { now }
         var step: PredictionSequence.Step? = PredictionSequence.Step.FocusDown
         val reports = mutableListOf<List<Byte>>()
         while (step != null) {
+            if (step == PredictionSequence.Step.TabDown) {
+                assertFalse(sequence.maySend(step, eligible = true))
+                now += PredictionSequence.focusSettleMs
+            }
             assertTrue(sequence.maySend(step, eligible = true))
             reports.add(step.report().toList())
             step = sequence.completed(step, success = true, eligible = true)
@@ -23,27 +28,81 @@ class PredictionSequenceTest {
     }
 
     @Test
+    fun tabOnlyWithinBoundedNeutralWindowAndExactlyOnce() {
+        var time = 500L
+        val sequence = PredictionSequence { time }
+        val focusDown = PredictionSequence.Step.FocusDown
+        val focusUp = PredictionSequence.Step.FocusUp
+        val tabDown = PredictionSequence.Step.TabDown
+        val tabUp = PredictionSequence.Step.TabUp
+        assertFalse(sequence.maySend(tabDown, eligible = true))
+        assertEquals(focusUp, sequence.completed(focusDown, success = true, eligible = true))
+        time += 50L
+        assertEquals(tabDown, sequence.completed(focusUp, success = true, eligible = true))
+        time += 199L
+        assertFalse(sequence.maySend(tabDown, eligible = true))
+        time++
+        assertFalse(sequence.maySend(tabDown, eligible = false))
+        assertTrue(sequence.maySend(tabDown, eligible = true))
+        assertEquals(tabUp, sequence.completed(tabDown, success = true, eligible = true))
+        assertFalse(sequence.maySend(tabDown, eligible = true))
+        // Even a very late, disconnected key release remains neutral.
+        time += 5_000L
+        assertTrue(sequence.maySend(tabUp, eligible = false))
+        assertNull(sequence.completed(tabUp, success = true, eligible = false))
+        assertArrayEquals(ByteArray(8), tabUp.report())
+    }
+
+    @Test
+    fun interruptedOrExpiredContinuationCannotAffectNewSession() {
+        var time = 0L
+        val old = PredictionSequence { time }
+        val focusUp = PredictionSequence.Step.FocusUp
+        val tabDown = PredictionSequence.Step.TabDown
+        assertEquals(tabDown, old.completed(focusUp, success = true, eligible = true))
+        old.cancel() // competing action or disconnection
+        time += PredictionSequence.focusSettleMs
+        val fresh = PredictionSequence { time }
+        assertTrue(fresh.maySend(PredictionSequence.Step.FocusDown, eligible = true))
+        assertFalse(old.maySend(tabDown, eligible = true))
+        assertFalse(fresh.maySend(tabDown, eligible = true))
+        assertEquals(tabDown, fresh.completed(focusUp, success = true, eligible = true))
+        time += 501L
+        assertFalse(fresh.maySend(tabDown, eligible = true)) // queued too long
+        // A new press delayed in the transport queue beyond its age limit is stale.
+        val delayed = PredictionSequence { time }
+        time += 1_001L
+        assertFalse(delayed.maySend(PredictionSequence.Step.FocusDown, eligible = true))
+        // Slow focus completion cannot extend the original 1s request deadline.
+        val late = PredictionSequence { time }
+        time += 850L
+        assertEquals(tabDown, late.completed(focusUp, success = true, eligible = true))
+        time += PredictionSequence.focusSettleMs
+        assertFalse(late.maySend(tabDown, eligible = true))
+    }
+
+    @Test
     fun cancellationBeforeFirstPressAndAfterFocusReleaseNeverSendsTab() {
-        val sequence = PredictionSequence()
+        val sequence = PredictionSequence { 0L }
         assertFalse(sequence.maySend(PredictionSequence.Step.FocusDown, eligible = false))
         sequence.cancel()
         assertFalse(sequence.maySend(PredictionSequence.Step.FocusDown, eligible = true))
         assertFalse(sequence.maySend(PredictionSequence.Step.TabDown, eligible = true))
         assertNull(sequence.completed(PredictionSequence.Step.FocusUp, success = true, eligible = true))
         // A reconnect must use a new sequence, not restart an old cancelled one.
-        assertTrue(PredictionSequence().maySend(PredictionSequence.Step.FocusDown, eligible = true))
+        assertTrue(PredictionSequence { 0L }.maySend(PredictionSequence.Step.FocusDown, eligible = true))
     }
 
     @Test
     fun readinessLossOrCancelAfterEitherDownOnlyReleases() {
         for (step in listOf(PredictionSequence.Step.FocusDown, PredictionSequence.Step.TabDown)) {
-            val sequence = PredictionSequence()
+            val sequence = PredictionSequence { 0L }
             val next = sequence.completed(step, success = true, eligible = false)
             assertEquals(PredictionSequence.Step.RecoveryRelease, next)
             assertArrayEquals(ByteArray(8), next!!.report())
             assertTrue(sequence.maySend(next, eligible = false))
             assertNull(sequence.completed(next, success = true, eligible = true))
-            val cancelled = PredictionSequence().apply { cancel() }
+            val cancelled = PredictionSequence { 0L }.apply { cancel() }
             assertEquals(PredictionSequence.Step.RecoveryRelease,
                 cancelled.completed(step, success = true, eligible = true))
         }
@@ -65,7 +124,7 @@ class PredictionSequenceTest {
     @Test
     fun rejectedPressDidNotReachHostSoNoRecoveryOrReconnectIsNeeded() {
         for (step in listOf(PredictionSequence.Step.FocusDown, PredictionSequence.Step.TabDown)) {
-            val sequence = PredictionSequence()
+            val sequence = PredictionSequence { 0L }
             assertNull(sequence.completed(step, success = false, eligible = true, enqueueRejected = true))
             assertFalse(sequence.maySend(PredictionSequence.Step.TabDown, eligible = true))
         }
@@ -74,7 +133,7 @@ class PredictionSequenceTest {
     @Test
     fun failedNotificationNeverAdvancesToAnotherPressAndRecoveryIsNotRetriedBlindly() {
         for (step in PredictionSequence.Step.entries.filter { it != PredictionSequence.Step.RecoveryRelease }) {
-            val sequence = PredictionSequence()
+            val sequence = PredictionSequence { 0L }
             val next = sequence.completed(step, success = false, eligible = true)
             assertEquals(PredictionSequence.Step.RecoveryRelease, next)
             assertFalse(sequence.maySend(PredictionSequence.Step.TabDown, eligible = true))

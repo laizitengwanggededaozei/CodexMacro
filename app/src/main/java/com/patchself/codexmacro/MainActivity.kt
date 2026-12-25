@@ -140,7 +140,12 @@ class MainActivity : ComponentActivity() {
                         startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
                     },
                     onKey = { key, action, agent ->
-                        if (key == "ACT10") micHeld.value = action == 1
+                        if (key == "ACT10") {
+                            // Phone-input capture can defer the native microphone
+                            // report; cancel a pending Tab immediately on touch.
+                            service?.cancelPrediction()
+                            micHeld.value = action == 1
+                        }
                         if (key == "ACT10" && (phoneMic.enabled || micPress)) {
                             if (action == 1) {
                                 micPress = true
@@ -167,6 +172,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onPause() {
+        boundService.value?.cancelPrediction()
         phoneMic.cancel()
         micHeld.value = false
         super.onPause()

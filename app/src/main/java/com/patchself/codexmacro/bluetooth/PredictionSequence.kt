@@ -2,8 +2,15 @@ package com.patchself.codexmacro.bluetooth
 
 import com.patchself.codexmacro.protocol.CodexProtocol
 
-/** One deliberate focus-then-Tab gesture. Only notification completion advances it. */
-internal class PredictionSequence {
+/**
+ * One deliberate focus-then-Tab gesture. After Alt+L is released, allow a
+ * short settling interval for the desktop UI to process focus. Transport
+ * completion is not a focus or suggestion acknowledgement.
+ */
+internal class PredictionSequence(private val now: () -> Long) {
+    private val started = now()
+    private var focusReleasedAt: Long? = null
+    private var tabCompleted = false
     enum class Step(val binding: CustomKeyBinding?, val pressed: Boolean) {
         FocusDown(CustomKeyBinding(key = KeyboardKey.L, modifiers = KeyboardModifier.Option.mask), true),
         FocusUp(null, false),
@@ -20,7 +27,17 @@ internal class PredictionSequence {
     fun cancel() { cancelled = true }
 
     /** Presses require an eligible session; releases must neutralize any possible held key. */
-    fun maySend(step: Step, eligible: Boolean): Boolean = !step.pressed || (!cancelled && eligible)
+    fun maySend(step: Step, eligible: Boolean): Boolean {
+        if (!step.pressed) return true
+        if (cancelled || !eligible) return false
+        val elapsed = now() - started
+        return when (step) {
+            Step.FocusDown -> elapsed in 0..maxRequestAgeMs
+            Step.TabDown -> !tabCompleted && elapsed in 0..maxRequestAgeMs &&
+                focusReleasedAt?.let { now() - it in focusSettleMs..maxFocusAgeMs } == true
+            else -> false
+        }
+    }
 
     /** A failed press or release may have left a key down; send only a neutral recovery report. */
     fun completed(step: Step, success: Boolean, eligible: Boolean, enqueueRejected: Boolean = false): Step? {
@@ -33,10 +50,25 @@ internal class PredictionSequence {
         if (cancelled || !eligible) return if (step.pressed) Step.RecoveryRelease else null
         return when (step) {
             Step.FocusDown -> Step.FocusUp
-            Step.FocusUp -> Step.TabDown
-            Step.TabDown -> Step.TabUp
+            Step.FocusUp -> {
+                if (focusReleasedAt != null) return null
+                focusReleasedAt = now()
+                Step.TabDown
+            }
+            Step.TabDown -> {
+                tabCompleted = true
+                Step.TabUp
+            }
             Step.TabUp, Step.RecoveryRelease -> null
         }
+    }
+
+    companion object {
+        // A diagnostic candidate based on the observed Alt+L then Tab interaction.
+        // Do not send a delayed key if queued commands or sleep make it stale.
+        const val focusSettleMs = 200L
+        private const val maxFocusAgeMs = 500L
+        private const val maxRequestAgeMs = 1_000L
     }
 }
 

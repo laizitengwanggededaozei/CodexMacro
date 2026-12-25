@@ -491,6 +491,7 @@ class CodexMicroService : Service(), MicTransport {
 
     /** sendShortcut emits a standard keyboard press or release report for a custom layer key. */
     fun sendShortcut(binding: CustomKeyBinding, pressed: Boolean) {
+        cancelPrediction()
         val device = connectedDevice ?: return
         val characteristic = keyboardInputReport ?: return
         if (!keyboardNotificationsEnabled || (pressed && !_state.value.readiness.keyboardReady)) return
@@ -505,7 +506,7 @@ class CodexMicroService : Service(), MicTransport {
         if (Looper.myLooper() != handler.looper || !predictionEligible() || activePrediction != null) return
         val device = connectedDevice ?: return
         val characteristic = keyboardInputReport ?: return
-        val sequence = PredictionSequence()
+        val sequence = PredictionSequence(SystemClock::elapsedRealtime)
         activePrediction = sequence
         controlNotifications.addLast(predictionNotification(device, characteristic, sequence, PredictionSequence.Step.FocusDown))
         pumpNotifications()
@@ -521,7 +522,7 @@ class CodexMicroService : Service(), MicTransport {
         sequence: PredictionSequence, step: PredictionSequence.Step,
     ) = QueuedGattNotification(device, characteristic, step.report(), prediction = PredictionDispatch(sequence, step))
 
-    private fun cancelPrediction() {
+    internal fun cancelPrediction() {
         val sequence = activePrediction ?: return
         sequence.cancel()
         // If no report went out, nothing needs to be neutralized. Otherwise the
@@ -532,8 +533,8 @@ class CodexMicroService : Service(), MicTransport {
         }
     }
 
-    // Called on the same main owner as the GATT queue. Each continuation goes
-    // to the front: no other pending native or keyboard action can split the sequence.
+    // Called on the same main owner as the GATT queue. Prioritize key release;
+    // only the neutral focus-settling interval may yield to other traffic.
     private fun completePrediction(notification: QueuedGattNotification, success: Boolean, enqueueRejected: Boolean = false): Boolean {
         if (!predictionReleaseBarrier.canNotify) return false
         val dispatch = notification.prediction ?: return true
@@ -555,9 +556,30 @@ class CodexMicroService : Service(), MicTransport {
             blockPredictionTransport(notification.device, "prediction keyboard unsubscribed before release")
             return false
         }
-        controlNotifications.addFirst(predictionNotification(
-            notification.device, notification.characteristic, sequence, next,
-        ))
+        if (next == PredictionSequence.Step.TabDown) {
+            val epoch = transportEpoch
+            handler.postDelayed({
+                // No modifier is held here. A new controller action cancels this
+                // sequence; reconnect, expired timing, or competing queued native
+                // controls also prevent a late Tab from landing in another view.
+                if (activePrediction !== sequence) return@postDelayed
+                if (epoch != transportEpoch || notification.device.address != connectedDevice?.address ||
+                    !sequence.maySend(next, predictionEligible()) ||
+                    sendingReports || pendingReports.isNotEmpty() || pendingJoystickJson != null
+                ) {
+                    cancelPrediction()
+                    return@postDelayed
+                }
+                controlNotifications.addFirst(predictionNotification(
+                    notification.device, notification.characteristic, sequence, next,
+                ))
+                pumpNotifications()
+            }, PredictionSequence.focusSettleMs)
+        } else {
+            controlNotifications.addFirst(predictionNotification(
+                notification.device, notification.characteristic, sequence, next,
+            ))
+        }
         return true
     }
 
@@ -575,6 +597,7 @@ class CodexMicroService : Service(), MicTransport {
      * interleave with an earlier fragmented RPC. The GATT completion owns neutral. */
     fun sendJoystickPulse(angle: Double) {
         if (Looper.myLooper() != handler.looper || !radialEligible() || angle !in listOf(0.0, .25, .5, .75)) return
+        cancelPrediction()
         val pulse = RadialPulse(angle, radialEpoch)
         pendingReports.addLast(NativeReport(pulse.report(RadialPulse.Step.Direction), pulse))
         if (!sendingReports) sendNextReport()
@@ -613,6 +636,7 @@ class CodexMicroService : Service(), MicTransport {
     fun sendJoystick(angle: Double, distance: Double) {
         if (distance != 0.0 && !_state.value.readiness.nativeControlReady) return
         if (!codexSessionActive || !inputNotificationsEnabled || connectedDevice == null) return
+        cancelPrediction()
         val compactAngle = (angle * joystickPrecision).roundToInt() / joystickPrecision
         val compactDistance = (distance * joystickPrecision).roundToInt() / joystickPrecision
         val request = buildJsonObject {
@@ -1207,6 +1231,7 @@ class CodexMicroService : Service(), MicTransport {
             handler.post { sendJson(json) }
             return
         }
+        cancelPrediction()
         if (!_state.value.readiness.nativeControlReady) return
         enqueueControlJson(json)
     }
