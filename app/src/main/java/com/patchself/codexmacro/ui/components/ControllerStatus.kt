@@ -28,6 +28,7 @@ import androidx.compose.ui.res.stringResource
 import com.patchself.codexmacro.R
 import com.patchself.codexmacro.protocol.ControllerPhase
 import com.patchself.codexmacro.protocol.ControllerState
+import com.patchself.codexmacro.protocol.ControllerReadiness
 import com.patchself.codexmacro.ui.theme.CodexMacroTheme
 
 @Composable
@@ -39,10 +40,11 @@ fun ControllerStatus(
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
     vertical: Boolean = false,
+    activeLayer: Int = 0,
 ) {
     if (vertical) {
         Column(modifier.fillMaxWidth()) {
-            StatusIdentity(state)
+            StatusIdentity(state, activeLayer)
             BatteryStatus(state, Modifier.padding(top = 12.dp))
             StatusActions(
                 state = state,
@@ -61,7 +63,7 @@ fun ControllerStatus(
         if (maxWidth < 520.dp) {
             Column {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    StatusIdentity(state, Modifier.weight(1f))
+                    StatusIdentity(state, activeLayer, Modifier.weight(1f))
                     BatteryStatus(state, Modifier.padding(start = 8.dp))
                 }
                 StatusActions(
@@ -75,7 +77,7 @@ fun ControllerStatus(
             }
         } else {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                StatusIdentity(state)
+                StatusIdentity(state, activeLayer)
                 Spacer(Modifier.weight(1f))
                 BatteryStatus(state, Modifier.padding(horizontal = 10.dp))
                 StatusActions(
@@ -91,12 +93,12 @@ fun ControllerStatus(
 }
 
 @Composable
-private fun StatusIdentity(state: ControllerState, modifier: Modifier = Modifier) {
+private fun StatusIdentity(state: ControllerState, activeLayer: Int, modifier: Modifier = Modifier) {
     Column(modifier) {
         Text(stringResource(R.string.controller_name), color = Color(0xFF181714), fontWeight = FontWeight.Black, fontSize = 20.sp)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Box(Modifier.size(7.dp).background(phaseColor(state.phase), CircleShape))
-            Text(phaseLabel(state.phase), color = Color(0xFF656159), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            Box(Modifier.size(7.dp).background(phaseColor(state, activeLayer), CircleShape))
+            Text(phaseLabel(state, activeLayer), color = Color(0xFF656159), fontSize = 11.sp, fontWeight = FontWeight.Bold)
             Text(
                 text = "· ${state.hostName ?: stringResource(R.string.default_desktop_name)}",
                 color = Color(0xFF77736B),
@@ -130,7 +132,7 @@ private fun StatusActions(
     vertical: Boolean = false,
 ) {
     val content: @Composable () -> Unit = {
-        if (state.phase == ControllerPhase.ADVERTISING) {
+        if (state.phase == ControllerPhase.ADVERTISING && !state.readiness.bluetoothLinked) {
             StatusButton(stringResource(R.string.action_pair), onOpenBluetoothSettings, vertical)
         }
         StatusButton(stringResource(R.string.action_settings), onOpenSettings, vertical)
@@ -169,21 +171,22 @@ private fun StatusButton(label: String, onClick: () -> Unit, fillWidth: Boolean)
     }
 }
 
-private fun phaseColor(phase: ControllerPhase): Color = when (phase) {
-    ControllerPhase.CONNECTED -> Color(0xFF38B779)
-    ControllerPhase.ADVERTISING, ControllerPhase.STARTING -> Color(0xFFE6A23C)
-    ControllerPhase.ERROR, ControllerPhase.UNSUPPORTED -> Color(0xFFD64B4B)
-    ControllerPhase.STOPPED -> Color(0xFF99958E)
+private fun phaseColor(state: ControllerState, activeLayer: Int): Color = when {
+    state.phase == ControllerPhase.STOPPED -> Color(0xFF99958E)
+    state.phase == ControllerPhase.ERROR || state.phase == ControllerPhase.UNSUPPORTED -> Color(0xFFD64B4B)
+    state.readiness.layerReady(activeLayer) -> Color(0xFF38B779)
+    else -> Color(0xFFE6A23C)
 }
 
 @Composable
-private fun phaseLabel(phase: ControllerPhase): String = stringResource(when (phase) {
-    ControllerPhase.STOPPED -> R.string.phase_offline
-    ControllerPhase.STARTING -> R.string.phase_starting
-    ControllerPhase.ADVERTISING -> R.string.phase_pairing
-    ControllerPhase.CONNECTED -> R.string.phase_connected
-    ControllerPhase.ERROR -> R.string.phase_error
-    ControllerPhase.UNSUPPORTED -> R.string.phase_unsupported
+private fun phaseLabel(state: ControllerState, activeLayer: Int): String = stringResource(when {
+    state.phase == ControllerPhase.STOPPED -> R.string.phase_offline
+    state.phase == ControllerPhase.ERROR -> R.string.phase_error
+    state.phase == ControllerPhase.UNSUPPORTED -> R.string.phase_unsupported
+    state.readiness.layerReady(activeLayer) -> if (activeLayer == 0) R.string.phase_connected else R.string.phase_keyboard_ready
+    state.readiness.bluetoothLinked -> R.string.phase_bluetooth_linked
+    state.phase == ControllerPhase.STARTING -> R.string.phase_starting
+    else -> R.string.phase_pairing
 })
 
 @Preview(name = "Connected status", widthDp = 520, showBackground = true)
@@ -194,7 +197,8 @@ private fun ControllerStatusPreview() {
         ControllerStatus(
             state = ControllerState(
                 phase = ControllerPhase.CONNECTED,
-                hostName = "MacBook Pro",
+                hostName = "Desktop",
+                readiness = ControllerReadiness(bluetoothLinked = true, nativeControlReady = true),
                 battery = 78,
                 isCharging = true,
             ),
