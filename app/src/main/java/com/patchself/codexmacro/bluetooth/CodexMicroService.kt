@@ -266,6 +266,7 @@ class CodexMicroService : Service(), MicTransport {
                         }
                     } else if (valid && commit != null) {
                         accepted = micLink.commit(commit.first, commit.second)
+                        if (!accepted && _micReadiness.value != 0 && micLink.payload == 0) invalidateMicSession()
 
                     } else if (valid && micLink.payload > 0 && bytes.size == 5 && bytes[0].toInt() in listOf(1, 3, 4)) {
                         audioAck = true
@@ -476,7 +477,7 @@ class CodexMicroService : Service(), MicTransport {
     fun sendShortcut(binding: CustomKeyBinding, pressed: Boolean) {
         val device = connectedDevice ?: return
         val characteristic = keyboardInputReport ?: return
-        if (!keyboardNotificationsEnabled) return
+        if (!keyboardNotificationsEnabled || (pressed && !_state.value.readiness.keyboardReady)) return
         val report = binding.inputReport(pressed)
         characteristic.value = report
         logBluetoothSend(report)
@@ -484,7 +485,8 @@ class CodexMicroService : Service(), MicTransport {
     }
 
     fun sendJoystick(angle: Double, distance: Double) {
-        if (!_state.value.isConnected) return
+        if (distance != 0.0 && !_state.value.readiness.nativeControlReady) return
+        if (!codexSessionActive || !inputNotificationsEnabled || connectedDevice == null) return
         val compactAngle = (angle * joystickPrecision).roundToInt() / joystickPrecision
         val compactDistance = (distance * joystickPrecision).roundToInt() / joystickPrecision
         val request = buildJsonObject {
@@ -973,7 +975,7 @@ class CodexMicroService : Service(), MicTransport {
             handler.post { sendJson(json) }
             return
         }
-        if (!_state.value.isConnected) return
+        if (!_state.value.readiness.nativeControlReady) return
         enqueueControlJson(json)
     }
 
@@ -1017,7 +1019,8 @@ class CodexMicroService : Service(), MicTransport {
     override fun enqueueMic(value: ByteArray): Boolean {
         val device = connectedDevice ?: return false
         val characteristic = micNotify ?: return false
-        if (!micSubscribed || micLink.payload < value.size || !state.value.readiness.nativeControlReady ||
+        val cancelPacket = value.size == MicPackets.HEADER && value[0].toInt() == MicPackets.CANCEL
+        if (!micSubscribed || micLink.payload < value.size || (!cancelPacket && !state.value.readiness.nativeControlReady) ||
             device.bondState != BluetoothDevice.BOND_BONDED || audioNotifications.size >= 4) return false
         audioNotifications.addLast(QueuedGattNotification(device, characteristic, value.copyOf(), micGeneration))
         pumpNotifications()

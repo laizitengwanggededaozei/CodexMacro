@@ -92,7 +92,9 @@ class PhoneMic(private val context: Context, private val status: (String) -> Uni
     private fun enqueue(s: Session, packet: ByteArray, allowCancelled: Boolean = false): Boolean {
         val deadline = SystemClock.elapsedRealtime() + 700L
         do {
-            if (!allowCancelled && s.cancelled || (!s.service.state.value.readiness.nativeControlReady || s.service.micEpoch != s.epoch)) return false
+            val cancelPacket = allowCancelled && packet.size == MicPackets.HEADER && packet[0].toInt() == MicPackets.CANCEL
+            if ((!allowCancelled && s.cancelled) || (!cancelPacket && !s.service.state.value.readiness.nativeControlReady) ||
+                s.service.micEpoch != s.epoch) return false
             val accepted = AtomicBoolean(false)
             val latch = CountDownLatch(1)
             val admission = MicAdmission(deadline, SystemClock::elapsedRealtime)

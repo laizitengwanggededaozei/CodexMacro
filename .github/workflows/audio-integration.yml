@@ -118,7 +118,7 @@ jobs:
           printf '%s' "$RELEASE_KEYSTORE_B64" | base64 --decode > "$key"
           signer="$(find "$ANDROID_HOME/build-tools" -maxdepth 2 -type f -name apksigner | sort -V | tail -1)"
           "$signer" sign --ks "$key" --ks-pass env:RELEASE_STORE_PASSWORD --key-pass env:RELEASE_KEY_PASSWORD --ks-key-alias "$RELEASE_KEY_ALIAS" --out app-release.apk app/build/outputs/apk/release/app-release-unsigned.apk
-          bash scripts/verify-android-package.sh app-release.apk "$EXPECTED_CERT" 4 | tee android-release-receipt.txt
+          bash scripts/verify-android-package.sh app-release.apk "$EXPECTED_CERT" 5 | tee android-release-receipt.txt
           sha256sum app-release.apk >> android-release-receipt.txt
           cat android-release-receipt.txt >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4

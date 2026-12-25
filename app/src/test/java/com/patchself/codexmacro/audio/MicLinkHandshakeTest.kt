@@ -39,6 +39,13 @@ class MicLinkHandshakeTest {
         time = 15; assertFalse(link.commit(101, 1)); assertEquals(0, link.payload)
         assertNull(link.hello(probe(seq = 2))); assertNotNull(link.hello(probe(epoch = 202))); assertTrue(link.commit(202, 1))
     }
+    @Test fun delayedRenewalCannotReviveExpiredLease() {
+        link.subscription(true); link.hello(probe()); assertTrue(link.commit(101, 1))
+        time = 14; assertNotNull(link.hello(probe(seq = 2)))
+        time = 16; assertFalse(link.commit(101, 2)); assertEquals(0, link.payload)
+        assertNull(link.hello(probe(seq = 3)))
+        assertNotNull(link.hello(probe(epoch = 202))); assertTrue(link.commit(202, 1))
+    }
     @Test fun receiverRestartRejectsOldEpoch() {
         link.subscription(true); link.hello(probe()); assertTrue(link.commit(101, 1))
         assertNotNull(link.hello(probe(epoch = 202)))

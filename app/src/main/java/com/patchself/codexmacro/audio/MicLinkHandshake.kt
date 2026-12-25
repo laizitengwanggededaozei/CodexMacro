@@ -48,6 +48,8 @@ internal class MicLinkHandshake(private val now: () -> Long, private val leaseMs
         return p.ack()
     }
     fun commit(epoch: Int, sequence: Int): Boolean {
+        // A delayed renewal must not resurrect an expired epoch if the watchdog is delayed.
+        if (committed != null && remainingMs == 0L) { invalidate(); return false }
         val p = pending ?: return false
         if (!subscribed || p.epoch != epoch || p.sequence != sequence) return false
         if (committed == p) return remainingMs > 0 // idempotent duplicate, never extends lease

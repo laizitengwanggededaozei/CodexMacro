@@ -49,6 +49,10 @@ class VirtualMicTest {
             micFailureListener?.invoke()
             // Keep the controller connected: this is an audio-only loss.
         }
+        fun loseNative() {
+            state.value = state.value.copy(readiness = state.value.readiness.copy(nativeControlReady = false))
+            micFailureListener?.invoke()
+        }
         override var micAckListener: ((ByteArray) -> Unit)? = null
         override var micFailureListener: (() -> Unit)? = null
         override fun clearMicQueue() = Unit
@@ -57,6 +61,7 @@ class VirtualMicTest {
 
         override fun enqueueMic(value: ByteArray): Boolean {
             if (micPayloadLimit == 0) return false
+            if (!state.value.readiness.nativeControlReady && value.first().toInt() != MicPackets.CANCEL) return false
             check(value.size <= micPayloadLimit)
             trace += "TX " + Base64.encodeToString(value, Base64.NO_WRAP)
             when (value.first().toInt()) {
@@ -147,6 +152,22 @@ class VirtualMicTest {
         ui.waitUntil(6_000) { "idle" in states || "error" in states }
         assertEquals(listOf("connecting", "recording", "draining", "idle"), states.toList())
         assertEquals(listOf(1, 0, 1, 0), actions.toList())
+
+        // Native control can be lost while the independent audio lease is still valid.
+        // The production recording worker must send CANCEL, never another audio frame.
+        ui.runOnIdle { states.clear(); link.dataCount = 0; link.trace.clear(); link.establish(13) }
+        button.performTouchInput { down(center) }
+        try {
+            ui.waitUntil(12_000) { link.dataCount >= 3 || "error" in states }
+            check(link.dataCount >= 3)
+            ui.runOnIdle { link.loseNative() }
+            ui.waitUntil(5_000) { "error" in states }
+            assertEquals(listOf(1, 0, 1, 0, 1, 0), actions.toList())
+            ui.runOnIdle {
+                val last = link.trace.last().removePrefix("TX ")
+                assertEquals(MicPackets.CANCEL, Base64.decode(last, Base64.NO_WRAP)[0].toInt())
+            }
+        } finally { button.performTouchInput { up() } }
     }
 
 }
