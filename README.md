@@ -13,6 +13,7 @@ Turn an Android phone into a companion for the **Codex Micro** integration in Ch
 
 - **Six agent keys:** switch between sessions and see their status at a glance.
 - **Quick actions:** approve, decline, fork, and send from the familiar controller layout.
+- **Accept prediction (next version):** with Codex Desktop foreground and a visible prediction, the default Accept key sends Alt+L then Tab. It does not send a message. Disable “Focus composer before Tab (Alt+L)” in Settings for plain Tab if your host uses another binding; macOS is not verified.
 - **Push to talk:** use your phone's built-in microphone over the same Bluetooth connection (Windows beta).
 - **One pairing:** no separate Wi-Fi connection, IP address, or audio pairing code.
 

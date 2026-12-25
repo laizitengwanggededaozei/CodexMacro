@@ -109,7 +109,7 @@ class ControllerGestureTest {
         val row2 = (3..6).map { bounds("Agent $it") }
         val row3 = listOf("Fast", "Approve", "Reject", "Split").map(::bounds)
         val row4 = listOf("Layer 1", "Mic", "Codex").map(::bounds)
-        val tab = bounds("Tab")
+        val tab = bounds(context.getString(R.string.keyboard_accept_label))
         val all = row1 + row2 + row3 + row4 + tab
         context.openFileOutput("controller-$viewport.txt", 0).bufferedWriter().use {
             it.appendLine("viewport=$viewport root=$root density=$density fontScale=" + context.resources.configuration.fontScale)

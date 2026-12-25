@@ -16,6 +16,7 @@ data class ControllerSettings(
     val autoResume: Boolean = false,
     val showKeyLabels: Boolean = true,
     val bluetoothDataLogging: Boolean = false,
+    val focusComposerBeforeTab: Boolean = true,
     val activeLayer: Int = 0,
     val codexKeycaps: List<CommandKeycap> = CommandKeycap.defaultLayout,
     val customLayers: List<List<CustomKeyBinding>> = CustomKeyBinding.defaultLayers,

@@ -96,6 +96,12 @@ internal fun SettingsContent(
             onCheckedChange = { onSettingsChange(settings.copy(showKeyLabels = it)) },
         )
         SettingToggle(
+            title = stringResource(R.string.settings_focus_composer),
+            description = stringResource(R.string.settings_focus_composer_description),
+            checked = settings.focusComposerBeforeTab,
+            onCheckedChange = { onSettingsChange(settings.copy(focusComposerBeforeTab = it)) },
+        )
+        SettingToggle(
             title = stringResource(R.string.settings_bluetooth_logging),
             description = stringResource(R.string.settings_bluetooth_logging_description),
             checked = settings.bluetoothDataLogging,

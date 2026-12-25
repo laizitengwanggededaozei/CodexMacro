@@ -130,6 +130,7 @@ class MainActivity : ComponentActivity() {
                     },
                     onOpenMicSettings = { openMicSettings() },
                     onShortcut = { binding, pressed -> service?.sendShortcut(binding, pressed) },
+                    onAcceptPrediction = { service?.acceptPrediction() },
                     onJoystick = { angle, distance -> service?.sendJoystick(angle, distance) },
                     onCycleLayer = { service?.cycleLayer() },
                 )

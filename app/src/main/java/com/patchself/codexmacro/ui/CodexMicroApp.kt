@@ -45,6 +45,7 @@ fun CodexMicroApp(
     onJoystick: (Double, Double) -> Unit,
     onCycleLayer: () -> Unit,
     onOpenMicSettings: (() -> Unit)? = null,
+    onAcceptPrediction: () -> Unit = {},
 ) {
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var showLayerEditor by rememberSaveable { mutableStateOf(false) }
@@ -75,6 +76,7 @@ fun CodexMicroApp(
                 onOpenSettings = { showSettings = true },
                 onKey = onKey,
                 onShortcut = onShortcut,
+                onAcceptPrediction = onAcceptPrediction,
                 onJoystick = onJoystick,
                 onCycleLayer = onCycleLayer,
             )

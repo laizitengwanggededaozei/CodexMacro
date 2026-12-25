@@ -17,6 +17,9 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.platform.app.InstrumentationRegistry
 import com.patchself.codexmacro.bluetooth.ControllerSettings
 import com.patchself.codexmacro.bluetooth.CustomKeyBinding
@@ -46,7 +49,7 @@ class PredictionTabTest {
         composeRule.setContent {
             CodexMacroTheme {
                 CodexMicroApp(
-                    state = state.value, settings = ControllerSettings(),
+                    state = state.value, settings = ControllerSettings(focusComposerBeforeTab = false),
                     onSettingsChange = {}, onStart = {}, onStop = {}, onOpenBluetoothSettings = {},
                     onKey = { key, _, _ -> nativeEvents.add(key) },
                     onShortcut = { binding, pressed -> keyboardEvents.add(binding to pressed) },
@@ -82,6 +85,74 @@ class PredictionTabTest {
         }
     }
 
+    @Test
+    fun defaultAcceptRequiresBothLinksAndCanOptOutWithoutTouchingCustomTab() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val layers = CustomKeyBinding.defaultLayers.map { it.toMutableList() }
+        layers[0][0] = CustomKeyBinding(key = KeyboardKey.Tab)
+        val settings = mutableStateOf(ControllerSettings(customLayers = layers))
+        val state = mutableStateOf(ControllerState(
+            phase = ControllerPhase.ADVERTISING,
+            readiness = ControllerReadiness(bluetoothLinked = true, keyboardReady = true),
+        ))
+        val keyboardEvents = mutableListOf<Pair<CustomKeyBinding, Boolean>>()
+        val nativeEvents = mutableListOf<String>()
+        var accepts = 0
+        composeRule.setContent {
+            CodexMacroTheme {
+                CodexMicroApp(
+                    state = state.value, settings = settings.value,
+                    onSettingsChange = { settings.value = it }, onStart = {}, onStop = {},
+                    onOpenBluetoothSettings = {},
+                    onKey = { key, _, _ -> nativeEvents.add(key) },
+                    onShortcut = { binding, pressed -> keyboardEvents.add(binding to pressed) },
+                    onAcceptPrediction = { accepts++ },
+                    onJoystick = { _, _ -> }, onCycleLayer = {},
+                )
+            }
+        }
+        val acceptLabel = context.getString(R.string.keyboard_accept_label)
+        composeRule.onNodeWithContentDescription(acceptLabel).assertIsNotEnabled()
+        composeRule.onNodeWithText(context.getString(R.string.action_settings)).performClick()
+        val focusToggle = composeRule.onNodeWithText(context.getString(R.string.settings_focus_composer))
+        focusToggle.performScrollTo().performTouchInput { click() }
+        composeRule.runOnIdle { assertEquals(false, settings.value.focusComposerBeforeTab) }
+        composeRule.onNodeWithText(context.getString(R.string.action_done)).performScrollTo().performClick()
+        composeRule.onNodeWithContentDescription("Tab").assertIsEnabled()
+
+        composeRule.onNodeWithText(context.getString(R.string.action_settings)).performClick()
+        focusToggle.performScrollTo().performTouchInput { click() }
+        composeRule.runOnIdle { assertTrue(settings.value.focusComposerBeforeTab) }
+        composeRule.onNodeWithText(context.getString(R.string.action_done)).performScrollTo().performClick()
+        val accept = composeRule.onNodeWithContentDescription(acceptLabel, substring = false)
+        accept.assertIsDisplayed().assertIsNotEnabled()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription,
+                context.getString(R.string.keyboard_accept_unavailable)))
+        accept.performTouchInput { click() }
+        composeRule.runOnIdle {
+            assertEquals(0, accepts)
+            assertTrue(nativeEvents.isEmpty() && keyboardEvents.isEmpty())
+            state.value = state.value.copy(phase = ControllerPhase.CONNECTED,
+                readiness = state.value.readiness.copy(nativeControlReady = true))
+        }
+        accept.assertIsEnabled().assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription,
+            context.getString(R.string.keyboard_accept_context)))
+        accept.performTouchInput { click() }
+        composeRule.runOnIdle {
+            assertEquals(1, accepts)
+            assertTrue(nativeEvents.isEmpty() && keyboardEvents.isEmpty())
+            settings.value = settings.value.copy(activeLayer = 1)
+        }
+        composeRule.onAllNodesWithContentDescription(acceptLabel, substring = false).assertCountEquals(0)
+        composeRule.onNodeWithContentDescription("Tab").assertIsDisplayed().assertIsEnabled()
+            .performTouchInput { click() }
+        composeRule.runOnIdle {
+            assertEquals(1, accepts)
+            assertEquals(listOf(true, false), keyboardEvents.map { it.second })
+            assertTrue(keyboardEvents.all { it.first.key == KeyboardKey.Tab && it.first.modifiers == 0 })
+            assertTrue(nativeEvents.isEmpty())
+        }
+    }
 }
 
 /** Executed on the rotated disposable emulator, not an artificially cramped preview. */
@@ -121,7 +192,7 @@ class PredictionTabLandscapeTest {
         composeRule.onNodeWithContentDescription("Dial").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("Analog stick").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("Mic").assertIsDisplayed()
-        composeRule.onNodeWithContentDescription("Tab").assertIsNotEnabled()
+        composeRule.onNodeWithContentDescription("Accept").assertIsNotEnabled()
         agent.performTouchInput { click() }
         composeRule.runOnIdle {
             assertEquals(listOf(Triple("AG00", 1, 0), Triple("AG00", 0, 0)), nativeEvents)
@@ -129,7 +200,7 @@ class PredictionTabLandscapeTest {
             settings.value = settings.value.copy(activeLayer = 1)
         }
         // The native-layer shortcut does not duplicate or modify existing custom bindings.
-        composeRule.onAllNodesWithContentDescription("Tab", substring = false).assertCountEquals(0)
+        composeRule.onAllNodesWithContentDescription("Accept", substring = false).assertCountEquals(0)
         composeRule.onNodeWithContentDescription("Layer 2").assertIsDisplayed()
     }
 }

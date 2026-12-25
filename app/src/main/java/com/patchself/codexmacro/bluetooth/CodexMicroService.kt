@@ -110,7 +110,10 @@ class CodexMicroService : Service(), MicTransport {
         val characteristic: BluetoothGattCharacteristic,
         val value: ByteArray,
         val audioGeneration: Int? = null,
+        val prediction: PredictionDispatch? = null,
     )
+    private data class PredictionDispatch(val sequence: PredictionSequence, val step: PredictionSequence.Step)
+    private var activePrediction: PredictionSequence? = null
     private val controlNotifications = ArrayDeque<QueuedGattNotification>()
     private val audioNotifications = ArrayDeque<QueuedGattNotification>()
     private var notificationInFlight: QueuedGattNotification? = null
@@ -212,6 +215,7 @@ class CodexMicroService : Service(), MicTransport {
                     traceLink("notification completion failed status=$status")
                     if (current.audioGeneration == micGeneration) micFailureListener?.invoke()
                 }
+                if (!completePrediction(current, status == BluetoothGatt.GATT_SUCCESS)) return@post
                 pumpNotifications()
             }
         }
@@ -406,6 +410,7 @@ class CodexMicroService : Service(), MicTransport {
                     if (device.address == connectedDevice?.address) resetMicLink()
                     if (nativeLink.isCurrent(device.address)) {
                         NativeControlLink.Report.entries.forEach { nativeLink.subscribe(device.address, it, false) }
+                        cancelPrediction()
                         clearPendingNativeReports()
                         if (controllerStarted) updateHostPhase()
                         gattServer?.cancelConnection(device)
@@ -484,6 +489,68 @@ class CodexMicroService : Service(), MicTransport {
         notifyCharacteristic(device, characteristic, report)
     }
 
+    /** Explicit opt-in Alt+L then Tab; ordinary custom keys still use sendShortcut. */
+    fun acceptPrediction() {
+        if (Looper.myLooper() != handler.looper || !predictionEligible() || activePrediction != null) return
+        val device = connectedDevice ?: return
+        val characteristic = keyboardInputReport ?: return
+        val sequence = PredictionSequence()
+        activePrediction = sequence
+        controlNotifications.addLast(predictionNotification(device, characteristic, sequence, PredictionSequence.Step.FocusDown))
+        pumpNotifications()
+    }
+
+    private fun predictionEligible(): Boolean =
+        controllerStarted && _settings.value.activeLayer == 0 && _settings.value.focusComposerBeforeTab &&
+            connectedDevice != null && nativeLink.nativeReady && keyboardNotificationsEnabled &&
+            _state.value.readiness.nativeControlReady && _state.value.readiness.keyboardReady
+
+    private fun predictionNotification(
+        device: BluetoothDevice, characteristic: BluetoothGattCharacteristic,
+        sequence: PredictionSequence, step: PredictionSequence.Step,
+    ) = QueuedGattNotification(device, characteristic, step.report(), prediction = PredictionDispatch(sequence, step))
+
+    private fun cancelPrediction() {
+        val sequence = activePrediction ?: return
+        sequence.cancel()
+        // If no report went out, nothing needs to be neutralized. Otherwise the
+        // current notification completion will schedule release before other controls.
+        if (notificationInFlight?.prediction?.sequence !== sequence) {
+            controlNotifications.removeIf { it.prediction?.sequence === sequence }
+            activePrediction = null
+        }
+    }
+
+    // Called on the same main owner as the GATT queue. Each continuation goes
+    // to the front: no other pending native or keyboard action can split the sequence.
+    private fun completePrediction(notification: QueuedGattNotification, success: Boolean, enqueueRejected: Boolean = false): Boolean {
+        val dispatch = notification.prediction ?: return true
+        val sequence = dispatch.sequence
+        if (activePrediction !== sequence || notification.device.address != connectedDevice?.address) return true
+        val next = sequence.completed(dispatch.step, success, predictionEligible(), enqueueRejected)
+        if (next == null) {
+            activePrediction = null
+            if (!success && dispatch.step == PredictionSequence.Step.RecoveryRelease) {
+                traceLink("prediction key release failed; disconnecting to clear possible held key")
+                gattServer?.cancelConnection(notification.device)
+                return false
+            }
+            return true
+        }
+        if (!keyboardNotificationsEnabled && !next.pressed) {
+            // Cannot send a release on a revoked keyboard CCCD. Disconnect only
+            // when a possibly pressed key cannot be safely neutralized.
+            activePrediction = null
+            traceLink("prediction keyboard unsubscribed before release")
+            gattServer?.cancelConnection(notification.device)
+            return false
+        }
+        controlNotifications.addFirst(predictionNotification(
+            notification.device, notification.characteristic, sequence, next,
+        ))
+        return true
+    }
+
     fun sendJoystick(angle: Double, distance: Double) {
         if (distance != 0.0 && !_state.value.readiness.nativeControlReady) return
         if (!codexSessionActive || !inputNotificationsEnabled || connectedDevice == null) return
@@ -514,12 +581,15 @@ class CodexMicroService : Service(), MicTransport {
             putBoolean(autoResumeKey, normalizedSettings.autoResume)
             putBoolean(showKeyLabelsKey, normalizedSettings.showKeyLabels)
             putBoolean(bluetoothDataLoggingKey, normalizedSettings.bluetoothDataLogging)
+            putBoolean(focusComposerBeforeTabKey, normalizedSettings.focusComposerBeforeTab)
             putInt(activeLayerKey, normalizedSettings.activeLayer)
             putString(codexKeycapsKey, CommandKeycap.encodeLayout(normalizedSettings.codexKeycaps))
             putString(customLayersKey, CustomKeyBinding.encodeLayers(normalizedSettings.customLayers))
             remove(commandKeycapsKey)
             remove(layerKeycapsKey)
         }
+        if (previous.activeLayer != normalizedSettings.activeLayer ||
+            previous.focusComposerBeforeTab != normalizedSettings.focusComposerBeforeTab) cancelPrediction()
         if (previous.activeLayer != normalizedSettings.activeLayer && connectedDevice != null && controllerStarted) {
             updateHostPhase()
         }
@@ -542,6 +612,7 @@ class CodexMicroService : Service(), MicTransport {
 
     fun stopController() {
         controllerStarted = false
+        cancelPrediction()
         preferences.edit { putBoolean(controllerRunningKey, false) }
         if (_settings.value.stableConnection) {
             stopAdvertising()
@@ -822,6 +893,7 @@ class CodexMicroService : Service(), MicTransport {
         val replies = nativeLink.subscribe(device.address, report, enabled) ?: return
         descriptor.value = value
         persistNativeSubscriptions(device)
+        if (!enabled && (report == NativeControlLink.Report.Vendor || report == NativeControlLink.Report.Keyboard)) cancelPrediction()
         if (report == NativeControlLink.Report.Vendor && !enabled) {
             clearPendingNativeReports()
             micFailureListener?.invoke()
@@ -1053,6 +1125,8 @@ class CodexMicroService : Service(), MicTransport {
     }
 
     private fun resetNotifications() {
+        activePrediction?.cancel()
+        activePrediction = null
         controlNotifications.clear()
         audioNotifications.clear()
         notificationInFlight = null
@@ -1068,7 +1142,18 @@ class CodexMicroService : Service(), MicTransport {
             }
             if (next.device.address != connectedDevice?.address) continue
             if (next.audioGeneration != null && next.audioGeneration != micGeneration) continue
+            next.prediction?.let { dispatch ->
+                if (activePrediction !== dispatch.sequence) return@let
+                if (!dispatch.sequence.maySend(dispatch.step, predictionEligible())) {
+                    activePrediction = null
+                }
+            }
+            if (next.prediction != null && activePrediction !== next.prediction.sequence) continue
             notificationInFlight = next
+            if (next.prediction != null) {
+                next.characteristic.value = next.value
+                logBluetoothSend(next.value)
+            }
             if (sendNotificationNow(next)) {
                 handler.postDelayed({
                     if (notificationInFlight === next) {
@@ -1081,6 +1166,7 @@ class CodexMicroService : Service(), MicTransport {
             }
             notificationInFlight = null
             if (next.audioGeneration == micGeneration) micFailureListener?.invoke()
+            if (!completePrediction(next, false, enqueueRejected = true)) return
         }
     }
 
@@ -1286,6 +1372,7 @@ class CodexMicroService : Service(), MicTransport {
             autoResume = preferences.getBoolean(autoResumeKey, false),
             showKeyLabels = preferences.getBoolean(showKeyLabelsKey, true),
             bluetoothDataLogging = preferences.getBoolean(bluetoothDataLoggingKey, false),
+            focusComposerBeforeTab = preferences.getBoolean(focusComposerBeforeTabKey, true),
             activeLayer = preferences.getInt(activeLayerKey, 0).coerceIn(0, CommandKeycap.layerCount - 1),
             codexKeycaps = codexKeycaps,
             customLayers = CustomKeyBinding.decodeLayers(preferences.getString(customLayersKey, null)),
@@ -1390,6 +1477,7 @@ class CodexMicroService : Service(), MicTransport {
         private const val autoResumeKey = "auto_resume"
         private const val showKeyLabelsKey = "show_key_labels"
         private const val bluetoothDataLoggingKey = "bluetooth_data_logging"
+        private const val focusComposerBeforeTabKey = "focus_composer_before_tab"
         private const val commandKeycapsKey = "command_keycaps"
         private const val activeLayerKey = "active_layer"
         private const val layerKeycapsKey = "layer_keycaps"

@@ -49,6 +49,7 @@ internal data class ControllerCallbacks(
     val onOpenSettings: () -> Unit,
     val onKey: (String, Int, Int?) -> Unit,
     val onShortcut: (CustomKeyBinding, Boolean) -> Unit,
+    val onAcceptPrediction: () -> Unit,
     val onJoystick: (Double, Double) -> Unit,
     val onCycleLayer: () -> Unit,
 )
@@ -80,7 +81,7 @@ internal fun PortraitController(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f)) { ControllerMessage(state, boundedFooter = true) }
-            if (settings.activeLayer == 0) PredictionTab(state, callbacks.onShortcut)
+            if (settings.activeLayer == 0) PredictionTab(state, settings.focusComposerBeforeTab, callbacks)
             else Spacer(Modifier.width(88.dp))
         }
     }
@@ -108,7 +109,7 @@ internal fun LandscapeController(
             )
             Spacer(Modifier.weight(1f))
             if (settings.activeLayer == 0) {
-                PredictionTab(state, callbacks.onShortcut, Modifier.fillMaxWidth())
+                PredictionTab(state, settings.focusComposerBeforeTab, callbacks, Modifier.fillMaxWidth())
             }
             ControllerMessage(state)
         }
@@ -143,34 +144,44 @@ private fun ControllerBoard(
     }
 }
 
-/** Ordinary HID Tab, not an inferred prediction, native command or automatic submission. */
+/** Explicit host shortcut, never prediction detection or an automatic submission. */
 @Composable
 private fun PredictionTab(
     state: ControllerState,
-    onShortcut: (CustomKeyBinding, Boolean) -> Unit,
+    focusComposer: Boolean,
+    callbacks: ControllerCallbacks,
     modifier: Modifier = Modifier,
 ) {
-    val ready = state.readiness.keyboardReady
-    val context = stringResource(if (ready) R.string.keyboard_tab_context else R.string.keyboard_tab_unavailable)
+    val ready = state.readiness.keyboardReady && (!focusComposer || state.readiness.nativeControlReady)
+    val label = if (focusComposer) stringResource(R.string.keyboard_accept_label) else "Tab"
+    val context = stringResource(when {
+        focusComposer && ready -> R.string.keyboard_accept_context
+        focusComposer -> R.string.keyboard_accept_unavailable
+        ready -> R.string.keyboard_tab_context
+        else -> R.string.keyboard_tab_unavailable
+    })
     val haptics = LocalHapticFeedback.current
     Button(
         onClick = {
             if (ready) {
                 haptics.performHapticFeedback(HapticFeedbackType.KeyboardTap)
-                val binding = CustomKeyBinding(key = KeyboardKey.Tab, modifiers = 0)
-                try { onShortcut(binding, true) } finally { onShortcut(binding, false) }
+                if (focusComposer) callbacks.onAcceptPrediction()
+                else {
+                    val binding = CustomKeyBinding(key = KeyboardKey.Tab, modifiers = 0)
+                    try { callbacks.onShortcut(binding, true) } finally { callbacks.onShortcut(binding, false) }
+                }
             }
         },
         enabled = ready,
         modifier = modifier.sizeIn(minWidth = 88.dp, minHeight = 48.dp).semantics {
-            contentDescription = "Tab"
+            contentDescription = label
             stateDescription = context
         },
         shape = RoundedCornerShape(12.dp),
         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF24231F), contentColor = Color.White),
         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 7.dp),
     ) {
-        Text("Tab", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        Text(label, fontSize = 12.sp, fontWeight = FontWeight.Bold)
     }
 }
 

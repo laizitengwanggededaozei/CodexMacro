@@ -24,10 +24,10 @@ class CodexMacroUiTest {
     @Test
     fun singleBoardExposesAllOfflineControls() {
         composeRule.onNodeWithText("Settings").performClick()
-        composeRule.onNodeWithText("Customize layers").performClick()
+        composeRule.onNodeWithText("Customize layers").performScrollTo().performClick()
         composeRule.onNodeWithContentDescription("Edit layer 1").performScrollTo().performClick()
         composeRule.onNodeWithText("Back").performClick()
-        composeRule.onNodeWithText("Done").performClick()
+        composeRule.onNodeWithText("Done").performScrollTo().performClick()
 
         // Preserve the actual Activity viewport of the original controller board.
         val context = InstrumentationRegistry.getInstrumentation().targetContext
@@ -39,7 +39,7 @@ class CodexMacroUiTest {
         context.openFileOutput("controller-portrait.txt", 0).bufferedWriter().use {
             it.appendLine("root=" + root.fetchSemanticsNode().boundsInRoot)
             it.appendLine("agent1=" + first.fetchSemanticsNode().boundsInRoot)
-            it.appendLine("tab=" + composeRule.onNodeWithContentDescription("Tab").fetchSemanticsNode().boundsInRoot)
+            it.appendLine("accept=" + composeRule.onNodeWithContentDescription("Accept").fetchSemanticsNode().boundsInRoot)
         }
         // Six session keys, rotary dial, joystick and original bottom row remain visible.
         (1..6).forEach { index ->
@@ -49,7 +49,7 @@ class CodexMacroUiTest {
             composeRule.onNodeWithContentDescription(label).assertIsDisplayed().assertIsNotEnabled()
         }
         composeRule.onNodeWithContentDescription("Layer 1").assertIsDisplayed().assertIsNotEnabled()
-        composeRule.onNodeWithContentDescription("Tab").assertIsDisplayed().assertIsNotEnabled()
+        composeRule.onNodeWithContentDescription("Accept").assertIsDisplayed().assertIsNotEnabled()
     }
 
     @Test
@@ -57,17 +57,17 @@ class CodexMacroUiTest {
         composeRule.onNodeWithText("Settings").performClick()
         composeRule.onNodeWithText("Stable connection mode").assertIsDisplayed()
         composeRule.onNodeWithText("Auto resume").assertIsDisplayed()
-        composeRule.onNodeWithText("Customize layers").assertIsDisplayed()
-        composeRule.onNodeWithText("Customize layers").performClick()
+        composeRule.onNodeWithText("Customize layers").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Customize layers").performScrollTo().performClick()
         composeRule.onNodeWithText("Layer 1 · Codex").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("Back").performClick()
-        composeRule.onNodeWithText("Done").performClick()
+        composeRule.onNodeWithText("Done").performScrollTo().performClick()
     }
 
     @Test
     fun settingsCustomizeCommandKeycapLegend() {
         composeRule.onNodeWithText("Settings").performClick()
-        composeRule.onNodeWithText("Customize layers").performClick()
+        composeRule.onNodeWithText("Customize layers").performScrollTo().performClick()
         composeRule.onNodeWithContentDescription("Edit layer 1").performScrollTo().performClick()
         composeRule.onNodeWithText("Reset").performScrollTo().performClick()
         composeRule.onNodeWithContentDescription("Key 1: Fast").performScrollTo().performClick()
@@ -80,7 +80,7 @@ class CodexMacroUiTest {
     @Test
     fun customLayerEditsAllKeysAndKeyboardShortcut() {
         composeRule.onNodeWithText("Settings").performClick()
-        composeRule.onNodeWithText("Customize layers").performClick()
+        composeRule.onNodeWithText("Customize layers").performScrollTo().performClick()
         composeRule.onNodeWithContentDescription("Edit layer 2").performScrollTo().performClick()
         composeRule.onNodeWithContentDescription("Key 1: 1").performScrollTo().performClick()
         composeRule.onNodeWithText("Layer 2 · custom key 1").assertIsDisplayed()
@@ -92,19 +92,19 @@ class CodexMacroUiTest {
     @Test
     fun layerPagerSwipesAndPersistsVisibleLayer() {
         composeRule.onNodeWithText("Settings").performClick()
-        composeRule.onNodeWithText("Customize layers").performClick()
+        composeRule.onNodeWithText("Customize layers").performScrollTo().performClick()
         composeRule.onNodeWithContentDescription("Edit layer 1").performScrollTo().performClick()
         composeRule.onNodeWithContentDescription(
             "Swipe to preview and edit every complete controller layer.",
         ).performTouchInput { swipeLeft() }
         composeRule.onNodeWithText("Layer 2 · Custom").assertIsDisplayed()
         composeRule.onNodeWithText("Back").performClick()
-        composeRule.onNodeWithText("Done").performClick()
+        composeRule.onNodeWithText("Done").performScrollTo().performClick()
 
         composeRule.onNodeWithContentDescription("Layer 2").assertIsDisplayed()
 
         composeRule.onNodeWithText("Settings").performClick()
-        composeRule.onNodeWithText("Customize layers").performClick()
+        composeRule.onNodeWithText("Customize layers").performScrollTo().performClick()
         composeRule.onNodeWithText("Layer 2 · Custom").performScrollTo().assertIsDisplayed()
     }
 }
