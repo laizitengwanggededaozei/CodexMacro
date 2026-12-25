@@ -339,7 +339,10 @@ internal fun MicroBoard(
                           if (prediction != null && predictionOnSide) {
                               Spacer(Modifier.width(keyGap))
                               Box(Modifier.width(54.dp).fillMaxHeight(), contentAlignment = Alignment.BottomCenter) {
-                                  prediction(Modifier.width(54.dp).height(152.dp))
+                                  // Let three independently rounded 48dp targets and
+                                  // their gaps determine height. Summing dp first
+                                  // can truncate the final target by one pixel.
+                                  prediction(Modifier.width(54.dp))
                               }
                           }
                         }
