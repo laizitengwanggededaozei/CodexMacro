@@ -4,6 +4,7 @@ using Concentus;
 using Windows.Devices.Bluetooth;
 using Windows.Devices.Bluetooth.GenericAttributeProfile;
 using Windows.Devices.Enumeration;
+using Windows.Foundation;
 using Windows.Storage.Streams;
 
 namespace CodexMacro.Receiver;
@@ -55,6 +56,13 @@ internal sealed class BleReceiver(Action<string> status)
     private static readonly Guid AudioNotify = new("9e6d01b0-b42b-47f4-b688-214b513a1001");
     private static readonly Guid AudioCommand = new("9e6d01b0-b42b-47f4-b688-214b513a1002");
 
+    private static async Task<T> GattOperation<T>(IAsyncOperation<T> operation, CancellationToken stop)
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(stop);
+        deadline.CancelAfter(TimeSpan.FromSeconds(10));
+        return await operation.AsTask(deadline.Token);
+    }
+
     public async Task Run(CancellationToken stop)
     {
         while (!stop.IsCancellationRequested) {
@@ -65,22 +73,23 @@ internal sealed class BleReceiver(Action<string> status)
                     continue;
                 }
                 status("等待已配对的 CodexMacro 手机");
-                var devices = await DeviceInformation.FindAllAsync(BluetoothLEDevice.GetDeviceSelectorFromPairingState(true));
+                var devices = await GattOperation(DeviceInformation.FindAllAsync(BluetoothLEDevice.GetDeviceSelectorFromPairingState(true)), stop);
                 var matches = new List<(BluetoothLEDevice Device, GattDeviceService Service)>();
                 try {
                     foreach (var info in devices) {
                         if (stop.IsCancellationRequested) break;
-                        var device = await BluetoothLEDevice.FromIdAsync(info.Id);
+                        var device = await GattOperation(BluetoothLEDevice.FromIdAsync(info.Id), stop);
                         if (device == null) continue;
                         bool keep = false;
                         try {
                             if (device.ConnectionStatus != BluetoothConnectionStatus.Connected) continue;
-                            var services = await device.GetGattServicesForUuidAsync(AudioService, BluetoothCacheMode.Uncached);
+                            var services = await GattOperation(device.GetGattServicesForUuidAsync(AudioService, BluetoothCacheMode.Uncached), stop);
                             if (services.Status != GattCommunicationStatus.Success || services.Services.Count == 0) continue;
                             matches.Add((device, services.Services[0]));
                             foreach (var extra in services.Services.Skip(1)) extra.Dispose();
                             keep = true;
-                        } catch { /* another connected BLE device is not necessarily CodexMacro */ }
+                        } catch (OperationCanceledException) when (stop.IsCancellationRequested) { throw; }
+                        catch { /* another connected BLE device is not necessarily CodexMacro */ }
                         finally { if (!keep) device.Dispose(); }
                     }
                     if (matches.Count == 1) {
@@ -103,13 +112,25 @@ internal sealed class BleReceiver(Action<string> status)
 
     private async Task Receive(BluetoothLEDevice device, GattDeviceService service, CancellationToken stop)
     {
-        var notify = await service.GetCharacteristicsForUuidAsync(AudioNotify, BluetoothCacheMode.Uncached);
-        var command = await service.GetCharacteristicsForUuidAsync(AudioCommand, BluetoothCacheMode.Uncached);
+        var notify = await GattOperation(service.GetCharacteristicsForUuidAsync(AudioNotify, BluetoothCacheMode.Uncached), stop);
+        var command = await GattOperation(service.GetCharacteristicsForUuidAsync(AudioCommand, BluetoothCacheMode.Uncached), stop);
         if (notify.Status != GattCommunicationStatus.Success || notify.Characteristics.Count != 1 ||
             command.Status != GattCommunicationStatus.Success || command.Characteristics.Count != 1) throw new IOException("Audio characteristic unavailable");
         var data = notify.Characteristics[0];
         var ack = command.Characteristics[0];
         var queue = Channel.CreateBounded<byte[]>(new BoundedChannelOptions(64) { SingleReader = true, FullMode = BoundedChannelFullMode.Wait });
+        var readyReplies = Channel.CreateBounded<byte[]>(new BoundedChannelOptions(8) { SingleReader = true, FullMode = BoundedChannelFullMode.DropOldest });
+        using var sessionStop = CancellationTokenSource.CreateLinkedTokenSource(stop);
+        using var writerGate = new SemaphoreSlim(1);
+        var session = service.Session;
+        var sessionToken = sessionStop.Token;
+        int audioAdmission = 0;
+        void Invalidate() {
+            Volatile.Write(ref audioAdmission, 0);
+            queue.Writer.TryComplete();
+            readyReplies.Writer.TryComplete();
+            try { sessionStop.Cancel(); } catch (ObjectDisposedException) { }
+        }
 
         void OnValue(GattCharacteristic _, GattValueChangedEventArgs args)
         {
@@ -118,45 +139,93 @@ internal sealed class BleReceiver(Action<string> status)
                 if (reader.UnconsumedBufferLength is < 9 or > 512) throw new InvalidDataException("Unexpected BLE audio packet");
                 var bytes = new byte[(int)reader.UnconsumedBufferLength];
                 reader.ReadBytes(bytes);
-                if (!queue.Writer.TryWrite(bytes)) queue.Writer.TryComplete(new IOException("Receiver queue full"));
-            } catch (Exception ex) { queue.Writer.TryComplete(ex); }
+                if (bytes[0] == 0) {
+                    if (bytes.Length != 9) throw new InvalidDataException("Invalid audio READY reply");
+                    readyReplies.Writer.TryWrite(bytes);
+                } else if (Volatile.Read(ref audioAdmission) != 0 && !queue.Writer.TryWrite(bytes)) Invalidate();
+            } catch (Exception) { Invalidate(); }
         }
 
         void OnDisconnect(BluetoothLEDevice sender, object args)
         {
-            if (sender.ConnectionStatus != BluetoothConnectionStatus.Connected) queue.Writer.TryComplete();
+            if (sender.ConnectionStatus != BluetoothConnectionStatus.Connected) Invalidate();
         }
 
-        async Task Reply(byte[] value)
-        {
-            using var writer = new DataWriter();
-            writer.WriteBytes(value);
-            var result = await ack.WriteValueAsync(writer.DetachBuffer(), GattWriteOption.WriteWithResponse);
-            if (result != GattCommunicationStatus.Success) throw new IOException("Bluetooth acknowledgement failed");
+        void OnSessionChanged(GattSession sender, GattSessionStatusChangedEventArgs _) {
+            if (sender.SessionStatus != GattSessionStatus.Active) Invalidate();
         }
+        void OnPduChanged(GattSession sender, object _) => Invalidate();
+
+        async Task WriteCommand(byte[] value, CancellationToken token)
+        {
+            using var bounded = CancellationTokenSource.CreateLinkedTokenSource(sessionToken, token);
+            bounded.CancelAfter(TimeSpan.FromSeconds(4));
+            await writerGate.WaitAsync(bounded.Token);
+            try {
+                using var writer = new DataWriter();
+                writer.WriteBytes(value);
+                // Only matching ACK can reach COMMIT. Accept subsequent START frames with matching epoch;
+                // an immediate post-commit notification is not dropped while ATT response is in flight.
+                if (value[0] == 5) Volatile.Write(ref audioAdmission, 1);
+                var result = await ack.WriteValueAsync(writer.DetachBuffer(), GattWriteOption.WriteWithResponse).AsTask(bounded.Token);
+                if (result != GattCommunicationStatus.Success) throw new IOException("Bluetooth acknowledgement failed: " + result);
+            } finally { writerGate.Release(); }
+        }
+        Task Reply(byte[] value) => WriteCommand(value, sessionToken);
 
         data.ValueChanged += OnValue;
         device.ConnectionStatusChanged += OnDisconnect;
+        session.SessionStatusChanged += OnSessionChanged;
+        session.MaxPduSizeChanged += OnPduChanged;
+        Task? keepAlive = null;
         try {
-            var subscribed = await data.WriteClientCharacteristicConfigurationDescriptorAsync(GattClientCharacteristicConfigurationDescriptorValue.Notify);
+            status("正在重新建立音频会话 · 等待手机确认");
+            // Refresh this audio subscription only; never reset the system bond or HID subscription.
+            using var subscriptionTimeout = CancellationTokenSource.CreateLinkedTokenSource(sessionToken);
+            subscriptionTimeout.CancelAfter(TimeSpan.FromSeconds(8));
+            var unsubscribed = await data.WriteClientCharacteristicConfigurationDescriptorAsync(GattClientCharacteristicConfigurationDescriptorValue.None).AsTask(subscriptionTimeout.Token);
+            if (unsubscribed != GattCommunicationStatus.Success) throw new IOException("Cannot reset audio subscription");
+            var subscribed = await data.WriteClientCharacteristicConfigurationDescriptorAsync(GattClientCharacteristicConfigurationDescriptorValue.Notify).AsTask(subscriptionTimeout.Token);
             if (subscribed != GattCommunicationStatus.Success) throw new IOException("Cannot subscribe");
-            int payload = Math.Min(512, Math.Max(0, service.Session.MaxPduSize - 3));
+            int payload = Math.Min(512, Math.Max(0, session.MaxPduSize - 3));
             if (payload < 120) { status("蓝牙协商包长不足，暂不启用手机麦克风"); return; }
-            var ready = new byte[7];
-            BinaryPrimitives.WriteUInt16LittleEndian(ready.AsSpan(5), (ushort)payload);
-            await Reply(ready);
-            status("已连接 " + device.Name + " · 长按手机麦克风说话");
-            await ProcessAudio(queue.Reader, () => device.ConnectionStatus == BluetoothConnectionStatus.Connected,
-                WaveSink.Open, Reply, stop);
+            var handshake = new AudioHandshake(AudioHandshake.NewEpoch(), payload);
+            await handshake.NegotiateAsync(readyReplies.Reader, WriteCommand, TimeSpan.FromSeconds(2), sessionToken);
+            status("音频通道已就绪 · 手机控制连接后长按麦克风");
+            async Task Renew() {
+                try {
+                    while (!sessionToken.IsCancellationRequested) {
+                        await Task.Delay(TimeSpan.FromSeconds(5), sessionToken);
+                        if (!WaveSink.CableAvailable()) throw new IOException("Virtual microphone unavailable");
+                        await handshake.NegotiateAsync(readyReplies.Reader, WriteCommand, TimeSpan.FromSeconds(2), sessionToken);
+                    }
+                } catch (OperationCanceledException) when (sessionToken.IsCancellationRequested) { }
+                catch (Exception ex) {
+                    status("音频会话已失效，正在恢复 (" + ex.GetType().Name + ")");
+                    Invalidate();
+                }
+            }
+            keepAlive = Renew();
+            await ProcessAudio(queue.Reader, () => device.ConnectionStatus == BluetoothConnectionStatus.Connected &&
+                session.SessionStatus == GattSessionStatus.Active, WaveSink.Open, Reply, sessionToken, handshake.Epoch);
+        } catch (OperationCanceledException) when (sessionToken.IsCancellationRequested && !stop.IsCancellationRequested) {
+            status("音频会话已断开，正在重新协商");
         } finally {
+            sessionStop.Cancel();
+            if (keepAlive != null) await keepAlive;
             data.ValueChanged -= OnValue;
             device.ConnectionStatusChanged -= OnDisconnect;
-            try { await data.WriteClientCharacteristicConfigurationDescriptorAsync(GattClientCharacteristicConfigurationDescriptorValue.None); } catch { }
+            session.SessionStatusChanged -= OnSessionChanged;
+            session.MaxPduSizeChanged -= OnPduChanged;
+            try {
+                using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+                await data.WriteClientCharacteristicConfigurationDescriptorAsync(GattClientCharacteristicConfigurationDescriptorValue.None).AsTask(cleanup.Token);
+            } catch { }
         }
     }
 
     internal async Task ProcessAudio(ChannelReader<byte[]> reader, Func<bool> connected,
-        Func<IAudioSink?> openSink, Func<byte[], Task> Reply, CancellationToken stop)
+        Func<IAudioSink?> openSink, Func<byte[], Task> Reply, CancellationToken stop, int? expectedEpoch = null)
     {
         IAudioSink? sink = null;
         IOpusDecoder? decoder = null;
@@ -183,6 +252,7 @@ internal sealed class BleReceiver(Action<string> status)
                 }
                 AudioPacket p = AudioPacket.Parse(raw);
                 if (p.Type == 1) {
+                    if (expectedEpoch.HasValue && p.Sequence != expectedEpoch.Value) continue;
                     if (sink != null) { await Reply(AudioPacket.Ack(4, p.Id)); continue; }
                     id = p.Id; nextSequence = 0; frames = 0;
                     try {

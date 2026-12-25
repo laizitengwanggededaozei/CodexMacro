@@ -19,6 +19,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -35,6 +36,7 @@ class MainActivity : ComponentActivity() {
     private var pendingStart = false
     private lateinit var phoneMic: PhoneMic
     private val micStatus = mutableStateOf("idle")
+    private val usePhoneMic = mutableStateOf(true)
     private var micPress = false
     private val micPermissions = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
         micStatus.value = if (it) "idle" else "permission"
@@ -67,6 +69,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         phoneMic = PhoneMic(this) { micStatus.value = it }
+        usePhoneMic.value = phoneMic.enabled
         enableEdgeToEdge()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             window.isNavigationBarContrastEnforced = false
@@ -87,15 +90,31 @@ class MainActivity : ComponentActivity() {
                 } else {
                     ControllerSettings()
                 }
+                val audioPayload = if (service != null) {
+                    val value by service.micReadiness.collectAsState()
+                    value
+                } else 0
+                LaunchedEffect(audioPayload >= 120) {
+                    if (audioPayload >= 120 && micStatus.value in listOf("pair", "error")) micStatus.value = "idle"
+                }
+                val shownState = state.copy(message = when {
+                    !state.readiness.nativeControlReady -> state.message
+                    micStatus.value == "recording" || micStatus.value == "draining" -> micMessage(micStatus.value)
+                    settings.activeLayer != 0 -> state.message
+                    micStatus.value != "idle" -> micMessage(micStatus.value)
+                    !usePhoneMic.value -> getString(R.string.phone_mic_host)
+                    state.readiness.receiverLinked && audioPayload >= 120 -> getString(R.string.phone_mic_receiver_linked)
+                    else -> getString(R.string.phone_mic_pair)
+                })
                 CodexMicroApp(
-                    state = if (micStatus.value != "idle") state.copy(message = micMessage(micStatus.value)) else state,
+                    state = shownState,
                     settings = settings,
                     onSettingsChange = { service?.updateSettings(it) },
                     onStart = {
                         pendingStart = true
                         ensureReadyAndStart()
                     },
-                    onStop = { phoneMic.cancel(); service?.stopController() },
+                    onStop = { phoneMic.cancel(); micStatus.value = "idle"; service?.stopController() },
                     onOpenBluetoothSettings = {
                         startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
                     },
@@ -142,6 +161,7 @@ class MainActivity : ComponentActivity() {
     private fun micMessage(status: String): String = getString(when (status) {
         "connecting" -> R.string.phone_mic_connecting
         "recording" -> R.string.phone_mic_recording
+        "draining" -> R.string.phone_mic_draining
         "pair" -> R.string.phone_mic_pair
         "permission" -> R.string.phone_mic_permission
         else -> R.string.phone_mic_error
@@ -160,6 +180,7 @@ class MainActivity : ComponentActivity() {
             .setSingleChoiceItems(choices, if (phoneMic.enabled) 1 else 0) { dialog, which ->
                 dialog.dismiss()
                 phoneMic.enabled = which == 1
+                usePhoneMic.value = phoneMic.enabled
                 micStatus.value = "idle"
                 if (phoneMic.enabled) requestMicPermissions()
             }

@@ -32,18 +32,22 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.ParcelUuid
+import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.edit
 import com.patchself.codexmacro.audio.MicTransport
+import com.patchself.codexmacro.audio.MicLinkHandshake
 import com.patchself.codexmacro.MainActivity
 import com.patchself.codexmacro.R
+import com.patchself.codexmacro.audio.MicPackets
 import com.patchself.codexmacro.protocol.CodexFrameDecoder
 import com.patchself.codexmacro.protocol.CodexProtocol
 import com.patchself.codexmacro.protocol.CodexRpcEngine
 import com.patchself.codexmacro.protocol.ControllerPhase
 import com.patchself.codexmacro.protocol.ControllerState
+import com.patchself.codexmacro.protocol.ControllerReadiness
 import com.patchself.codexmacro.protocol.DecodeResult
 import com.patchself.codexmacro.protocol.DeviceStatus
 import com.patchself.codexmacro.protocol.LightingSide
@@ -85,9 +89,19 @@ class CodexMicroService : Service(), MicTransport {
     private var batteryLevel: BluetoothGattCharacteristic? = null
     private var micNotify: BluetoothGattCharacteristic? = null
     private var micCommand: BluetoothGattCharacteristic? = null
+    private val micLink = MicLinkHandshake(SystemClock::elapsedRealtime)
     private var micSubscribed = false
-    override var micPayloadLimit = 0
-        private set
+    private val _micReadiness = MutableStateFlow(0)
+    val micReadiness = _micReadiness.asStateFlow()
+    override val micPayloadLimit: Int get() = _micReadiness.value
+    @Volatile private var readyMicEpoch = 0
+    override val micEpoch: Int get() = readyMicEpoch
+    private val micLeaseCheck = Runnable {
+        if (micLink.payload == 0 && _micReadiness.value != 0) {
+            invalidateMicSession()
+            traceLink("audio lease expired")
+        }
+    }
     override var micAckListener: ((ByteArray) -> Unit)? = null
     override var micFailureListener: (() -> Unit)? = null
     private var micGeneration = 0
@@ -100,12 +114,15 @@ class CodexMicroService : Service(), MicTransport {
     private val controlNotifications = ArrayDeque<QueuedGattNotification>()
     private val audioNotifications = ArrayDeque<QueuedGattNotification>()
     private var notificationInFlight: QueuedGattNotification? = null
-    private var keyboardNotificationsEnabled = false
-    private var inputNotificationsEnabled = false
-    private var batteryNotificationsEnabled = false
-    private var codexSessionActive = false
+    private val nativeLink = NativeControlLink()
+    private val keyboardNotificationsEnabled get() = nativeLink.enabled(NativeControlLink.Report.Keyboard)
+    private val inputNotificationsEnabled get() = nativeLink.enabled(NativeControlLink.Report.Vendor)
+    private val batteryNotificationsEnabled get() = nativeLink.enabled(NativeControlLink.Report.Battery)
+    private val codexSessionActive get() = nativeLink.rpcSeen
+    @Volatile private var transportEpoch = 0L
     private var pendingJoystickJson: String? = null
     private var sendingReports = false
+    private var nativeReportGeneration = 0L
     private var controllerStarted = false
     private var advertising = false
     private var nameRecoveryPending = false
@@ -155,21 +172,25 @@ class CodexMicroService : Service(), MicTransport {
         }
     }
 
-    private val gattCallback = object : BluetoothGattServerCallback() {
+    private fun gattCallback(epoch: Long) = object : BluetoothGattServerCallback() {
         override fun onServiceAdded(status: Int, service: BluetoothGattService?) {
-            traceLink("service added uuid=${service?.uuid} status=$status")
-            if (status != BluetoothGatt.GATT_SUCCESS) {
-                fail(getString(R.string.service_registration_failed, status))
-                return
+            handler.post {
+                if (epoch != transportEpoch) return@post
+                traceLink("service added uuid=${service?.uuid} status=$status")
+                if (status != BluetoothGatt.GATT_SUCCESS) {
+                    fail(getString(R.string.service_registration_failed, status))
+                    return@post
+                }
+                addNextService()
             }
-            addNextService()
         }
 
         override fun onConnectionStateChange(device: BluetoothDevice, status: Int, newState: Int) {
             traceLink("connection status=$status state=$newState bond=${device.bondState}")
             handler.post {
+                if (epoch != transportEpoch) return@post
                 when (newState) {
-                    BluetoothProfile.STATE_CONNECTED -> onHostConnected(device)
+                    BluetoothProfile.STATE_CONNECTED -> if (status == BluetoothGatt.GATT_SUCCESS) onHostConnected(device)
                     BluetoothProfile.STATE_DISCONNECTED -> onHostDisconnected(device)
                 }
             }
@@ -183,6 +204,7 @@ class CodexMicroService : Service(), MicTransport {
 
         override fun onNotificationSent(device: BluetoothDevice, status: Int) {
             handler.post {
+                if (epoch != transportEpoch) return@post
                 val current = notificationInFlight ?: return@post
                 if (current.device.address != device.address) return@post
                 notificationInFlight = null
@@ -200,6 +222,7 @@ class CodexMicroService : Service(), MicTransport {
             offset: Int,
             characteristic: BluetoothGattCharacteristic,
         ) {
+            if (epoch != transportEpoch) return
             if (characteristic.uuid == reportMapUuid || characteristic.uuid == pnpIdUuid) {
                 traceLink("discovery read uuid=${characteristic.uuid} offset=$offset")
             }
@@ -215,26 +238,68 @@ class CodexMicroService : Service(), MicTransport {
             offset: Int,
             value: ByteArray,
         ) {
+            if (epoch != transportEpoch) return
             if (characteristic === micCommand) {
-                val valid = device.address == connectedDevice?.address &&
-                    device.bondState == BluetoothDevice.BOND_BONDED && !preparedWrite && offset == 0 &&
-                    ((value.size == 7 && value[0] == 0.toByte()) ||
-                        (value.size == 5 && value[0].toInt() in listOf(1, 3, 4)))
-                if (responseNeeded) gattServer?.sendResponse(device, requestId,
-                    if (valid) BluetoothGatt.GATT_SUCCESS else BluetoothGatt.GATT_REQUEST_NOT_SUPPORTED, 0, null)
-                if (valid) handler.post {
-                    if (device.address != connectedDevice?.address || !micSubscribed) return@post
-                    if (value[0] == 0.toByte()) {
-                        micPayloadLimit = ((value[5].toInt() and 255) or ((value[6].toInt() and 255) shl 8)).coerceIn(0, 512)
-                    } else micAckListener?.invoke(value.copyOf())
+                val bytes = value.copyOf()
+                val requestServer = gattServer
+                handler.post {
+                    if (epoch != transportEpoch || requestServer == null || requestServer !== gattServer) return@post
+                    val valid = characteristic === micCommand && device.address == connectedDevice?.address &&
+                        device.bondState == BluetoothDevice.BOND_BONDED && responseNeeded && !preparedWrite && offset == 0 && micSubscribed
+                    val hello = MicLinkHandshake.hello(bytes)
+                    val commit = MicLinkHandshake.commit(bytes)
+                    var accepted = false
+                    var audioAck = false
+                    if (valid && hello != null) {
+                        val newEpoch = micLink.isNewEpoch(hello)
+                        val reply = micLink.hello(hello)
+                        if (reply != null && micNotify != null) {
+                            if (newEpoch) clearMicSessionWork()
+                            readyMicEpoch = micLink.epoch
+                            _micReadiness.value = micLink.payload
+                            refreshReadiness()
+                            // A newer handshake supersedes an unsent ACK, not any native HID notification.
+                            controlNotifications.removeIf { it.audioGeneration != null }
+                            // ACK travels on the real subscribed audio characteristic, ahead of audio data.
+                            controlNotifications.addLast(QueuedGattNotification(device, micNotify!!, reply, micGeneration))
+                            accepted = true
+                        }
+                    } else if (valid && commit != null) {
+                        accepted = micLink.commit(commit.first, commit.second)
+
+                    } else if (valid && micLink.payload > 0 && bytes.size == 5 && bytes[0].toInt() in listOf(1, 3, 4)) {
+                        audioAck = true
+                        accepted = true
+                    }
+                    val responseSent = responseNeeded && requestServer.sendResponse(device, requestId,
+                        if (accepted) BluetoothGatt.GATT_SUCCESS else BluetoothGatt.GATT_REQUEST_NOT_SUPPORTED, 0, null)
+                    if (accepted && !responseSent) {
+                        invalidateMicSession()
+                        traceLink("audio command response failed")
+                    } else if (accepted) {
+                        if (hello != null) pumpNotifications()
+                        if (commit != null) {
+                            readyMicEpoch = micLink.epoch
+                            _micReadiness.value = micLink.payload
+                            refreshReadiness()
+                            handler.removeCallbacks(micLeaseCheck)
+                            handler.postDelayed(micLeaseCheck, micLink.remainingMs)
+                        }
+                        if (audioAck) micAckListener?.invoke(bytes)
+                    }
+                    if (!accepted) traceLink("audio command rejected size=${bytes.size}")
                 }
                 return
             }
             if (characteristic === outputReport) {
-                if (!codexSessionActive || preparedWrite) {
-                    traceLink("host output bytes=${value.size} prepared=$preparedWrite offset=$offset")
+                val received = value.copyOf()
+                handler.post {
+                    if (epoch != transportEpoch) return@post
+                    if (!codexSessionActive || preparedWrite) {
+                        traceLink("host output bytes=${received.size} prepared=$preparedWrite offset=$offset")
+                    }
+                    handleOutputWrite(device, requestId, preparedWrite, responseNeeded, offset, received)
                 }
-                handleOutputWrite(device, requestId, preparedWrite, responseNeeded, offset, value)
                 return
             }
             if (characteristic.uuid == protocolModeUuid || characteristic.uuid == hidControlPointUuid) {
@@ -248,9 +313,17 @@ class CodexMicroService : Service(), MicTransport {
         }
 
         override fun onExecuteWrite(device: BluetoothDevice, requestId: Int, execute: Boolean) {
-            if (execute && preparedOutput.size() > 0) processOutputReport(preparedOutput.toByteArray())
-            preparedOutput.reset()
-            gattServer?.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, 0, null)
+            handler.post {
+                if (epoch != transportEpoch) return@post
+                if (!nativeLink.isCurrent(device.address)) {
+                    gattServer?.sendResponse(device, requestId, BluetoothGatt.GATT_REQUEST_NOT_SUPPORTED, 0, null)
+                    return@post
+                }
+                val output = preparedOutput.toByteArray()
+                preparedOutput.reset()
+                gattServer?.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, 0, null)
+                if (execute && output.isNotEmpty()) processOutputReport(device, output)
+            }
         }
 
         override fun onDescriptorReadRequest(
@@ -259,33 +332,20 @@ class CodexMicroService : Service(), MicTransport {
             offset: Int,
             descriptor: BluetoothGattDescriptor,
         ) {
-            val value = when (descriptor.uuid) {
-                clientConfigUuid -> when (descriptor.characteristic) {
-                    keyboardInputReport -> if (keyboardNotificationsEnabled) {
-                        BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+            if (epoch != transportEpoch) return
+            if (descriptor.uuid == clientConfigUuid) {
+                handler.post {
+                    if (epoch != transportEpoch) return@post
+                    val enabled = if (descriptor.characteristic === micNotify) {
+                        device.address == connectedDevice?.address && device.bondState == BluetoothDevice.BOND_BONDED && micSubscribed
                     } else {
-                        BluetoothGattDescriptor.DISABLE_NOTIFICATION_VALUE
+                        val report = nativeReport(descriptor.characteristic)
+                        nativeLink.isCurrent(device.address) && report != null && nativeLink.enabled(report)
                     }
-                    inputReport -> if (inputNotificationsEnabled) {
-                        BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
-                    } else {
-                        BluetoothGattDescriptor.DISABLE_NOTIFICATION_VALUE
-                    }
-                    micNotify -> if (micSubscribed) {
-                        BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
-                    } else {
-                        BluetoothGattDescriptor.DISABLE_NOTIFICATION_VALUE
-                    }
-                    batteryLevel -> if (batteryNotificationsEnabled) {
-                        BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
-                    } else {
-                        BluetoothGattDescriptor.DISABLE_NOTIFICATION_VALUE
-                    }
-                    else -> BluetoothGattDescriptor.DISABLE_NOTIFICATION_VALUE
+                    sendReadResponse(device, requestId, offset, if (enabled)
+                        BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE else BluetoothGattDescriptor.DISABLE_NOTIFICATION_VALUE)
                 }
-                else -> descriptor.value ?: byteArrayOf()
-            }
-            sendReadResponse(device, requestId, offset, value)
+            } else sendReadResponse(device, requestId, offset, descriptor.value ?: byteArrayOf())
         }
 
         override fun onDescriptorWriteRequest(
@@ -297,48 +357,60 @@ class CodexMicroService : Service(), MicTransport {
             offset: Int,
             value: ByteArray,
         ) {
+            if (epoch != transportEpoch) return
             if (descriptor.uuid == clientConfigUuid && offset == 0 && !preparedWrite) {
                 val enabled = value.contentEquals(BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)
                 if (descriptor.characteristic === micNotify) {
-                    if (device.address != connectedDevice?.address || device.bondState != BluetoothDevice.BOND_BONDED) {
-                        if (responseNeeded) gattServer?.sendResponse(device, requestId, BluetoothGatt.GATT_INSUFFICIENT_AUTHENTICATION, 0, null)
-                        return
-                    }
-                    descriptor.value = value
-                    if (responseNeeded) gattServer?.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, 0, null)
+                    val bytes = value.copyOf()
+                    val requestServer = gattServer
                     handler.post {
-                        if (device.address != connectedDevice?.address) return@post
-                        if (!enabled) resetMicLink()
-                        else {
-                            if (micSubscribed) resetMicLink()
-                            micSubscribed = true
+                        if (epoch != transportEpoch || requestServer == null || requestServer !== gattServer) return@post
+                        val valid = descriptor.characteristic === micNotify &&
+                            device.address == connectedDevice?.address && device.bondState == BluetoothDevice.BOND_BONDED &&
+                            (bytes.contentEquals(BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE) ||
+                                bytes.contentEquals(BluetoothGattDescriptor.DISABLE_NOTIFICATION_VALUE))
+                        if (valid) {
+                            descriptor.value = bytes
+                            micSubscribed = enabled
+                            micLink.subscription(enabled)
+                            preferences.edit { putBoolean("audio_cccd_" + device.address, enabled) }
+                            if (!enabled) invalidateMicSession()
                         }
+                        val responseSent = responseNeeded && requestServer.sendResponse(device, requestId,
+                            if (valid) BluetoothGatt.GATT_SUCCESS else BluetoothGatt.GATT_REQUEST_NOT_SUPPORTED, 0, null)
+                        if (valid && !responseSent) invalidateMicSession()
                     }
                     return
                 }
-                val report = when (descriptor.characteristic) {
-                    keyboardInputReport -> "keyboard"
-                    inputReport -> "vendor"
-                    batteryLevel -> "battery"
-                    else -> "other"
+                val received = value.copyOf()
+                handler.post {
+                    if (epoch != transportEpoch) return@post
+                    handleNativeSubscription(device, requestId, descriptor, responseNeeded, received)
                 }
-                traceLink("subscription report=$report enabled=$enabled")
-                when (descriptor.characteristic) {
-                    keyboardInputReport -> {
-                        keyboardNotificationsEnabled = enabled
-                        if (connectedDevice?.address == device.address && controllerStarted) updateHostPhase()
-                    }
-                    inputReport -> {
-                        inputNotificationsEnabled = enabled
-                        if (!enabled) codexSessionActive = false
-                        if (connectedDevice?.address == device.address && controllerStarted) updateHostPhase()
-                    }
-                    batteryLevel -> batteryNotificationsEnabled = enabled
-                }
-                descriptor.value = value
-                if (responseNeeded) gattServer?.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, 0, null)
             } else if (responseNeeded) {
                 gattServer?.sendResponse(device, requestId, BluetoothGatt.GATT_REQUEST_NOT_SUPPORTED, 0, null)
+            }
+        }
+    }
+
+    private val nativeBondReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action != BluetoothDevice.ACTION_BOND_STATE_CHANGED || !hasBluetoothPermissions()) return
+            val device = intent.getParcelableExtra<BluetoothDevice>(BluetoothDevice.EXTRA_DEVICE) ?: return
+            val bond = intent.getIntExtra(BluetoothDevice.EXTRA_BOND_STATE, -1)
+            if (device.bondState != bond) return
+            when (bond) {
+                BluetoothDevice.BOND_NONE -> {
+                    preferences.edit { remove(nativeCccdKey(device.address)); remove("audio_cccd_" + device.address) }
+                    if (device.address == connectedDevice?.address) resetMicLink()
+                    if (nativeLink.isCurrent(device.address)) {
+                        NativeControlLink.Report.entries.forEach { nativeLink.subscribe(device.address, it, false) }
+                        clearPendingNativeReports()
+                        if (controllerStarted) updateHostPhase()
+                        gattServer?.cancelConnection(device)
+                    }
+                }
+                BluetoothDevice.BOND_BONDED -> if (nativeLink.isCurrent(device.address)) persistNativeSubscriptions(device)
             }
         }
     }
@@ -353,6 +425,11 @@ class CodexMicroService : Service(), MicTransport {
             batteryReceiver,
             IntentFilter(Intent.ACTION_BATTERY_CHANGED),
             ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
+        ContextCompat.registerReceiver(
+            this, nativeBondReceiver,
+            IntentFilter(BluetoothDevice.ACTION_BOND_STATE_CHANGED),
+            ContextCompat.RECEIVER_EXPORTED,
         )
     }
 
@@ -377,12 +454,13 @@ class CodexMicroService : Service(), MicTransport {
     override fun onDestroy() {
         stopTransport()
         if (!_settings.value.stableConnection) restoreBluetoothName()
+        unregisterReceiver(nativeBondReceiver)
         unregisterReceiver(batteryReceiver)
         super.onDestroy()
     }
 
     fun sendKey(key: String, action: Int, agent: Int? = null) {
-        if (!_state.value.isConnected) return
+        if (!_state.value.readiness.nativeControlReady) return
         val request = buildJsonObject {
             put("method", "v.oai.hid")
             put("params", buildJsonObject {
@@ -399,11 +477,7 @@ class CodexMicroService : Service(), MicTransport {
         val device = connectedDevice ?: return
         val characteristic = keyboardInputReport ?: return
         if (!keyboardNotificationsEnabled) return
-        val report = if (pressed) {
-            CodexProtocol.keyboardReport(binding.modifiers, binding.key.usage)
-        } else {
-            CodexProtocol.keyboardReport(0, 0)
-        }
+        val report = binding.inputReport(pressed)
         characteristic.value = report
         logBluetoothSend(report)
         notifyCharacteristic(device, characteristic, report)
@@ -507,6 +581,7 @@ class CodexMicroService : Service(), MicTransport {
         }
 
         controllerStarted = true
+        pruneNativeSubscriptions()
         preferences.edit { putBoolean(controllerRunningKey, true) }
         if (gattServer != null) {
             if (connectedDevice != null) {
@@ -536,7 +611,8 @@ class CodexMicroService : Service(), MicTransport {
 
     private fun openGattServer() {
         if (!controllerStarted) return
-        val server = bluetoothManager.openGattServer(this, gattCallback)
+        val epoch = ++transportEpoch
+        val server = bluetoothManager.openGattServer(this, gattCallback(epoch))
         if (server == null) {
             fail(getString(R.string.service_gatt_open_failed))
             return
@@ -692,18 +768,104 @@ class CodexMicroService : Service(), MicTransport {
         advertiser.startAdvertising(settings, data, scanResponse, advertiseCallback)
     }
 
-    private fun onHostConnected(device: BluetoothDevice) {
-        resetNotifications()
-        resetMicLink()
-        connectedDevice = device
-        codexSessionActive = false
-        preparedOutput.reset()
+    private fun nativeReport(characteristic: BluetoothGattCharacteristic?): NativeControlLink.Report? = when {
+        characteristic == null -> null
+        characteristic === keyboardInputReport -> NativeControlLink.Report.Keyboard
+        characteristic === inputReport -> NativeControlLink.Report.Vendor
+        characteristic === batteryLevel -> NativeControlLink.Report.Battery
+        else -> null
+    }
+
+    // Bluetooth Core GATT §3.3.3.3: a bonded client's CCCD persists across
+    // connections. Persist only writes observed from that client, not RPC readiness.
+    private fun nativeCccdKey(address: String) = "native_cccd_$address"
+
+    private fun pruneNativeSubscriptions() {
+        val bonded = adapter?.bondedDevices?.map { it.address } ?: return
+        val keys = bonded.flatMap { listOf(nativeCccdKey(it), "audio_cccd_" + it) }.toSet()
+        preferences.edit {
+            preferences.all.keys.filter { (it.startsWith("native_cccd_") || it.startsWith("audio_cccd_")) && it !in keys }.forEach { remove(it) }
+        }
+    }
+
+    private fun restoreNativeSubscriptions(device: BluetoothDevice): Int {
+        if (device.bondState != BluetoothDevice.BOND_BONDED) {
+            preferences.edit { remove(nativeCccdKey(device.address)) }
+            return 0
+        }
+        return preferences.getInt(nativeCccdKey(device.address), 0)
+    }
+
+    private fun persistNativeSubscriptions(device: BluetoothDevice) {
+        if (device.bondState == BluetoothDevice.BOND_BONDED) {
+            preferences.edit { putInt(nativeCccdKey(device.address), nativeLink.subscriptionBits) }
+        }
+    }
+
+    private fun handleNativeSubscription(
+        device: BluetoothDevice,
+        requestId: Int,
+        descriptor: BluetoothGattDescriptor,
+        responseNeeded: Boolean,
+        value: ByteArray,
+    ) {
+        val report = nativeReport(descriptor.characteristic)
+        val enabled = value.contentEquals(BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)
+        val disabled = value.contentEquals(BluetoothGattDescriptor.DISABLE_NOTIFICATION_VALUE)
+        val valid = report != null && nativeLink.isCurrent(device.address) && (enabled || disabled)
+        if (!valid || report == null) {
+            if (responseNeeded) gattServer?.sendResponse(device, requestId, BluetoothGatt.GATT_REQUEST_NOT_SUPPORTED, 0, null)
+            return
+        }
+        val replies = nativeLink.subscribe(device.address, report, enabled) ?: return
+        descriptor.value = value
+        persistNativeSubscriptions(device)
+        if (report == NativeControlLink.Report.Vendor && !enabled) {
+            clearPendingNativeReports()
+            micFailureListener?.invoke()
+        }
+        traceLink("subscription report=${report.name.lowercase()} enabled=$enabled")
+        if (responseNeeded) gattServer?.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, 0, null)
+        if (controllerStarted) updateHostPhase()
+        replies.forEach(::enqueueControlJson)
+    }
+
+    private fun clearPendingNativeReports() {
+        nativeReportGeneration++
         decoder.reset()
+        preparedOutput.reset()
         pendingReports.clear()
         pendingJoystickJson = null
         sendingReports = false
+        controlNotifications.removeIf { it.characteristic === inputReport }
+    }
+
+    private fun onHostConnected(device: BluetoothDevice) {
+        if (nativeLink.isCurrent(device.address)) return
+        if (connectedDevice != null) {
+            gattServer?.cancelConnection(device)
+            return
+        }
+        val restoredBits = restoreNativeSubscriptions(device)
+        if (!nativeLink.connect(device.address, restoredBits)) {
+            gattServer?.cancelConnection(device)
+            return
+        }
+        traceLink("native subscriptions restored mask=$restoredBits bonded=${device.bondState == BluetoothDevice.BOND_BONDED}")
+        resetNotifications()
+        resetMicLink()
+        connectedDevice = device
+        micSubscribed = device.bondState == BluetoothDevice.BOND_BONDED &&
+            preferences.getBoolean("audio_cccd_" + device.address, false)
+        micLink.subscription(micSubscribed)
+        preparedOutput.reset()
+        decoder.reset()
+        clearPendingNativeReports()
         stopAdvertising()
-        updateHostPhase()
+        if (controllerStarted) updateHostPhase() else {
+            setPhase(ControllerPhase.STOPPED, device.name ?: getString(R.string.default_host_name),
+                getString(R.string.service_paused))
+        }
     }
 
     private fun onHostDisconnected(device: BluetoothDevice) {
@@ -711,15 +873,10 @@ class CodexMicroService : Service(), MicTransport {
         resetMicLink()
         resetNotifications()
         connectedDevice = null
-        keyboardNotificationsEnabled = false
-        inputNotificationsEnabled = false
-        batteryNotificationsEnabled = false
-        codexSessionActive = false
+        nativeLink.disconnect(device.address)
         preparedOutput.reset()
         decoder.reset()
-        pendingReports.clear()
-        pendingJoystickJson = null
-        sendingReports = false
+        clearPendingNativeReports()
         if (controllerStarted) {
             setPhase(
                 ControllerPhase.ADVERTISING,
@@ -727,35 +884,32 @@ class CodexMicroService : Service(), MicTransport {
                 message = getString(R.string.service_pair_from_settings),
             )
             startAdvertising()
+        } else {
+            setPhase(ControllerPhase.STOPPED, hostName = null, message = getString(R.string.service_paused))
         }
     }
 
     private fun updateHostPhase() {
         val device = connectedDevice ?: return
-        val customLayerReady = _settings.value.activeLayer > 0 && keyboardNotificationsEnabled
-        if (customLayerReady || inputNotificationsEnabled && codexSessionActive) {
-            setPhase(
-                ControllerPhase.CONNECTED,
-                hostName = device.name ?: getString(R.string.default_host_name),
-                message = if (customLayerReady) {
-                    getString(R.string.service_custom_layer_connected)
-                } else {
-                    getString(R.string.service_connected)
-                },
-            )
-        } else {
-            setPhase(
-                ControllerPhase.ADVERTISING,
-                hostName = device.name ?: getString(R.string.default_host_name),
-                message = if (_settings.value.activeLayer > 0 && !keyboardNotificationsEnabled) {
-                    getString(R.string.service_waiting_keyboard_subscription)
-                } else if (inputNotificationsEnabled) {
-                    getString(R.string.service_waiting_handshake)
-                } else {
-                    getString(R.string.service_waiting_input_subscription)
-                },
-            )
+        val customLayer = _settings.value.activeLayer > 0
+        val readiness = currentReadiness()
+        val messageId = when {
+            customLayer && readiness.keyboardReady -> R.string.service_custom_layer_connected
+            customLayer -> R.string.service_waiting_keyboard_subscription
+            readiness.nativeControlReady -> R.string.service_connected
+            inputNotificationsEnabled -> R.string.service_waiting_handshake
+            else -> R.string.service_waiting_input_subscription
         }
+        // Preserve native RPC replies while a custom keyboard layer waits for its own subscription.
+        setPhase(
+            if (customLayer && readiness.keyboardReady || readiness.nativeControlReady) {
+                ControllerPhase.CONNECTED
+            } else {
+                ControllerPhase.ADVERTISING
+            },
+            hostName = device.name ?: getString(R.string.default_host_name),
+            message = getString(messageId),
+        )
     }
 
     private fun handleOutputWrite(
@@ -766,10 +920,15 @@ class CodexMicroService : Service(), MicTransport {
         offset: Int,
         value: ByteArray,
     ) {
+        if (!nativeLink.isCurrent(device.address)) {
+            if (responseNeeded) gattServer?.sendResponse(device, requestId, BluetoothGatt.GATT_REQUEST_NOT_SUPPORTED, 0, null)
+            return
+        }
         var status = BluetoothGatt.GATT_SUCCESS
         if (preparedWrite) {
             if (offset != preparedOutput.size() || preparedOutput.size() + value.size > CodexProtocol.reportBodySize + 1) {
                 status = BluetoothGatt.GATT_INVALID_OFFSET
+                preparedOutput.reset()
             } else {
                 preparedOutput.write(value)
             }
@@ -777,22 +936,32 @@ class CodexMicroService : Service(), MicTransport {
             status = BluetoothGatt.GATT_INVALID_OFFSET
         } else {
             outputReport?.value = value
-            processOutputReport(value)
         }
         if (responseNeeded) gattServer?.sendResponse(device, requestId, status, offset, value)
+        if (!preparedWrite && status == BluetoothGatt.GATT_SUCCESS) processOutputReport(device, value)
     }
 
-    private fun processOutputReport(value: ByteArray) {
+    private fun processOutputReport(device: BluetoothDevice, value: ByteArray) {
+        if (!nativeLink.isCurrent(device.address)) return
         logBluetoothReceive(value)
         when (val result = decoder.consume(value)) {
             is DecodeResult.Complete -> {
                 logBluetoothReceive(result.json.toString())
-                if (!codexSessionActive) {
-                    traceLink("first valid JSON RPC vendorSubscribed=$inputNotificationsEnabled")
+                val supported = rpcEngine.isSupportedRequest(result.json)
+                val wasActive = codexSessionActive
+                val reply = rpcEngine.handle(result.json) ?: return
+                val replies = nativeLink.receive(device.address, supported, reply)
+                if (replies == null) {
+                    traceLink("native RPC response queue full or stale")
+                    return
                 }
-                codexSessionActive = true
+                if (!wasActive && codexSessionActive) {
+                    traceLink("first supported JSON RPC vendorSubscribed=$inputNotificationsEnabled")
+                } else if (!supported && !codexSessionActive) {
+                    traceLink("JSON RPC method unsupported; awaiting recognized request")
+                }
                 if (controllerStarted) updateHostPhase()
-                rpcEngine.handle(result.json)?.let(::sendJson)
+                replies.forEach(::enqueueControlJson)
             }
             is DecodeResult.Invalid -> Log.w(logTag, result.reason)
             DecodeResult.Incomplete -> Unit
@@ -804,10 +973,14 @@ class CodexMicroService : Service(), MicTransport {
             handler.post { sendJson(json) }
             return
         }
-        if (!_state.value.isConnected) {
-            traceLink("RPC reply/event not sent: controller is not connected")
-            return
-        }
+        if (!_state.value.isConnected) return
+        enqueueControlJson(json)
+    }
+
+    // Real host replies must not depend on the UI readiness flag: subscription can
+    // follow a request, and a paused controller still answers the existing HID host.
+    private fun enqueueControlJson(json: String) {
+        if (!inputNotificationsEnabled || connectedDevice == null) return
         logBluetoothSend(json)
         pendingReports.addAll(CodexProtocol.frame(json))
         if (!sendingReports) sendNextReport()
@@ -834,14 +1007,17 @@ class CodexMicroService : Service(), MicTransport {
         characteristic.value = report
         logBluetoothSend(report)
         notifyCharacteristic(device, characteristic, report)
-        handler.postDelayed(::sendNextReport, reportDelayMs)
+        val generation = nativeReportGeneration
+        handler.postDelayed({
+            if (generation == nativeReportGeneration) sendNextReport()
+        }, reportDelayMs)
     }
 
     // Called on the main thread. A full queue is backpressure, not a dropped audio frame.
     override fun enqueueMic(value: ByteArray): Boolean {
         val device = connectedDevice ?: return false
         val characteristic = micNotify ?: return false
-        if (!micSubscribed || micPayloadLimit < value.size || !state.value.isConnected ||
+        if (!micSubscribed || micLink.payload < value.size || !state.value.readiness.nativeControlReady ||
             device.bondState != BluetoothDevice.BOND_BONDED || audioNotifications.size >= 4) return false
         audioNotifications.addLast(QueuedGattNotification(device, characteristic, value.copyOf(), micGeneration))
         pumpNotifications()
@@ -852,12 +1028,25 @@ class CodexMicroService : Service(), MicTransport {
         audioNotifications.clear()
     }
 
-    private fun resetMicLink() {
-        micSubscribed = false
-        micPayloadLimit = 0
+    private fun clearMicSessionWork() {
         micGeneration++
         audioNotifications.clear()
         micFailureListener?.invoke()
+    }
+
+    private fun invalidateMicSession() {
+        micLink.invalidate()
+        readyMicEpoch = 0
+        _micReadiness.value = 0
+        refreshReadiness()
+        handler.removeCallbacks(micLeaseCheck)
+        clearMicSessionWork()
+    }
+
+    private fun resetMicLink() {
+        micSubscribed = false
+        micLink.disconnect()
+        invalidateMicSession()
     }
 
     private fun resetNotifications() {
@@ -1000,6 +1189,9 @@ class CodexMicroService : Service(), MicTransport {
     ).apply { this.value = value }
 
     private fun stopTransport() {
+        ++transportEpoch
+        nativeLink.reset()
+        clearPendingNativeReports()
         resetMicLink()
         resetNotifications()
         micNotify = null
@@ -1021,10 +1213,6 @@ class CodexMicroService : Service(), MicTransport {
         preparedOutput.reset()
         decoder.reset()
         sendingReports = false
-        keyboardNotificationsEnabled = false
-        inputNotificationsEnabled = false
-        batteryNotificationsEnabled = false
-        codexSessionActive = false
     }
 
     private fun stopAdvertising() {
@@ -1033,12 +1221,25 @@ class CodexMicroService : Service(), MicTransport {
         advertising = false
     }
 
+    private fun currentReadiness(): ControllerReadiness = ControllerReadiness.fromLink(
+        controllerStarted = controllerStarted,
+        bluetoothLinked = connectedDevice != null,
+        vendorSubscribed = inputNotificationsEnabled,
+        codexHandshake = codexSessionActive,
+        keyboardSubscribed = keyboardNotificationsEnabled,
+        receiverHandshake = micSubscribed && micLink.payload >= MicPackets.MIN_LINK_PAYLOAD,
+    )
+
+    private fun refreshReadiness() {
+        _state.value = _state.value.copy(readiness = currentReadiness())
+    }
+
     private fun setPhase(
         phase: ControllerPhase,
         hostName: String? = _state.value.hostName,
         message: String? = null,
     ) {
-        _state.value = _state.value.copy(phase = phase, hostName = hostName, message = message)
+        _state.value = _state.value.copy(phase = phase, hostName = hostName, message = message, readiness = currentReadiness())
         updateNotification()
     }
 

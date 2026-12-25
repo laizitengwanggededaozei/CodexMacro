@@ -33,7 +33,7 @@ Found a rough edge? An [issue](https://github.com/laizitengwanggededaozei/CodexM
 
 For source and build instructions, see the [0.3.0 beta source](https://github.com/laizitengwanggededaozei/CodexMacro/tree/v0.3.0-beta.3) and its [audio integration notes](https://github.com/laizitengwanggededaozei/CodexMacro/blob/v0.3.0-beta.3/docs/audio-integration.md). For the original macOS controller and complete control guide, see [Patchself/CodexMacro](https://github.com/Patchself/CodexMacro).
 
-Developer build, verification and release workflow: [Development and delivery](docs/development.md).
+Developer build, verification and release workflow: [Development and delivery](docs/development.md) · [Windows distribution](docs/windows-distribution.md).
 
 ## Credits
 

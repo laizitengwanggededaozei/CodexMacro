@@ -6,6 +6,14 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <AssemblyName>CodexMacro.Receiver</AssemblyName>
+    <Product>Codex Macro Windows Receiver</Product>
+    <AssemblyTitle>Codex Macro Windows Audio Receiver</AssemblyTitle>
+    <Description>Local Bluetooth audio receiver for Codex Macro</Description>
+    <!-- Use the existing Android product-series version. Beta revision and source
+         identity are recorded separately by the release tag, CI commit and SHA256. -->
+    <Version>$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(MSBuildProjectDirectory)/../app/build.gradle.kts')), '(?&lt;=versionName = &quot;)[0-9]+\.[0-9]+\.[0-9]+(?=&quot;)').Value)</Version>
+    <InformationalVersion>$(Version)</InformationalVersion>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
   </PropertyGroup>
   <ItemGroup><PackageReference Include="NAudio.WinForms" Version="2.2.1" /><PackageReference Include="Concentus" Version="2.2.2" /></ItemGroup>
   <ItemGroup><InternalsVisibleTo Include="VirtualReceiver" /></ItemGroup>

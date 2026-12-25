@@ -5,11 +5,11 @@
     <string name="notification_stop">Stop</string>
     <string name="notification_start">Start</string>
     <string name="notification_connected">Connected to %1$s</string>
-    <string name="notification_waiting_connection">Waiting for macOS connection</string>
+    <string name="notification_waiting_connection">Waiting for computer connection</string>
     <string name="controller_name">Codex Micro</string>
     <string name="default_desktop_name">ChatGPT Desktop</string>
-    <string name="default_host_name">macOS host</string>
-    <string name="action_pair">Pair</string>
+    <string name="default_host_name">Computer</string>
+    <string name="action_pair">Bluetooth</string>
     <string name="action_settings">Settings</string>
     <string name="action_reset">Reset</string>
     <string name="action_done">Done</string>
@@ -21,7 +21,7 @@
     <string name="phase_offline">OFFLINE</string>
     <string name="phase_starting">STARTING</string>
     <string name="phase_pairing">PAIRING</string>
-    <string name="phase_connected">CONNECTED</string>
+    <string name="phase_connected">CONTROLS READY</string>
     <string name="phase_error">ERROR</string>
     <string name="phase_unsupported">UNSUPPORTED</string>
     <string name="settings_title">Controller settings</string>
@@ -85,7 +85,7 @@
     <string name="keycap_apps">Apps</string>
     <string name="keycap_mic">Mic</string>
     <string name="keycap_codex">Codex</string>
-    <string name="service_pair_from_settings">Pair from macOS Bluetooth settings</string>
+    <string name="service_pair_from_settings">On your computer, pair Codex Micro (or the phone name) in Bluetooth settings.</string>
     <string name="service_advertising_failed">BLE advertising failed (%1$d)</string>
     <string name="service_registration_failed">GATT service registration failed (%1$d)</string>
     <string name="service_paused">Controller paused; stable connection remains active</string>
@@ -99,8 +99,8 @@
     <string name="service_add_gatt_failed">Unable to add GATT service %1$s</string>
     <string name="service_adapter_unavailable">Bluetooth adapter is unavailable</string>
     <string name="service_advertiser_unavailable">BLE advertiser is unavailable</string>
-    <string name="service_custom_layer_connected">Custom keyboard layer is connected</string>
-    <string name="service_connected">Codex Micro is connected</string>
+    <string name="service_custom_layer_connected">Custom keyboard is ready</string>
+    <string name="service_connected">Codex controls are ready</string>
     <string name="service_waiting_keyboard_subscription">Waiting for host keyboard subscription</string>
     <string name="service_waiting_handshake">Waiting for Codex handshake</string>
     <string name="service_waiting_input_subscription">Waiting for host input subscription</string>
@@ -109,7 +109,11 @@
     <string name="phone_mic_phone">Phone microphone (Bluetooth)</string>
     <string name="phone_mic_connecting">Connecting to audio receiver…</string>
     <string name="phone_mic_recording">Phone microphone recording — release to stop</string>
-    <string name="phone_mic_pair">Open the Windows audio receiver on the already paired computer</string>
+    <string name="phone_mic_pair">Waiting for the audio receiver handshake</string>
     <string name="phone_mic_permission">Microphone permission required</string>
     <string name="phone_mic_error">Audio link failed — release and retry</string>
+    <string name="phase_bluetooth_linked">BLUETOOTH LINKED</string>
+    <string name="phase_keyboard_ready">KEYBOARD READY</string>
+    <string name="phone_mic_receiver_linked">Audio receiver linked — hold Mic to test</string>
+    <string name="phone_mic_draining">Finishing phone audio…</string>
 </resources>

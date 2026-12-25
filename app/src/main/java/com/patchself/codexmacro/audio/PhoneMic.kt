@@ -25,6 +25,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 interface MicTransport {
     val state: StateFlow<ControllerState>
     val micPayloadLimit: Int
+    val micEpoch: Int
     var micAckListener: ((ByteArray) -> Unit)?
     var micFailureListener: (() -> Unit)?
     fun enqueueMic(value: ByteArray): Boolean
@@ -39,7 +40,7 @@ class PhoneMic(private val context: Context, private val status: (String) -> Uni
         get() = preferences.getBoolean("enabled", true)
         set(value) { preferences.edit().putBoolean("enabled", value).apply() }
 
-    private class Session(val service: MicTransport, val key: (Int) -> Unit, val limit: Int) {
+    private class Session(val service: MicTransport, val key: (Int) -> Unit, val limit: Int, val epoch: Int) {
         val id = SecureRandom().nextInt()
         val acknowledgements = LinkedBlockingQueue<Int>()
         @Volatile var held = true
@@ -51,11 +52,11 @@ class PhoneMic(private val context: Context, private val status: (String) -> Uni
     private var active: Session? = null
     fun press(service: MicTransport, key: (Int) -> Unit) {
         if (active != null) return
-        if (!service.state.value.isConnected || service.micPayloadLimit < 120) { status("pair"); return }
+        if (!service.state.value.readiness.nativeControlReady || service.micPayloadLimit < MicPackets.MIN_LINK_PAYLOAD || service.micEpoch <= 0) { status("pair"); return }
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             status("permission"); return
         }
-        val s = Session(service, key, service.micPayloadLimit)
+        val s = Session(service, key, service.micPayloadLimit, service.micEpoch)
         active = s
         service.micAckListener = { value ->
             if (value.size == 5 && MicPackets.session(value) == s.id) s.acknowledgements.offer(value[0].toInt())
@@ -74,6 +75,7 @@ class PhoneMic(private val context: Context, private val status: (String) -> Uni
     fun release() {
         val s = active ?: return
         s.held = false
+        if (s.down) status("draining")
         runCatching { s.recorder?.stop() }
         main.postDelayed({ if (active === s) cancel() }, 4000)
     }
@@ -90,15 +92,25 @@ class PhoneMic(private val context: Context, private val status: (String) -> Uni
     private fun enqueue(s: Session, packet: ByteArray, allowCancelled: Boolean = false): Boolean {
         val deadline = SystemClock.elapsedRealtime() + 700L
         do {
-            if (!allowCancelled && s.cancelled || !s.service.state.value.isConnected) return false
+            if (!allowCancelled && s.cancelled || (!s.service.state.value.readiness.nativeControlReady || s.service.micEpoch != s.epoch)) return false
             val accepted = AtomicBoolean(false)
             val latch = CountDownLatch(1)
-            main.post {
+            val admission = MicAdmission(deadline, SystemClock::elapsedRealtime)
+            val dispatch = Runnable {
                 try {
-                    if (active === s && (allowCancelled || !s.cancelled)) accepted.set(s.service.enqueueMic(packet))
+                    if (active === s && (allowCancelled || !s.cancelled) && s.service.micEpoch == s.epoch) {
+                        accepted.set(admission.run { s.service.enqueueMic(packet) })
+                    }
                 } finally { latch.countDown() }
             }
-            if (!latch.await(300, TimeUnit.MILLISECONDS)) return false
+            main.post(dispatch)
+            // Honour the existing total deadline rather than aborting after an arbitrary first 300ms.
+            val remaining = deadline - SystemClock.elapsedRealtime()
+            if (remaining <= 0 || !latch.await(remaining, TimeUnit.MILLISECONDS)) {
+                admission.cancel()
+                main.removeCallbacks(dispatch)
+                return false
+            }
             if (accepted.get()) return true
             Thread.sleep(10)
         } while (SystemClock.elapsedRealtime() < deadline)
@@ -136,14 +148,16 @@ class PhoneMic(private val context: Context, private val status: (String) -> Uni
             }, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
             encoder.start()
             if (!s.held || s.cancelled) return
-            check(enqueue(s, MicPackets.packet(MicPackets.START, s.id))) { "START queue unavailable" }
+            // Once START is attempted, cancel its id even if admission times out as the callback runs.
+            // A receiver that never accepted START ignores this session's CANCEL.
             started = true
+            check(enqueue(s, MicPackets.packet(MicPackets.START, s.id, s.epoch))) { "START queue unavailable" }
             check(awaitAck(s, MicPackets.START, 1800)) { "Receiver not ready" }
             if (!s.held || s.cancelled) return
             val latch = CountDownLatch(1)
             main.post {
                 try {
-                    if (active === s && s.held && !s.cancelled && s.service.state.value.isConnected) {
+                    if (active === s && s.held && !s.cancelled && s.service.state.value.readiness.nativeControlReady) {
                         s.key(1); s.down = true
                     } else s.cancelled = true
                 } finally { latch.countDown() }
@@ -208,7 +222,7 @@ class PhoneMic(private val context: Context, private val status: (String) -> Uni
                 error("Opus encoder input unavailable")
             }
             val limit = SystemClock.elapsedRealtime() + 120_000
-            while (s.held && !s.cancelled && s.service.state.value.isConnected && SystemClock.elapsedRealtime() < limit) {
+            while (s.held && !s.cancelled && s.service.state.value.readiness.nativeControlReady && SystemClock.elapsedRealtime() < limit) {
                 var count = 0
                 while (count < pcm.size && s.held && !s.cancelled) {
                     val n = recorder.read(pcm, count, pcm.size - count)
@@ -222,7 +236,7 @@ class PhoneMic(private val context: Context, private val status: (String) -> Uni
                 }
             }
             runCatching { recorder.stop() }
-            if (!s.cancelled && s.service.state.value.isConnected) {
+            if (!s.cancelled && s.service.state.value.readiness.nativeControlReady) {
                 submit(0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                 val deadline = SystemClock.elapsedRealtime() + 1000
                 while (!eosSeen && SystemClock.elapsedRealtime() < deadline && !s.cancelled) drain(10000)

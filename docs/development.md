@@ -34,12 +34,39 @@ CI checks framing/decoding, unit behavior and packaging, **not** physical Blueto
 |---|---|
 | Pair and start | Desktop detects Micro, and all six agent slots can switch between test sessions and show host status |
 | Native actions | Previously supported commands still act once on the intended test chat (approve/decline/send only with explicit test content) |
+| Custom keyboard Tab | A manual tap sends Tab press and release in a harmless input; accept a visible gray composer prediction without submitting the draft |
 | Phone voice | With receiver ready, VB-CABLE selected and Desktop Mic configured for hold-to-talk dictation, say a short phrase ending in a distinct word; release, confirm the last word is present and the text is not submitted automatically |
 | Idle/disconnect | No capture when idle; releasing or breaking the link stops capture; reconnect and repeat |
 | Missing VB-CABLE | On x64 Windows with neither CABLE endpoint installed, click Download and install; confirm the actual progress, Windows UAC, vendor setup, and reboot as instructed. Existing endpoints must skip download. Cancel and retry; disconnect the internet to verify a retryable failure and official website fallback. Confirm Windows and Codex input is selected manually as CABLE Output. Native control remains usable without phone audio. |
 | Fresh install/upgrade | Both packages start; pairing and microphone permissions are clear. Use the actual published signer and a higher versionCode. Confirm update-in-place retains settings and pairing; CI uses disposable keys and a marker, not the real user's data |
 
+Pairing and Tab check (no layout change needed):
+
+- Pair from the computer's Bluetooth settings. A BLE connection alone is displayed as **BLUETOOTH LINKED**; the active Codex layer needs its vendor handshake for **CONTROLS READY**, or a custom layer needs keyboard subscription for **KEYBOARD READY**. The phone microphone can report **Audio receiver linked** after the receiver handshake, but actual recording/recognition still requires the hold-to-talk test.
+- In the Android app, open Settings → Customize layers → Edit layer 2. Tap an unused key and select Tab with no modifiers; save, return to the controller and ensure Layer 2 is active (use the layer control if necessary). First focus a harmless desktop input that reacts visibly to Tab, tap and release once and confirm only Tab behavior. Then focus the Codex composer in a test chat; when a gray prediction is actually present, tap Tab to accept it. Verify the draft is still editable and not sent. If no prediction is present or the composer is not focused, Tab may instead move focus. The controller has no reliable composer/prediction state, and never sends Enter or an approval as part of this action. Return to Layer 1 and recheck native keys and microphone.
+
 Beta.1 evidence: [released source](https://github.com/laizitengwanggededaozei/CodexMacro/tree/277cb521cdb66f7898d717709f53590262208b93) and [CI run 51548743138](https://github.com/laizitengwanggededaozei/CodexMacro/actions/runs/51548743138). Native switch/status and BLE transport tests on one Android/Windows combination were observed earlier. Successful Bluetooth probe packets are not a successful real microphone transcription. Do not claim the final BLE mic/first-install path has been verified until the actual entry point is tested.
+
+### Focused Windows Tab smoke check
+
+The following development entry checks the existing controller's Tab gesture end to end to a **local, harmless focused Windows test window**, not a real Codex conversation. It never installs APKs, changes pairing/debug/audio settings, reads chat text, or sends a prompt. Build and verify runs the offline sequence/target self-test and the missing-artifact BLOCKED check on every run; that CI never touches a physical device. No new dependencies beyond Python 3.9+ with its standard Tk support and Android platform-tools on the Windows development PC.
+
+Prepare once (human, only if needed):
+- Use a test phone with the intended build already installed, Bluetooth paired, an already authorized ADB connection, and the controller started. Keep the phone on the enabled **Tab** button. If the build has no dedicated Tab, configure one unmodified Tab binding in a test custom layer; restore your setting afterward.
+- From the exact CI receipt for the installed APK, copy the artifact source SHA and confirm the APK SHA-256. The receiver is not required for keyboard delivery; optionally supply its path for the receipt if relevant. Do not uninstall an existing app or enable USB debugging simply to unblock the check.
+- Keep the Windows test window focused during the one controlled tap. Don't use your physical keyboard or phone meanwhile.
+
+From the repository root in PowerShell:
+
+```powershell
+python tools/verify-device.py self-test
+python tools/verify-device.py doctor --commit <40-character-source-SHA> --apk <path-to-tested.apk>
+python tools/verify-device.py tab --commit <40-character-source-SHA> --apk <path-to-tested.apk> --evidence "$env:TEMP\codexmacro-tab-check.json"
+```
+
+Replace the placeholders with actual values. Use a fresh evidence filename for every run. Doctor is read-only and refuses missing/unauthorized/multiple devices and an installed APK whose hash does not match. Click **Run one safe Tab tap** in the local window: the script reads the Android UI hierarchy, finds exactly one enabled Tab on the CodexMacro screen, makes one ADB touch and observes Windows key-down/up events in the focused window. In the custom-layer controller, the exact accessibility label Tab comes from the binding's keyboard usage (KeyboardKey.Tab = 0x2B) and modifier flags, not the customizable icon; modified Tab and editor labels are not exact matches. A single down/up with no Enter or other key is PASS; missing, repeated, modified or unexpected events fail. Lost focus, unavailable tools/device or unknown/ambiguous UI is BLOCKED, not success. It checks the native foreground window before dispatch and polls focus while the tap command is in flight; a focus change invalidates the run. A touch already dispatched cannot be undone, so keep both screens stable and do not use other controls during the check. It closes its own window, captures only key categories (no typed text), and stores the report locally; no chat is opened or switched. Do not bypass a blocked precondition with guessed screen coordinates.
+
+The JSON records UTC, operator-declared artifact source SHA, supplied/installed APK digest, optional receiver digest, OS/model versions, event sequence and result. Compare the artifact digest with CI before using the receipt as release evidence. This demonstrates Windows keyboard delivery under controlled input, not authenticated proof of BLE or device origin (these are focused Tk events, not Windows Raw Input), the actual host's prediction behavior, or any other Codex command. Afterward, manually confirm native prediction adoption does not submit in a harmless test chat, and retain that separate observation with the same build evidence. Do not report Codex acceptance from a local Tab test. A Linux runner or synthetic self-test alone cannot validate actual Windows keyboard delivery.
 
 ## Beta release (separate decision)
 
