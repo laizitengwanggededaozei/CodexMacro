@@ -26,10 +26,14 @@ class CodexMacroUiTest {
 
         composeRule.onNodeWithContentDescription("Agent 1").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("Fast").assertIsNotEnabled()
-        composeRule.onNodeWithContentDescription("Mic").assertIsNotEnabled()
-        composeRule.onNodeWithContentDescription("Dial").assertIsNotEnabled()
-        composeRule.onNodeWithContentDescription("Analog stick").assertIsNotEnabled()
-        composeRule.onNodeWithContentDescription("Layer", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Mic ·", substring = true).assertIsNotEnabled()
+        composeRule.onNodeWithContentDescription("Tab").assertIsNotEnabled()
+        composeRule.onNodeWithText("Dial").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Press").assertIsNotEnabled()
+        composeRule.onNodeWithText("Direction pad").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Up").assertIsNotEnabled()
+        composeRule.onNodeWithContentDescription("Down").assertIsNotEnabled()
+        composeRule.onNodeWithContentDescription("Next layer").assertIsNotEnabled()
     }
 
     @Test
