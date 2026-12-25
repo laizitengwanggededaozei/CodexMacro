@@ -258,29 +258,72 @@ class ControllerGestureTest {
             native.clear()
         }
         val stick = composeRule.onNodeWithContentDescription("Analog stick")
-        stick.performTouchInput { down(center); moveTo(Offset(width * .75f, height / 2f), 90); up() }
-        var centerStrength = 0.0
-        composeRule.runOnIdle {
-            val active = analog.first { it.second > 0 }
-            assertEquals(0.0, active.first, .001)
-            centerStrength = active.second
-            assertEquals(0.0 to 0.0, analog.last())
+        val directions = listOf(
+            Triple("Up", row1[2], .75), Triple("Left", row2[1], .5),
+            Triple("Right", row2[3], 0.0), Triple("Down", row3[2], .25)
+        )
+        fun assertClosed() {
+            composeRule.onNodeWithContentDescription("Agent 2").assertIsDisplayed()
+            composeRule.onNodeWithContentDescription("Reject").assertIsDisplayed()
+            composeRule.runOnIdle { assertTrue(native.isEmpty() && keyboard.isEmpty()) }
+        }
+        fun openCross() = stick.performTouchInput { click() }
+        fun tapAt(point: Offset) = composeRule.onRoot().performTouchInput { click(point - root.topLeft) }
+        fun dragTo(point: Offset, cancelGesture: Boolean = false) = composeRule.onRoot().performTouchInput {
+            down(row1[3].center - root.topLeft)
+            moveTo(point - root.topLeft, 120)
+            if (cancelGesture) cancel() else up()
+        }
+        fun expectPulse(angle: Double) = composeRule.runOnIdle {
+            assertEquals(listOf(angle to 1.0, 0.0 to 0.0), analog)
+            assertTrue(native.isEmpty() && keyboard.isEmpty())
             analog.clear()
         }
-        stick.performTouchInput {
-            down(Offset(width * .2f, height / 2f))
-            moveTo(Offset(width * .45f, height / 2f), 90)
-            cancel()
+        openCross()
+        directions.forEach { (label, slot, _) ->
+            assertEquals(slot, bounds(label))
+            composeRule.onNodeWithContentDescription(label).assertIsEnabled()
         }
-        composeRule.runOnIdle {
-            val active = analog.first { it.second > 0 }
-            assertEquals(0.0, active.first, .001)
-            assertEquals(centerStrength, active.second, .04)
-            assertEquals(0.0 to 0.0, analog.last())
-            analog.clear()
+        assertEquals(row2[2], bounds("Cancel direction"))
+        composeRule.onNodeWithContentDescription("Agent 1").assertIsNotEnabled()
+        composeRule.onNodeWithContentDescription("Approve").assertIsNotEnabled()
+        composeRule.onNodeWithContentDescription("Mic").assertIsNotEnabled()
+        composeRule.onNodeWithContentDescription("Accept").assertIsNotEnabled()
+        snapshot("controller-$viewport-cross.png")
+        composeRule.runOnIdle { assertTrue(analog.isEmpty() && native.isEmpty()) }
+        tapAt(row2[2].center)
+        assertClosed()
+        for ((label, slot, angle) in directions) {
+            openCross()
+            composeRule.onNodeWithContentDescription(label).performTouchInput { click() }
+            assertClosed()
+            expectPulse(angle)
+            dragTo(slot.center)
+            assertClosed()
+            expectPulse(angle)
         }
+        dragTo(row3[2].center, cancelGesture = true)
+        assertClosed()
+        dragTo(row2[2].center)
+        assertClosed()
+        openCross()
+        tapAt(row3[1].center) // An ordinary Approve key cannot fire while borrowed.
+        assertClosed()
+        openCross()
+        stick.performTouchInput { click() }
+        assertClosed()
+        openCross()
+        composeRule.runOnIdle { state.value = state.value.copy(readiness = state.value.readiness.copy(nativeControlReady = false)) }
+        assertClosed()
+        composeRule.runOnIdle { state.value = state.value.copy(readiness = state.value.readiness.copy(nativeControlReady = true)) }
+        openCross()
+        composeRule.runOnIdle { settings.value = settings.value.copy(activeLayer = 1) }
+        composeRule.onNodeWithContentDescription("Analog stick").assertIsNotEnabled()
+        composeRule.runOnIdle { settings.value = settings.value.copy(activeLayer = 0) }
+        assertClosed()
+        composeRule.runOnIdle { assertTrue(analog.isEmpty()) }
         context.openFileOutput("controller-$viewport.txt", android.content.Context.MODE_APPEND).bufferedWriter().use {
-            it.appendLine("centerSwipeDetents=$swipeCount quarterArcDetents=$arcCount relativeJoystickStrength=$centerStrength")
+            it.appendLine("centerSwipeDetents=$swipeCount quarterArcDetents=$arcCount crossCardinalTapAndDrag=8 cancellation=6")
         }
 
         // Cycle every real layer, keeping the same physical slots and actual stored mappings.

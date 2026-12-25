@@ -154,6 +154,7 @@ class MainActivity : ComponentActivity() {
                     onShortcut = { binding, pressed -> service?.sendShortcut(binding, pressed) },
                     onAcceptPrediction = { service?.acceptPrediction() },
                     onJoystick = { angle, distance -> service?.sendJoystick(angle, distance) },
+                    onJoystickPulse = { angle -> service?.sendJoystickPulse(angle) },
                     onCycleLayer = { service?.cycleLayer() },
                 )
             }

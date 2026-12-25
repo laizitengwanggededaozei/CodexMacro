@@ -99,7 +99,7 @@ run_suite ControllerPresentationTest '2 tests' || failed=1
 run_controller_viewport() {
     local viewport=$1
     run_suite ControllerGestureTest '1 test' "$viewport" || failed=1
-    for file in "controller-$viewport.txt" "controller-$viewport-native.png" "controller-$viewport-custom.png"; do
+    for file in "controller-$viewport.txt" "controller-$viewport-native.png" "controller-$viewport-custom.png" "controller-$viewport-cross.png"; do
         if adb shell run-as "$pkg" test -s "files/$file"; then
             adb exec-out run-as "$pkg" cat "files/$file" > "$out/$file"
         else

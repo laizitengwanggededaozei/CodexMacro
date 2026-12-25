@@ -2,6 +2,19 @@ package com.patchself.codexmacro.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import com.patchself.codexmacro.ui.components.HapticCue
+import com.patchself.codexmacro.ui.components.LocalControllerHaptics
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
@@ -52,6 +65,7 @@ fun CodexMicroApp(
     hapticsEnabled: Boolean = true,
     onHapticsChange: (Boolean) -> Unit = {},
     liveHapticsAllowed: () -> Boolean = { true },
+    onJoystickPulse: (Double) -> Unit = { angle -> onJoystick(angle, 1.0); onJoystick(0.0, 0.0) },
 ) {
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var showLayerEditor by rememberSaveable { mutableStateOf(false) }
@@ -61,14 +75,27 @@ fun CodexMicroApp(
     }
     BackHandler(enabled = showLayerEditor, onBack = closeLayerEditor)
     val mic = micPresentation
+    val crossEligible = settings.activeLayer == 0 && state.readiness.nativeControlReady && !showSettings && !showLayerEditor && !mic.suppressHaptics
+    val cross = remember(crossEligible) { BorrowedJoystick() }
+    val currentPulse by rememberUpdatedState(onJoystickPulse)
+    val focusRequester = remember { FocusRequester() }
+    BackHandler(enabled = cross.open) { cross.close() }
+    LaunchedEffect(cross.open) { if (cross.open) focusRequester.requestFocus() }
     ControllerHaptics(hapticsEnabled, mic.suppressHaptics, liveHapticsAllowed) {
+    val haptics = LocalControllerHaptics.current
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .background(appBackground)
             .windowInsetsPadding(WindowInsets.statusBars.only(WindowInsetsSides.Top))
             .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))
-            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+            .crossGestures(cross, crossEligible, { currentPulse(it) }, { haptics.play(HapticCue.StickEntry) })
+            .focusRequester(focusRequester)
+            .onPreviewKeyEvent { event ->
+                if (cross.open && event.key == Key.Escape) { if (event.type == KeyEventType.KeyDown) cross.close(); true } else false
+            }
+            .focusable(enabled = cross.open),
     ) {
         if (showLayerEditor) {
             LayerEditorScreen(
@@ -86,13 +113,15 @@ fun CodexMicroApp(
                 onShortcut = onShortcut,
                 onAcceptPrediction = onAcceptPrediction,
                 onJoystick = onJoystick,
+                onJoystickPulse = { currentPulse(it) },
                 onCycleLayer = onCycleLayer,
             )
             if (maxWidth > maxHeight) {
-                LandscapeController(state, settings, callbacks, mic)
+                LandscapeController(state, settings, callbacks, mic, cross.takeIf { crossEligible })
             } else {
-                PortraitController(state, settings, callbacks, mic, compactHeight = maxHeight < 500.dp)
+                PortraitController(state, settings, callbacks, mic, compactHeight = maxHeight < 500.dp, cross = cross.takeIf { crossEligible })
             }
+            CrossTrail(cross)
             if (showSettings) {
                 ControllerSettingsDialog(
                     settings = settings,

@@ -26,6 +26,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.IntOffset
@@ -46,17 +47,23 @@ fun JoystickControl(
     enabled: Boolean,
     modifier: Modifier = Modifier,
     onJoystick: (Double, Double) -> Unit,
+    onOpenCross: (() -> Unit)? = null,
 ) {
     var offset by remember { mutableStateOf(Offset.Zero) }
     val haptics = LocalControllerHaptics.current
     val currentOnJoystick by rememberUpdatedState(onJoystick)
+    val currentOpenCross by rememberUpdatedState(onOpenCross)
     val description = stringResource(R.string.analog_stick_description)
     Box(
         modifier = modifier
             .alpha(if (enabled) 1f else 0.68f)
-            .semantics { contentDescription = description; role = Role.Button; if (!enabled) disabled() }
-            .pointerInput(enabled) {
-                if (!enabled) return@pointerInput
+            .semantics {
+                contentDescription = description; role = Role.Button
+                if (!enabled) disabled()
+                else if (onOpenCross != null) onClick { currentOpenCross?.invoke(); true }
+            }
+            .pointerInput(enabled, onOpenCross != null) {
+                if (!enabled || currentOpenCross != null) return@pointerInput
                 awaitEachGesture {
                     val down = awaitFirstDown()
                     down.consume()

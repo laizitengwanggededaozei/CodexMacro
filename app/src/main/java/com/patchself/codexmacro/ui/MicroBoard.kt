@@ -55,6 +55,8 @@ import com.patchself.codexmacro.protocol.ControllerState
 import com.patchself.codexmacro.protocol.ControllerReadiness
 import com.patchself.codexmacro.protocol.LightingSide
 import com.patchself.codexmacro.protocol.ThreadLight
+import com.patchself.codexmacro.ui.components.LocalControllerHaptics
+import com.patchself.codexmacro.ui.components.HapticCue
 import com.patchself.codexmacro.ui.components.AgentKey
 import com.patchself.codexmacro.ui.components.CommandKey
 import com.patchself.codexmacro.ui.components.CustomKey
@@ -83,10 +85,14 @@ internal fun MicroBoard(
     mic: MicPresentation = MicPresentation(),
     predictionOnSide: Boolean = false,
     prediction: (@Composable (Modifier) -> Unit)? = null,
+    cross: BorrowedJoystick? = null,
+    onJoystickPulse: (Double) -> Unit = {},
 ) {
     val activeLayer = settings.activeLayer.coerceIn(0, CommandKeycap.layerCount - 1)
     val isCodexLayer = activeLayer == 0
     val controlsReady = onEditSlot != null || state.readiness.layerReady(activeLayer)
+    val nativeEnabled = controlsReady && cross?.open != true
+    val haptics = LocalControllerHaptics.current
     val commandKeycaps = CommandKeycap.normalizeLayout(settings.codexKeycaps)
     val customKeys = if (isCodexLayer) null else CustomKeyBinding.normalizeLayers(settings.customLayers)[activeLayer - 1]
     val ambientNeedsAnimation = state.ambient.effect == CodexProtocol.effectSnake ||
@@ -161,21 +167,23 @@ internal fun MicroBoard(
                                 verticalArrangement = Arrangement.spacedBy(keyGap),
                             ) {
                                 Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(keyGap)) {
-                                    DialControl(controlsReady && isCodexLayer, Modifier.weight(1f).fillMaxSize(), onKey)
+                                    DialControl(nativeEnabled && isCodexLayer, Modifier.weight(1f).fillMaxSize(), onKey)
                                     repeat(2) { index ->
-                                        if (isCodexLayer) {
+                                        if (cross?.open == true && index == 1) {
+                                            CrossKey(cross, CrossTarget.Up, Modifier.weight(1f).fillMaxSize(), onJoystickPulse) { haptics.play(HapticCue.StickEntry) }
+                                        } else if (isCodexLayer) {
                                             AgentKey(
                                                 index,
                                                 state.threads[index],
-                                                controlsReady,
+                                                nativeEnabled,
                                                 settings.showKeyLabels,
-                                                Modifier.weight(1f).fillMaxSize(),
+                                                Modifier.weight(1f).fillMaxSize().let { if (index == 1) it.crossSlot(cross, CrossTarget.Up) else it },
                                                 onKey,
                                             )
                                         } else {
                                             CustomKey(
                                                 customKeys!![index],
-                                                controlsReady,
+                                                nativeEnabled,
                                                 settings.showKeyLabels,
                                                 lightingColor(state.keys, lightingPhase - index * 30f, lightingPulse, true),
                                                 Modifier.weight(1f).fillMaxSize(),
@@ -191,24 +199,28 @@ internal fun MicroBoard(
                                             )
                                         }
                                     }
-                                    JoystickControl(controlsReady && isCodexLayer, Modifier.weight(1f).fillMaxSize(), onJoystick)
+                                    JoystickControl(controlsReady && isCodexLayer && (cross != null || onEditSlot != null), Modifier.weight(1f).fillMaxSize().crossSlot(cross, CrossTarget.Stick), onJoystick,
+                                        onOpenCross = cross?.let { { if (it.open) it.close() else it.show() } })
                                 }
                                 Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(keyGap)) {
                                     repeat(4) { offset ->
                                         val index = offset + 2
-                                        if (isCodexLayer) {
+                                        val target = when (index) { 3 -> CrossTarget.Left; 4 -> CrossTarget.Center; 5 -> CrossTarget.Right; else -> null }
+                                        if (cross?.open == true && target != null) {
+                                            CrossKey(cross, target, Modifier.weight(1f).fillMaxSize(), onJoystickPulse) { haptics.play(HapticCue.StickEntry) }
+                                        } else if (isCodexLayer) {
                                             AgentKey(
                                                 index,
                                                 state.threads[index],
-                                                controlsReady,
+                                                nativeEnabled,
                                                 settings.showKeyLabels,
-                                                Modifier.weight(1f).fillMaxSize(),
+                                                Modifier.weight(1f).fillMaxSize().let { if (target != null) it.crossSlot(cross, target) else it },
                                                 onKey,
                                             )
                                         } else {
                                             CustomKey(
                                                 customKeys!![index],
-                                                controlsReady,
+                                                nativeEnabled,
                                                 settings.showKeyLabels,
                                                 lightingColor(state.keys, lightingPhase - index * 30f, lightingPulse, true),
                                                 Modifier.weight(1f).fillMaxSize(),
@@ -227,14 +239,16 @@ internal fun MicroBoard(
                                 }
                                 Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(keyGap)) {
                                     repeat(4) { index ->
-                                        if (isCodexLayer) {
+                                        if (cross?.open == true && index == 2) {
+                                            CrossKey(cross, CrossTarget.Down, Modifier.weight(1f).fillMaxSize(), onJoystickPulse) { haptics.play(HapticCue.StickEntry) }
+                                        } else if (isCodexLayer) {
                                             CommandKey(
                                                 commandKeycaps[index],
                                                 "ACT${(index + 6).toString().padStart(2, '0')}",
-                                                controlsReady,
+                                                nativeEnabled,
                                                 settings.showKeyLabels,
                                                 lightingColor(state.keys, lightingPhase - index * 60f, lightingPulse, true),
-                                                Modifier.weight(1f).fillMaxSize(),
+                                                Modifier.weight(1f).fillMaxSize().let { if (index == 2) it.crossSlot(cross, CrossTarget.Down) else it },
                                                 description = onEditSlot?.let {
                                                     stringResource(
                                                         R.string.key_description,
@@ -248,7 +262,7 @@ internal fun MicroBoard(
                                         } else {
                                             CustomKey(
                                                 customKeys!![index + 6],
-                                                controlsReady,
+                                                nativeEnabled,
                                                 settings.showKeyLabels,
                                                 lightingColor(state.keys, lightingPhase - index * 60f, lightingPulse, true),
                                                 Modifier.weight(1f).fillMaxSize(),
@@ -268,7 +282,7 @@ internal fun MicroBoard(
                                 Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(keyGap)) {
                                     LayerControl(
                                         activeLayer,
-                                        onEditSlot != null || state.isRunning && state.readiness.bluetoothLinked,
+                                        cross?.open != true && (onEditSlot != null || state.isRunning && state.readiness.bluetoothLinked),
                                         onCycleLayer,
                                         Modifier.weight(1f).fillMaxSize(),
                                     )
@@ -277,7 +291,7 @@ internal fun MicroBoard(
                                             CommandKey(
                                                 commandKeycaps[index],
                                                 if (index == 4) "ACT10" else "ACT12",
-                                                controlsReady,
+                                                nativeEnabled,
                                                 settings.showKeyLabels,
                                                 lightingColor(state.keys, lightingPhase - index * 60f, lightingPulse, true),
                                                 Modifier.weight(weight).fillMaxSize(),
@@ -297,7 +311,7 @@ internal fun MicroBoard(
                                         } else {
                                             CustomKey(
                                                 customKeys!![index + 6],
-                                                controlsReady,
+                                                nativeEnabled,
                                                 settings.showKeyLabels,
                                                 lightingColor(state.keys, lightingPhase - index * 60f, lightingPulse, true),
                                                 Modifier.weight(weight).fillMaxSize(),

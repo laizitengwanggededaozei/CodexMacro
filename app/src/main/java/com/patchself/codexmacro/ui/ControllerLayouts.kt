@@ -54,6 +54,7 @@ internal data class ControllerCallbacks(
     val onShortcut: (CustomKeyBinding, Boolean) -> Unit,
     val onAcceptPrediction: () -> Unit,
     val onJoystick: (Double, Double) -> Unit,
+    val onJoystickPulse: (Double) -> Unit,
     val onCycleLayer: () -> Unit,
 )
 
@@ -64,6 +65,7 @@ internal fun PortraitController(
     callbacks: ControllerCallbacks,
     mic: MicPresentation,
     compactHeight: Boolean,
+    cross: BorrowedJoystick?,
 ) {
     // Safe system insets are already applied. On short displays reclaim only
     // decorative outer space, never the key targets or font scale.
@@ -81,7 +83,7 @@ internal fun PortraitController(
             onOpenSettings = callbacks.onOpenSettings,
         )
         ControllerBoard(state, settings, callbacks, mic, Modifier.fillMaxWidth().weight(1f),
-            alignment = Alignment.BottomCenter)
+            alignment = Alignment.BottomCenter, cross = cross)
     }
 }
 
@@ -91,6 +93,7 @@ internal fun LandscapeController(
     settings: ControllerSettings,
     callbacks: ControllerCallbacks,
     mic: MicPresentation,
+    cross: BorrowedJoystick?,
 ) {
     Row(
         modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 8.dp),
@@ -112,6 +115,7 @@ internal fun LandscapeController(
             state, settings, callbacks, mic,
             Modifier.fillMaxHeight().weight(1f).padding(start = 12.dp),
             predictionOnSide = true,
+            cross = cross,
         )
     }
 }
@@ -125,6 +129,7 @@ private fun ControllerBoard(
     modifier: Modifier,
     alignment: Alignment = Alignment.Center,
     predictionOnSide: Boolean = false,
+    cross: BorrowedJoystick?,
 ) {
     BoxWithConstraints(modifier = modifier, contentAlignment = alignment) {
         // Auxiliary shelf is included in chassis sizing, never inserted among the four native rows.
@@ -143,11 +148,13 @@ private fun ControllerBoard(
             onKey = callbacks.onKey,
             onShortcut = callbacks.onShortcut,
             onJoystick = callbacks.onJoystick,
+            cross = cross,
+            onJoystickPulse = callbacks.onJoystickPulse,
             onCycleLayer = callbacks.onCycleLayer,
             predictionOnSide = predictionOnSide,
             prediction = { target ->
                 if (settings.activeLayer == 0)
-                    PredictionTab(state, settings.focusComposerBeforeTab, callbacks, target)
+                    PredictionTab(state, settings.focusComposerBeforeTab, callbacks, target, blocked = cross?.open == true)
                 else Box(target)
             },
             modifier = Modifier.width(coreWidth + shelfWidth).height(coreWidth / 0.94f + shelfHeight),
@@ -162,8 +169,9 @@ private fun PredictionTab(
     focusComposer: Boolean,
     callbacks: ControllerCallbacks,
     modifier: Modifier = Modifier,
+    blocked: Boolean = false,
 ) {
-    val ready = state.readiness.keyboardReady && (!focusComposer || state.readiness.nativeControlReady)
+    val ready = !blocked && state.readiness.keyboardReady && (!focusComposer || state.readiness.nativeControlReady)
     val description = if (focusComposer) stringResource(R.string.keyboard_accept_label) else "Tab"
     val context = stringResource(when {
         focusComposer && ready -> R.string.keyboard_accept_context
