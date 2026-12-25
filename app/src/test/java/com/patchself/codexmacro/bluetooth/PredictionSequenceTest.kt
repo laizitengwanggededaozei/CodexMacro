@@ -48,6 +48,20 @@ class PredictionSequenceTest {
     }
 
     @Test
+    fun differentAuxiliaryIntentCanSupersedeFocusWaitWithoutStaleTab() {
+        var now = 0L
+        val pending = PredictionSequence { now }
+        val focusUp = pending.completed(pending.firstStep, true, true)!!
+        assertEquals(PredictionSequence.Step.TabDown, pending.completed(focusUp, true, true))
+        pending.cancel()
+        val dot = PredictionSequence(PredictionSequence.Kind.Dot) { now }
+        now += PredictionSequence.focusSettleMs
+        assertFalse(pending.maySend(PredictionSequence.Step.TabDown, true))
+        assertTrue(dot.maySend(dot.firstStep, true))
+        assertEquals(PredictionSequence.Step.DotDown, dot.firstStep)
+    }
+
+    @Test
     fun dotRejectionCancellationAndFailedReleaseNeverRepeatTheModifier() {
         var now = 0L
         fun newDot() = PredictionSequence(PredictionSequence.Kind.Dot) { now }

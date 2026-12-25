@@ -508,7 +508,11 @@ class CodexMicroService : Service(), MicTransport {
     fun openDot() = startAuxiliaryKeyboard(PredictionSequence.Kind.Dot)
 
     private fun startAuxiliaryKeyboard(kind: PredictionSequence.Kind) {
-        if (Looper.myLooper() != handler.looper || !predictionEligible(kind) || activePrediction != null) return
+        if (Looper.myLooper() != handler.looper || !predictionEligible(kind)) return
+        // A new auxiliary intent supersedes a different pending gesture.
+        // Never start a new press while the earlier one still needs its neutral.
+        if (activePrediction?.kind?.let { it != kind } == true) cancelPrediction()
+        if (activePrediction != null) return
         val device = connectedDevice ?: return
         val characteristic = keyboardInputReport ?: return
         val sequence = PredictionSequence(kind, SystemClock::elapsedRealtime)

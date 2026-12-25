@@ -162,22 +162,42 @@ class ControllerGestureTest {
         val all = row1 + row2 + row3 + row4 + tab + dot
         assertTrue("Dot and Tab must not overlap and Tab stays lower/right",
             if (root.width > root.height) dot.bottom <= tab.top else dot.right <= tab.left)
+        context.openFileOutput("controller-$viewport.txt", 0).bufferedWriter().use {
+            it.appendLine("viewport=$viewport root=$root density=$density fontScale=" + context.resources.configuration.fontScale)
+            it.appendLine("minimumTargetDp=" + all.minOf { b -> minOf(b.width, b.height) / density })
+            it.appendLine("row1=$row1 dot=$dot tab=$tab")
+        }
+        // Always retain the actual rendered screen, even if the text measurement fails.
+        snapshot("controller-$viewport-native.png")
+        val dotText = composeRule.onNodeWithText("dot", useUnmergedTree = true).assertIsDisplayed()
+        val dotTextBounds = dotText.fetchSemanticsNode().boundsInRoot
         val dotTextLayouts = mutableListOf<TextLayoutResult>()
-        composeRule.onNodeWithText("dot", useUnmergedTree = true).assertIsDisplayed()
-            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { get -> assertTrue(get(dotTextLayouts)) }
-        assertTrue("Dot caption must not clip", dotTextLayouts.isNotEmpty() &&
-            dotTextLayouts.all { !it.hasVisualOverflow && !it.isLineEllipsized(0) })
+        dotText.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { get -> assertTrue(get(dotTextLayouts)) }
+        val dotLayout = dotTextLayouts.firstOrNull { it.layoutInput.text.text == "dot" }
+            ?: error("No actual layout for Dot caption")
+        val dotGlyphs = "dot".indices.map { dotLayout.getBoundingBox(it) }
+        val dotParagraphWidth = dotLayout.multiParagraph.width
+        val dotBaseline = dotLayout.getLineBaseline(0)
+        val dotDebug = "Dot caption bounds=$dotTextBounds size=${dotLayout.size} glyphs=$dotGlyphs " +
+            "baseline=$dotBaseline paragraphWidth=$dotParagraphWidth visibleEnd=${dotLayout.getLineEnd(0, visibleEnd = true)} " +
+            "widthOverflow=${dotLayout.didOverflowWidth} heightOverflow=${dotLayout.didOverflowHeight}"
+        context.openFileOutput("controller-$viewport.txt", android.content.Context.MODE_APPEND).bufferedWriter().use {
+            it.appendLine(dotDebug)
+        }
+        // Centered Compose text reports glyph x in paragraph coordinates, which
+        // can exceed the intrinsic Text width. Check each actually visible glyph
+        // against the real paragraph extent, not the aggregate overflow flag.
+        assertTrue(dotDebug, dotLayout.lineCount == 1 && dotLayout.getLineEnd(0, visibleEnd = true) == 3 &&
+            !dotLayout.isLineEllipsized(0) && dotGlyphs.all { it.left >= -1f && it.right <= dotParagraphWidth + 1f } &&
+            dotBaseline >= 0f && dotBaseline <= dotLayout.size.height &&
+            dotTextBounds.width > 0f && dotTextBounds.height > 0f &&
+            dotTextBounds.left >= dot.left - 1f && dotTextBounds.right <= dot.right + 1f &&
+            dotTextBounds.top >= dot.top - 1f && dotTextBounds.bottom <= dot.bottom + 1f)
         composeRule.onNodeWithContentDescription(dotLabel).performTouchInput { click() }
         composeRule.runOnIdle {
             assertEquals(1, dotActions)
             assertTrue(keyboard.isEmpty() && native.isEmpty() && pulses.isEmpty())
         }
-        context.openFileOutput("controller-$viewport.txt", 0).bufferedWriter().use {
-            it.appendLine("viewport=$viewport root=$root density=$density fontScale=" + context.resources.configuration.fontScale)
-            it.appendLine("minimumTargetDp=" + all.minOf { b -> minOf(b.width, b.height) / density })
-            it.appendLine("row1=$row1")
-        }
-        snapshot("controller-$viewport-native.png")
         listOf(row1, row2, row3, row4).forEach { row ->
             assertTrue("Original columns out of order in $viewport", row.zipWithNext().all { (a, b) -> a.center.x < b.center.x })
         }
