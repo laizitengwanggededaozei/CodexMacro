@@ -8,4 +8,5 @@
     <AssemblyName>CodexMacro.Receiver</AssemblyName>
   </PropertyGroup>
   <ItemGroup><PackageReference Include="NAudio.WinForms" Version="2.2.1" /><PackageReference Include="Concentus" Version="2.2.2" /></ItemGroup>
+  <ItemGroup><InternalsVisibleTo Include="VirtualReceiver" /></ItemGroup>
 </Project>

@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+# This script changes emulator/audio settings, so refuse local or self-hosted runners.
+if [[ "${GITHUB_ACTIONS:-}" != true || "${RUNNER_ENVIRONMENT:-}" != github-hosted ]]; then
+    echo "BLOCKED: use the GitHub-hosted disposable Virtual microphone E2E runner" >&2
+    exit 2
+fi
+# Pin the evidence to the exact checked-out commit (the merge SHA on pull requests).
+source_sha=$(git rev-parse HEAD)
+if [[ "$source_sha" != "${GITHUB_SHA:-}" ]]; then
+    echo "BLOCKED: checked-out source does not match GITHUB_SHA" >&2
+    exit 2
+fi
+# Never use a connected physical device.
+export ANDROID_SERIAL=emulator-5558
+out=build/virtual
+mkdir -p "$out"
+trap 'echo "::error::Virtual device check failed at line $LINENO"' ERR
+image="system-images;android-35;google_apis;x86_64"
+test -c /dev/kvm
+sudo chmod a+rw /dev/kvm
+# Use a dedicated silent source, with no access to a host microphone.
+if ! command -v pulseaudio >/dev/null; then
+    sudo apt-get update -qq
+    sudo apt-get install -y --no-install-recommends pulseaudio pulseaudio-utils
+fi
+pulseaudio --start --exit-idle-time=-1
+pactl load-module module-null-sink sink_name=virtual_mic rate=48000 channels=1
+export PULSE_SOURCE=virtual_mic.monitor
+pactl set-default-source "$PULSE_SOURCE"
+pactl set-source-mute "$PULSE_SOURCE" 1
+sdkmanager --install emulator "$image"
+echo no | avdmanager create avd --name virtual-mic --device pixel_6 --package "$image" --force
+"$ANDROID_HOME/emulator/emulator" -avd virtual-mic -port 5558 -no-window -no-boot-anim \
+    -gpu swiftshader_indirect -no-snapshot -wipe-data > "$out/emulator.log" 2>&1 &
+cleanup() {
+    adb logcat -d -s PhoneMic AndroidRuntime TestRunner AudioRecord AudioFlinger > "$out/logcat.txt" || true
+    if [[ ! -s "$out/mic.trace" ]]; then
+        tail -5 "$out/emulator.log" | sed 's/^/::notice title=Emulator::/'
+        grep -E 'AudioRecord|AudioFlinger' "$out/logcat.txt" | tail -6 | sed 's/^/::notice title=Audio::/' || true
+        tail -2 "$out/logcat.txt" | sed 's/^/::notice title=Android::/'
+    fi
+    adb emu kill || true
+}
+trap cleanup EXIT
+timeout 300 adb wait-for-device
+timeout 300 bash -c 'until [[ "$(adb shell getprop sys.boot_completed | tr -d "\r")" == 1 ]]; do sleep 2; done'
+adb shell input keyevent 82
+for scale in window_animation_scale transition_animation_scale animator_duration_scale; do
+    adb shell settings put global "$scale" 0
+done
+adb install -g app/build/outputs/apk/debug/app-debug.apk
+adb install -g app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+pkg=com.patchself.codexmacro
+run_suite() {
+    local name=$1 count=$2
+    local report="$out/$name.txt"
+    timeout 180 adb shell am instrument -w -e virtualMic true -e class "$pkg.$name" \
+        "$pkg.test/androidx.test.runner.AndroidJUnitRunner" | tr -d '\r' | tee "$report" || return 1
+    if ! grep -Fxq "OK ($count)" "$report" || grep -Eq 'INSTRUMENTATION_FAILED|FAILURES!!!|^INSTRUMENTATION_STATUS_CODE: -|^I+$' "$report"; then
+        local message
+        message=$(grep -vE '^[[:space:]]+at ' "$report" | tail -40 | tr '\n' ' ' | cut -c1-2000)
+        echo "::error title=$name::${message//%/%25}"
+        adb logcat -d -s PhoneMic | tail -5 | sed 's/^/::error title=PhoneMic::/'
+        return 1
+    fi
+    echo "::notice title=$name::Passed ($count)"
+    echo "- $name passed ($count)" >> "$GITHUB_STEP_SUMMARY"
+}
+failed=0
+if run_suite VirtualMicTest '1 test'; then
+    for file in mic.trace mic.png; do
+        adb exec-out run-as "$pkg" cat "files/$file" > "$out/$file"
+        test -s "$out/$file"
+    done
+    file "$out/mic.png" | grep -q 'PNG image data'
+    {
+        printf 'source=%s\n' "$source_sha"
+        sha256sum app/build/outputs/apk/debug/app-debug.apk \
+            app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk \
+            "$out/mic.trace" "$out/mic.png"
+    } > "$out/receipt.txt"
+    echo "trace_ready=true" >> "$GITHUB_OUTPUT"
+else
+    failed=1
+fi
+run_suite DialControlTest '3 tests' || failed=1
+run_suite CodexMacroUiTest '5 tests' || failed=1
+exit "$failed"
