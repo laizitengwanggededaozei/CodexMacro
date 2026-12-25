@@ -29,7 +29,8 @@ android {
         applicationId = "com.patchself.codexmacro"
         minSdk = 28
         targetSdk = 37
-        versionCode = 4
+        // 4 was shipped in beta.1 and beta.2. Never reuse a published code.
+        versionCode = providers.gradleProperty("codexMacroFixtureVersionCode").orNull?.toInt() ?: 5
         versionName = "0.3.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
