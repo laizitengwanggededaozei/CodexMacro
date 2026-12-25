@@ -19,6 +19,8 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.assertCountEquals
 import kotlin.math.ceil
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performTouchInput
@@ -29,6 +31,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.patchself.codexmacro.bluetooth.ControllerSettings
 import com.patchself.codexmacro.bluetooth.CustomKeyBinding
 import com.patchself.codexmacro.bluetooth.KeyboardKey
+import com.patchself.codexmacro.bluetooth.KeyboardModifier
 import com.patchself.codexmacro.protocol.ControllerPhase
 import com.patchself.codexmacro.protocol.ControllerReadiness
 import com.patchself.codexmacro.protocol.ControllerState
@@ -153,7 +156,23 @@ class ControllerGestureTest {
         val row3 = listOf("Fast", "Approve", "Reject", "Split").map(::bounds)
         val row4 = listOf("Layer 1", "Mic", "Codex").map(::bounds)
         val tab = bounds(context.getString(R.string.keyboard_accept_label))
-        val all = row1 + row2 + row3 + row4 + tab
+        val dotLabel = context.getString(R.string.keyboard_dot_label)
+        val dot = bounds(dotLabel)
+        val all = row1 + row2 + row3 + row4 + tab + dot
+        assertTrue("Dot and Tab must not overlap and Tab stays lower/right",
+            if (root.width > root.height) dot.bottom <= tab.top else dot.right <= tab.left)
+        val dotTextLayouts = mutableListOf<TextLayoutResult>()
+        composeRule.onNodeWithText("dot", useUnmergedTree = true).assertIsDisplayed()
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { get -> assertTrue(get(dotTextLayouts)) }
+        assertTrue("Dot caption must not clip", dotTextLayouts.isNotEmpty() &&
+            dotTextLayouts.all { !it.hasVisualOverflow && !it.isLineEllipsized(0) })
+        composeRule.onNodeWithContentDescription(dotLabel).performTouchInput { click() }
+        composeRule.runOnIdle {
+            assertEquals(listOf(true, false), keyboard.map { it.second })
+            assertTrue(keyboard.all { it.first.key == KeyboardKey.Period && it.first.modifiers == KeyboardModifier.Control.mask })
+            assertTrue(native.isEmpty() && pulses.isEmpty())
+            keyboard.clear()
+        }
         context.openFileOutput("controller-$viewport.txt", 0).bufferedWriter().use {
             it.appendLine("viewport=$viewport root=$root density=$density fontScale=" + context.resources.configuration.fontScale)
             it.appendLine("minimumTargetDp=" + all.minOf { b -> minOf(b.width, b.height) / density })
@@ -331,6 +350,7 @@ class ControllerGestureTest {
         composeRule.onNodeWithContentDescription("Approve").assertIsNotEnabled()
         composeRule.onNodeWithContentDescription("Mic").assertIsNotEnabled()
         composeRule.onNodeWithContentDescription("Accept").assertIsNotEnabled()
+        composeRule.onNodeWithContentDescription(dotLabel).assertIsNotEnabled()
         snapshot("controller-$viewport-cross.png")
         composeRule.runOnIdle { assertTrue(pulses.isEmpty() && analog.isEmpty() && native.isEmpty()) }
         tapAt(row2[2].center)
@@ -402,6 +422,7 @@ class ControllerGestureTest {
         for (layer in 1..5) {
             composeRule.onNodeWithContentDescription("Layer $layer").performTouchInput { click() }
             composeRule.onNodeWithContentDescription(keys[layer - 1].label).assertIsEnabled()
+            composeRule.onAllNodesWithContentDescription(dotLabel, substring = false).assertCountEquals(0)
             assertEquals(row1[1], bounds(keys[layer - 1].label))
             composeRule.onNodeWithContentDescription("Dial").assertIsNotEnabled()
             composeRule.onNodeWithContentDescription("Analog stick").assertIsNotEnabled()
@@ -422,5 +443,6 @@ class ControllerGestureTest {
         }
         composeRule.onNodeWithContentDescription("Layer 6").performTouchInput { click() }
         assertEquals(row1[1], bounds("Agent 1"))
+        assertEquals(dot, bounds(dotLabel))
     }
 }

@@ -110,6 +110,10 @@ Windows-first **Focus composer before Tab (Alt+L)** is enabled by default for Co
 
 ### BLE coexistence and host admission
 
+### Independent Dot key
+
+The native-layer auxiliary shelf also has a separate Dot key. One deliberate tap uses the Windows ChatGPT desktop shortcut Ctrl+period (keyboard usage 0x37 with Ctrl, then neutral release), with no receiver requirement, no remapping of any of the six agent keys, and no message submission. Its keyboard context must be supported by the host; the Android controller does not detect the desktop OS or current app. The macOS Command+period shortcut is documented but is not automatically mapped here. Validate the configured Windows shortcut in the app on the intended foreground window; the emitted HID report and UI test cannot prove the host opened Dot.
+
 A GATT connection callback is not a Codex host identity. Keep advertising for unclaimed connections; do not disconnect other Bluetooth devices. Admit a prior bonded peer only when its stored HID CCCD contains keyboard or vendor notification proof, or a current peer only after encrypted HID subscription or a supported Codex RPC on the encrypted HID output report during authorized pairing. A battery subscription, name, or audio-only subscription is not host proof. Native control still requires its actual supported RPC and vendor subscription; plain custom keyboard readiness remains independent. Per-peer frame and ATT prepared-write buffers survive promotion, not disconnection. A receiver starting before first native admission retries its audio subscription in its existing loop.
 
 Advertising is one pending/active callback generation; Stop invalidates pending callbacks and delayed retries as well as confirmed advertising. A current error 3 without verified active state gets one bounded, callback-specific cleanup/retry; a repeated or other real error remains visible. A late successful callback only stops its own old attempt. No global Bluetooth reset or unrelated device disconnect is requested.

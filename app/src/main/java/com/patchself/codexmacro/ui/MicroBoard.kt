@@ -332,14 +332,14 @@ internal fun MicroBoard(
                             if (prediction != null && !predictionOnSide) {
                                 Spacer(Modifier.height(keyGap))
                                 Box(Modifier.fillMaxWidth().height(48.dp), contentAlignment = Alignment.CenterEnd) {
-                                    prediction(Modifier.width(72.dp).height(48.dp))
+                                    prediction(Modifier.width(150.dp).height(48.dp))
                                 }
                             }
                           }
                           if (prediction != null && predictionOnSide) {
                               Spacer(Modifier.width(keyGap))
                               Box(Modifier.width(54.dp).fillMaxHeight(), contentAlignment = Alignment.BottomCenter) {
-                                  prediction(Modifier.width(54.dp).height(48.dp))
+                                  prediction(Modifier.width(54.dp).height(100.dp))
                               }
                           }
                         }

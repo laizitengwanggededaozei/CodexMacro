@@ -4,11 +4,18 @@ import com.patchself.codexmacro.bluetooth.CommandKeycap
 import com.patchself.codexmacro.bluetooth.CustomKeyBinding
 import com.patchself.codexmacro.bluetooth.KeyboardKey
 import com.patchself.codexmacro.bluetooth.KeyboardModifier
+import com.patchself.codexmacro.bluetooth.windowsDotShortcut
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertArrayEquals
 import org.junit.Test
 
 class CommandKeycapTest {
+    @Test
+    fun windowsDotShortcutIsCtrlPeriodAndNeutralOnly() {
+        assertArrayEquals(byteArrayOf(1, 0, 0x37, 0, 0, 0, 0, 0), windowsDotShortcut.inputReport(true))
+        assertArrayEquals(ByteArray(8), windowsDotShortcut.inputReport(false))
+    }
+
     @Test
     fun keycapCatalogContainsAllCodexIconChoices() {
         assertEquals(32, CommandKeycap.entries.size)

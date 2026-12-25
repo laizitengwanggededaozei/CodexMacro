@@ -122,6 +122,8 @@
     <string name="keyboard_tab_unavailable">键盘未就绪</string>
     <string name="settings_focus_composer">Tab 前聚焦聊天输入框（Alt+L）</string>
     <string name="settings_focus_composer_description">适用于 Codex 桌面端主聊天输入框快捷键为 Alt+L 的用户。开启后以采纳键替代普通 Tab，其他主机或绑定请保持关闭。</string>
+    <string name="keyboard_dot_label">打开你的 dot</string>
+    <string name="keyboard_dot_context">Windows 桌面端打开 dot：Ctrl+句号。请在 ChatGPT 前台且此快捷键已设置时使用。不会发送消息。</string>
     <string name="keyboard_accept_label">采纳</string>
     <string name="keyboard_accept_context">先按 Alt+L，再按 Tab。仅在 Codex 桌面端位于前台且有可见预测时使用；其他情况遵循主机键盘行为。不会自动发送消息。</string>
     <string name="keyboard_accept_unavailable">Codex 控制和键盘均须就绪。</string>

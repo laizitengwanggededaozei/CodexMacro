@@ -134,6 +134,9 @@ data class CustomKeyBinding(
     }
 }
 
+/** Windows desktop's user-confirmed Open your Dot shortcut. Not a native Codex action. */
+internal val windowsDotShortcut = CustomKeyBinding(key = KeyboardKey.Period, modifiers = KeyboardModifier.Control.mask)
+
 enum class KeyboardModifier(val mask: Int, val label: String) {
     Control(0x01, "Ctrl"),
     Shift(0x02, "Shift"),

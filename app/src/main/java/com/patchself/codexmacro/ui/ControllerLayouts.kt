@@ -40,6 +40,7 @@ import com.patchself.codexmacro.R
 import com.patchself.codexmacro.bluetooth.ControllerSettings
 import com.patchself.codexmacro.bluetooth.CustomKeyBinding
 import com.patchself.codexmacro.bluetooth.KeyboardKey
+import com.patchself.codexmacro.bluetooth.windowsDotShortcut
 import com.patchself.codexmacro.protocol.ControllerState
 import com.patchself.codexmacro.ui.components.ControllerStatus
 import com.patchself.codexmacro.ui.components.HapticCue
@@ -153,9 +154,24 @@ private fun ControllerBoard(
             onCycleLayer = callbacks.onCycleLayer,
             predictionOnSide = predictionOnSide,
             prediction = { target ->
-                if (settings.activeLayer == 0)
-                    PredictionTab(state, settings.focusComposerBeforeTab, callbacks, target, blocked = cross?.open == true)
-                else Box(target)
+                if (settings.activeLayer == 0) {
+                    val blocked = cross?.open == true
+                    // The two auxiliary actions occupy the existing right-side shelf;
+                    // Tab stays at its original bottom/right position.
+                    if (predictionOnSide) {
+                        Column(target, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            DotShortcutKey(state, callbacks, Modifier.fillMaxWidth().height(48.dp), blocked)
+                            PredictionTab(state, settings.focusComposerBeforeTab, callbacks,
+                                Modifier.fillMaxWidth().height(48.dp), blocked)
+                        }
+                    } else {
+                        Row(target, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            DotShortcutKey(state, callbacks, Modifier.weight(1f).fillMaxHeight(), blocked)
+                            PredictionTab(state, settings.focusComposerBeforeTab, callbacks,
+                                Modifier.weight(1f).fillMaxHeight(), blocked)
+                        }
+                    }
+                } else Box(target)
             },
             modifier = Modifier.width(coreWidth + shelfWidth).height(coreWidth / 0.94f + shelfHeight),
         )
@@ -179,6 +195,43 @@ private fun PredictionTab(
         ready -> R.string.keyboard_tab_context
         else -> R.string.keyboard_tab_unavailable
     })
+    AuxiliaryKey("Tab", description, context, ready, modifier) {
+        if (focusComposer) callbacks.onAcceptPrediction()
+        else sendShortcutTap(callbacks, CustomKeyBinding(key = KeyboardKey.Tab, modifiers = 0))
+    }
+}
+
+@Composable
+private fun DotShortcutKey(
+    state: ControllerState,
+    callbacks: ControllerCallbacks,
+    modifier: Modifier,
+    blocked: Boolean,
+) {
+    val ready = !blocked && state.readiness.keyboardReady
+    AuxiliaryKey(
+        label = "dot",
+        description = stringResource(R.string.keyboard_dot_label),
+        context = stringResource(if (ready) R.string.keyboard_dot_context else R.string.keyboard_tab_unavailable),
+        ready = ready,
+        modifier = modifier,
+    ) { sendShortcutTap(callbacks, windowsDotShortcut) }
+}
+
+private fun sendShortcutTap(callbacks: ControllerCallbacks, binding: CustomKeyBinding) {
+    try { callbacks.onShortcut(binding, true) } finally { callbacks.onShortcut(binding, false) }
+}
+
+/** Reuse the existing tactile auxiliary face and keyboard readiness; no additional native mapping. */
+@Composable
+private fun AuxiliaryKey(
+    label: String,
+    description: String,
+    context: String,
+    ready: Boolean,
+    modifier: Modifier,
+    onTap: () -> Unit,
+) {
     val haptics = LocalControllerHaptics.current
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
@@ -192,11 +245,7 @@ private fun PredictionTab(
             }
             .clickable(interactionSource = interaction, indication = null, enabled = ready, role = Role.Button) {
                 haptics.play(HapticCue.Key)
-                if (focusComposer) callbacks.onAcceptPrediction()
-                else {
-                    val binding = CustomKeyBinding(key = KeyboardKey.Tab, modifiers = 0)
-                    try { callbacks.onShortcut(binding, true) } finally { callbacks.onShortcut(binding, false) }
-                }
+                onTap()
             },
         contentAlignment = Alignment.Center,
     ) {
@@ -208,7 +257,8 @@ private fun PredictionTab(
                 .border(1.dp, Color(if (ready) 0xFFABC7B4 else 0xFFB8BFBB), shape),
             contentAlignment = Alignment.Center,
         ) {
-            Text("Tab", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF24231F), maxLines = 1)
+            Text(label, fontSize = 12.sp, lineHeight = 15.sp, fontWeight = FontWeight.SemiBold,
+                color = Color(0xFF24231F), softWrap = false, maxLines = 1)
         }
     }
 }

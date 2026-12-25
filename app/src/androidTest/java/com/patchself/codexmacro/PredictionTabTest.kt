@@ -24,6 +24,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.patchself.codexmacro.bluetooth.ControllerSettings
 import com.patchself.codexmacro.bluetooth.CustomKeyBinding
 import com.patchself.codexmacro.bluetooth.KeyboardKey
+import com.patchself.codexmacro.bluetooth.KeyboardModifier
 import com.patchself.codexmacro.protocol.ControllerPhase
 import com.patchself.codexmacro.protocol.ControllerReadiness
 import com.patchself.codexmacro.protocol.ControllerState
@@ -73,14 +74,29 @@ class PredictionTabTest {
                 binding.key == KeyboardKey.Tab && binding.modifiers == 0
             })
             assertTrue(nativeEvents.isEmpty())
+        }
+        // Dot is independent of Tab, the vendor handshake, and the audio receiver.
+        val dot = composeRule.onNodeWithContentDescription(context.getString(R.string.keyboard_dot_label), substring = false)
+        dot.assertIsDisplayed().assertIsEnabled()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription,
+                context.getString(R.string.keyboard_dot_context)))
+        dot.performTouchInput { click() }
+        composeRule.runOnIdle {
+            assertEquals(4, keyboardEvents.size)
+            assertEquals(listOf(true, false), keyboardEvents.drop(2).map { it.second })
+            assertTrue(keyboardEvents.drop(2).all { (binding, _) ->
+                binding.key == KeyboardKey.Period && binding.modifiers == KeyboardModifier.Control.mask
+            })
+            assertTrue(nativeEvents.isEmpty())
             state.value = state.value.copy(readiness = state.value.readiness.copy(keyboardReady = false))
         }
         tab.assertIsNotEnabled()
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription,
                 context.getString(R.string.keyboard_tab_unavailable)))
         tab.performTouchInput { click() }
+        dot.assertIsNotEnabled().performTouchInput { click() }
         composeRule.runOnIdle {
-            assertEquals(2, keyboardEvents.size)
+            assertEquals(4, keyboardEvents.size)
             assertTrue(nativeEvents.isEmpty())
         }
     }
