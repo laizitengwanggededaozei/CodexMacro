@@ -20,6 +20,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 /** Only the bonded GATT service implements this boundary in the app. */
 interface MicTransport {
@@ -43,6 +44,13 @@ class PhoneMic internal constructor(private val context: Context, private val st
         get() = preferences.getBoolean("enabled", true)
         set(value) { preferences.edit().putBoolean("enabled", value).apply() }
 
+    private companion object {
+        // Across Activity recreation, one live capture/cleanup owner. A stuck
+        // driver must fail closed instead of overlapping a new AudioRecord or
+        // overwriting the old session's GATT listeners.
+        val captureOwner = AtomicReference<Session?>()
+    }
+
     private class Session(val service: MicTransport, val key: (Int) -> Unit, val limit: Int, val epoch: Int) {
         val id = SecureRandom().nextInt()
         val pressTime = SystemClock.elapsedRealtime()
@@ -51,6 +59,7 @@ class PhoneMic internal constructor(private val context: Context, private val st
         @Volatile var held = true
         @Volatile var cancelled = false
         @Volatile var failed = false
+        @Volatile var failureStatus = "error"
         @Volatile var recorder: AudioRecord? = null
         private val recorderStopped = AtomicBoolean(false)
         // AudioRecord is stopped only by the background capture/record worker.
@@ -60,19 +69,28 @@ class PhoneMic internal constructor(private val context: Context, private val st
             if (recorderStopped.compareAndSet(false, true)) runCatching { capture.stop() }
         }
         var down = false // Main thread only
+        var captureDeadline: Runnable? = null
+        var drainDeadline: Runnable? = null
+        var cleanupDeadline: Runnable? = null
+        val resourcesDone = AtomicBoolean(false)
+        private val mainDone = AtomicBoolean(false)
+        fun resourcesFinished() { resourcesDone.set(true); releaseIfDone() }
+        fun mainFinished() { mainDone.set(true); releaseIfDone() }
+        private fun releaseIfDone() {
+            if (resourcesDone.get() && mainDone.get()) captureOwner.compareAndSet(this, null)
+        }
     }
     private var active: Session? = null
-    @Volatile private var blockedReader: Thread? = null
-    val isBusy: Boolean get() = active != null || blockedReader?.isAlive == true
+    val isBusy: Boolean get() = active != null || captureOwner.get() != null
     fun press(service: MicTransport, key: (Int) -> Unit): Boolean {
         if (active != null) return false
-        if (blockedReader?.isAlive == true) { status("error"); return false }
-        blockedReader = null
+        if (captureOwner.get() != null) { status("error"); return false }
         if (!service.state.value.readiness.nativeControlReady || service.micPayloadLimit < MicPackets.MIN_LINK_PAYLOAD || service.micEpoch <= 0) { status("pair"); return false }
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             status("permission"); return false
         }
         val s = Session(service, key, service.micPayloadLimit, service.micEpoch)
+        if (!captureOwner.compareAndSet(null, s)) { status("error"); return false }
         active = s
         s.stamp("press")
         service.micAckListener = { value ->
@@ -82,27 +100,85 @@ class PhoneMic internal constructor(private val context: Context, private val st
             s.failed = true
             s.cancelled = true
             s.held = false
-            if (s.down) { s.key(0); s.down = false }
+            releaseNative(s)
         }
         status("connecting")
-        Thread({ run(s) }, "ble-microphone").start()
+        s.captureDeadline = Runnable {
+            if (active === s) {
+                if (s.held) release() else {
+                    s.failed = true
+                    cancel()
+                    status(s.failureStatus)
+                }
+            }
+        }
+        main.postDelayed(s.captureDeadline!!, 120_000)
+        try { Thread({ run(s) }, "ble-microphone").start() }
+        catch (_: Exception) {
+            s.failed = true
+            s.resourcesFinished()
+            finishMain(s, "error")
+            return false
+        }
         return true
     }
 
     fun release() {
         val s = active ?: return
+        if (!s.held) {
+            // A failed reader may drop the latch before the encoder returns.
+            // An explicit Stop must still release a possible host key.
+            if (s.drainDeadline == null) {
+                s.failed = true
+                cancel()
+                status(s.failureStatus)
+            }
+            return
+        }
+        s.captureDeadline?.let(main::removeCallbacks)
         s.stamp("release")
         s.held = false
         status("draining")
-        main.postDelayed({ if (active === s) cancel() }, 4000)
+        s.drainDeadline = Runnable {
+            if (active === s) {
+                s.failed = true
+                cancel()
+                status("error") // A watchdog timeout is not a completed drain.
+            }
+        }
+        main.postDelayed(s.drainDeadline!!, 4000)
     }
 
     fun cancel() {
         val s = active ?: return
+        s.captureDeadline?.let(main::removeCallbacks)
         s.held = false
         s.cancelled = true
-        s.service.clearMicQueue()
-        if (s.down) { s.key(0); s.down = false }
+        runCatching { s.service.clearMicQueue() }.onFailure { s.failed = true }
+        releaseNative(s)
+    }
+
+    private fun releaseNative(s: Session) {
+        if (s.down) {
+            s.down = false
+            runCatching { s.key(0); s.stamp("native_up_queued") }.onFailure { s.failed = true }
+        }
+    }
+
+    // UI/GATT ownership can finish even when a cross-thread driver stop/release
+    // is stuck. The separate resource latch retains the process-wide lease.
+    private fun finishMain(s: Session, result: String) {
+        if (active !== s) return
+        s.captureDeadline?.let(main::removeCallbacks)
+        s.drainDeadline?.let(main::removeCallbacks)
+        s.cleanupDeadline?.let(main::removeCallbacks)
+        releaseNative(s)
+        s.service.micAckListener = null
+        s.service.micFailureListener = null
+        active = null
+        s.mainFinished()
+        s.stamp("finished")
+        status(if (s.failed) s.failureStatus else if (s.cancelled) "idle" else result)
     }
 
     private fun enqueue(s: Session, packet: ByteArray, allowCancelled: Boolean = false, whileHeld: Boolean = false): Boolean {
@@ -157,10 +233,7 @@ class PhoneMic internal constructor(private val context: Context, private val st
         fun stopReader(): Boolean {
             s.held = false
             val worker = reader
-            if (worker == null) {
-                s.stopRecorder()
-                return true
-            }
+            if (worker == null) return true
             runCatching { worker.join(1000) }
             if (!worker.isAlive) return true
             // A malfunctioning provider must not keep accepting PCM or allow
@@ -168,9 +241,9 @@ class PhoneMic internal constructor(private val context: Context, private val st
             s.failed = true
             s.cancelled = true
             prebuffer.finish()
-            s.stopRecorder()
-            runCatching { worker.join(200) }
-            return !worker.isAlive
+            // Do not wait on AudioRecord.stop here; native key release and
+            // cancellation must happen before possibly blocked driver cleanup.
+            return false
         }
         try {
             val router = AndroidHeadsetRouting(context)
@@ -259,9 +332,24 @@ class PhoneMic internal constructor(private val context: Context, private val st
                         }
                     }
                 } catch (e: Exception) {
-                    if (canCapture()) prebuffer.fail(e)
+                    if (canCapture()) {
+                        if (e is HeadsetRouteException) s.failureStatus = "headset_error"
+                        prebuffer.fail(e)
+                    }
                 } finally {
-                    if (prebuffer.failed) s.held = false
+                    if (prebuffer.failed) {
+                        s.failed = true
+                        s.cancelled = true
+                        s.held = false
+                        // An encoder/provider may also be blocked. Release the
+                        // native key and invalidate queued audio now, on owner.
+                        main.post {
+                            if (active === s) {
+                                cancel()
+                                status(s.failureStatus)
+                            }
+                        }
+                    }
                     prebuffer.finish()
                     s.stopRecorder()
                 }
@@ -406,8 +494,6 @@ class PhoneMic internal constructor(private val context: Context, private val st
             }
             prebuffer.throwFailure()
             check(stopReader()) { "Microphone reader did not terminate" }
-            // Windows may still be draining Opus; Android no longer needs the communication route.
-            runCatching { headset?.close() }
             if (!s.cancelled && s.service.state.value.readiness.nativeControlReady && s.service.micEpoch == s.epoch) {
                 check(permissionGranted()) { "Microphone permission revoked" }
                 submit(null, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
@@ -430,22 +516,21 @@ class PhoneMic internal constructor(private val context: Context, private val st
         } catch (e: Exception) {
             if (!s.cancelled || s.failed) { result = "error"; Log.w("PhoneMic", "BLE audio failed: ${e.javaClass.simpleName}: ${e.message}") }
         } finally {
-            stopReader()
+            val readerStopped = stopReader()
             prebuffer.finish()
             prebuffer.discard()
-            s.recorder = null
-            runCatching { recorder?.release() }
-            reader?.let { worker ->
-                if (worker.isAlive) {
-                    runCatching { worker.join(200) }
-                    if (worker.isAlive) blockedReader = worker
-                }
+            // Always release host dictation before a stuck Android provider can
+            // block resource cleanup. CANCEL remains the existing protocol.
+            val cleared = CountDownLatch(1)
+            main.post {
+                try {
+                    if (active === s) {
+                        if (!complete) runCatching { s.service.clearMicQueue() }.onFailure { s.failed = true }
+                        releaseNative(s)
+                    }
+                } finally { cleared.countDown() }
             }
-            runCatching { headset?.close() }
-            runCatching { codec?.stop() }; runCatching { codec?.release() }
             if (started && !complete) {
-                val cleared = CountDownLatch(1)
-                main.post { if (active === s) s.service.clearMicQueue(); cleared.countDown() }
                 runCatching {
                     cleared.await(300, TimeUnit.MILLISECONDS)
                     enqueue(s, MicPackets.packet(MicPackets.CANCEL, s.id), allowCancelled = true)
@@ -453,15 +538,32 @@ class PhoneMic internal constructor(private val context: Context, private val st
             }
             main.post {
                 if (active === s) {
-                    if (s.down) { s.key(0); s.stamp("native_up_queued") }
-                    s.down = false
-                    s.service.micAckListener = null
-                    s.service.micFailureListener = null
-                    active = null
-                    s.stamp("finished")
-                    status(if (s.failed) "error" else if (s.cancelled) "idle" else result)
+                    if (!readerStopped) finishMain(s, "error")
+                    else {
+                        // A provider can also hang in release/route teardown
+                        // after read has finished. Give UI a truthful failure;
+                        // no next capture until real teardown actually finishes.
+                        s.cleanupDeadline = Runnable {
+                            if (active === s && !s.resourcesDone.get()) {
+                                s.failed = true
+                                finishMain(s, "error")
+                            }
+                        }
+                        main.postDelayed(s.cleanupDeadline!!, 1500)
+                    }
                 }
             }
+            // Only this worker owns release. Stopping from here can unblock a
+            // faulty read; never release AudioRecord concurrently with the reader.
+            // If either driver or reader never returns, the lease stays held.
+            s.stopRecorder()
+            reader?.join()
+            s.recorder = null
+            val released = runCatching { recorder?.release() }.isSuccess
+            val routeClosed = runCatching { headset?.close() }.isSuccess
+            runCatching { codec?.stop() }; runCatching { codec?.release() }
+            if (released && routeClosed) s.resourcesFinished() else s.failed = true
+            main.post { finishMain(s, result) }
         }
     }
 }

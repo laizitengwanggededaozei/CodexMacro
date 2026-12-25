@@ -138,6 +138,12 @@ class ControllerPresentationTest {
                             mic.value = MicPresentation(phase = if (action == 1) MicPhase.RecordingPhone else MicPhase.Idle,
                                 keyHeld = action == 1)
                         },
+                        onMicCancel = {
+                            if (mic.value.keyHeld) {
+                                events += "ACT10:0"
+                                mic.value = MicPresentation()
+                            }
+                        },
                         onShortcut = { _, _ -> }, onJoystick = { _, _ -> }, onCycleLayer = {},
                         micPresentation = mic.value, hapticsEnabled = haptics.value,
                         onHapticsChange = { haptics.value = it },
@@ -189,6 +195,16 @@ class ControllerPresentationTest {
             assertEquals(listOf("ACT10:1", "ACT10:0"), events)
             assertEquals(1, gateChecks)
         }
+        // Opening in-app Settings must release a latched mic before the
+        // dialog hides the stop target; an Activity pause is not required.
+        composeRule.runOnIdle { events.clear() }
+        micKey.performTouchInput { click() }
+        composeRule.onNodeWithText(context.getString(R.string.action_settings)).performClick()
+        composeRule.runOnIdle {
+            assertEquals(listOf("ACT10:1", "ACT10:0"), events)
+            assertTrue(!mic.value.keyHeld)
+        }
+        composeRule.onNodeWithText(context.getString(R.string.action_done)).performScrollTo().performClick()
         composeRule.runOnIdle {
             mic.value = MicPresentation(phase = MicPhase.RecordingHeadset)
             events.clear()

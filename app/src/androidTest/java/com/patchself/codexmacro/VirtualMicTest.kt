@@ -274,6 +274,9 @@ class VirtualMicTest {
         val entered = CountDownLatch(1)
         val allowExit = CountDownLatch(1)
         var active = false
+        // A recreated Activity obtains a different PhoneMic instance.
+        val otherStates = CopyOnWriteArrayList<String>()
+        val recreated = PhoneMic(context) { otherStates.add(it) }
         val mic = PhoneMic(context, { status ->
             states.add(status)
             if (status !in listOf("connecting", "recording", "draining", "headset_recording")) active = false
@@ -297,14 +300,17 @@ class VirtualMicTest {
             button.performTouchInput { click() }
             ui.waitUntil(6_000) { "error" in states }
             ui.runOnIdle {
-                check(mic.isBusy) // The orphan is explicitly tracked rather than allowing overlap.
+                check(mic.isBusy) // The orphan is tracked across Activity instances.
                 check(!mic.press(link) { actions.add(it) })
+                check(recreated.isBusy)
+                check(!recreated.press(link) { actions.add(it) })
+                assertEquals(listOf("error"), otherStates.toList())
                 check(actions.isEmpty() && link.dataCount == 0)
             }
         } finally {
             allowExit.countDown()
         }
-        ui.waitUntil(4_000) { !mic.isBusy }
+        ui.waitUntil(4_000) { !mic.isBusy && !recreated.isBusy }
         check(actions.isEmpty() && link.dataCount == 0)
     }
 

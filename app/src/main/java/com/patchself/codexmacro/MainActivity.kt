@@ -156,6 +156,7 @@ class MainActivity : ComponentActivity() {
                     },
                     onKey = { key, action, agent -> service?.sendKey(key, action, agent) },
                     onMicToggle = { toggleMic(service) },
+                    onMicCancel = { cancelMic() },
                     onOpenMicSettings = { openMicSettings() },
                     onShortcut = { binding, pressed -> service?.sendShortcut(binding, pressed) },
                     onAcceptPrediction = { service?.acceptPrediction() },
@@ -195,7 +196,8 @@ class MainActivity : ComponentActivity() {
         service?.cancelPrediction()
         if (micHeld.value) { stopMic(); return }
         if (service == null || !service.state.value.readiness.nativeControlReady ||
-            service.settings.value.activeLayer != 0 || micStatus.value == "draining" || phoneMic.isBusy) return
+            service.settings.value.activeLayer != 0 || micStatus.value == "draining") return
+        if (phoneMic.isBusy) { micStatus.value = "error"; return }
         if (phoneMic.enabled) {
             if (!requestMicPermissions()) { micStatus.value = "permission"; return }
             if (phoneMic.press(service) { act -> service.sendKey("ACT10", act, null) }) {
