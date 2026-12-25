@@ -24,7 +24,9 @@ internal sealed class AudioHandshake(int epoch, int payload, bool nativeAudio = 
         var hello = new byte[11];
         BinaryPrimitives.WriteInt32LittleEndian(hello.AsSpan(1), epoch);
         BinaryPrimitives.WriteInt32LittleEndian(hello.AsSpan(5), probe);
-        // Legacy Android rejects a payload above 512, thus a text-only\n        // HELLO cannot commit a misleading native-audio lease on old clients.\n        BinaryPrimitives.WriteUInt16LittleEndian(hello.AsSpan(9), (ushort)(payload | (nativeAudio ? 0 : TextOnlyFlag)));
+        // Legacy Android rejects a payload above 512, thus a text-only
+        // HELLO cannot commit a misleading native-audio lease on old clients.
+        BinaryPrimitives.WriteUInt16LittleEndian(hello.AsSpan(9), (ushort)(payload | (nativeAudio ? 0 : TextOnlyFlag)));
         // One retry of the same probe tolerates a dropped ACK; stale replies never advance a new probe.
         for (var attempt = 0; attempt < 2; attempt++) {
             token.ThrowIfCancellationRequested();

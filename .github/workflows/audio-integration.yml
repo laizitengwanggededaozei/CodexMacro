@@ -34,6 +34,14 @@ jobs:
           packages: platform-tools
       - name: Unit tests, debug APK and unsigned release candidate
         run: ./gradlew -Pandroid.builder.sdkDownload=true :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease
+      - name: Verify pinned Sherpa runtime cache reuse
+        run: |
+          set -o pipefail
+          ./gradlew -Pandroid.builder.sdkDownload=true --configuration-cache :app:fetchSherpaRuntime
+          ./gradlew -Pandroid.builder.sdkDownload=true --configuration-cache :app:fetchSherpaRuntime | tee "$RUNNER_TEMP/sherpa-cache.txt"
+          grep -F 'Reusing configuration cache.' "$RUNNER_TEMP/sherpa-cache.txt"
+          grep -F ':app:fetchSherpaRuntime UP-TO-DATE' "$RUNNER_TEMP/sherpa-cache.txt"
+          echo '7744a3a8f08f017d59c2d8ed8d9b700345561f5abe9f4e06dc6eaef3a0b977b4  app/build/verified-deps/sherpa-onnx-static-link-onnxruntime-2.0.3.aar' | sha256sum -c -
       - name: Verify APK signature and summarize tests
         shell: bash
         run: |
@@ -176,7 +184,10 @@ jobs:
         shell: pwsh
         run: |
           $exe = (Resolve-Path publish/CodexMacro.Receiver.exe).Path
-          $result = Start-Process -FilePath $exe -ArgumentList '--self-test' -Wait -PassThru
+          $stdout = Join-Path $env:RUNNER_TEMP 'codexmacro-selftest.stdout.txt'
+          $stderr = Join-Path $env:RUNNER_TEMP 'codexmacro-selftest.stderr.txt'
+          $result = Start-Process -FilePath $exe -ArgumentList '--self-test' -RedirectStandardOutput $stdout -RedirectStandardError $stderr -Wait -PassThru
+          Get-Content -LiteralPath $stdout, $stderr | Write-Host
           if ($result.ExitCode -ne 0) { throw "Receiver self-test failed: $($result.ExitCode)" }
           "Windows receiver self-test passed at $env:GITHUB_SHA" >> $env:GITHUB_STEP_SUMMARY
           $digest = (Get-FileHash -Algorithm SHA256 $exe).Hash

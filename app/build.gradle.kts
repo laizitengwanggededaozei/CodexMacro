@@ -1,6 +1,14 @@
 import java.util.Properties
 import java.security.MessageDigest
 import java.net.URI
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import org.gradle.api.DefaultTask
+import org.gradle.api.file.RegularFileProperty
+import org.gradle.api.provider.Property
+import org.gradle.api.tasks.Input
+import org.gradle.api.tasks.OutputFile
+import org.gradle.api.tasks.TaskAction
 
 plugins {
     alias(libs.plugins.android.application)
@@ -70,13 +78,14 @@ android {
 
 // Public, fixed Sherpa runtime; model weights are downloaded only after selection.
 // Keep the AAR as a build artifact, not a committed binary or mutable JitPack ref.
-val sherpaAar = layout.buildDirectory.file("verified-deps/sherpa-onnx-static-link-onnxruntime-2.0.3.aar")
-val fetchSherpaRuntime = tasks.register("fetchSherpaRuntime") {
-    val hash = "7744a3a8f08f017d59c2d8ed8d9b700345561f5abe9f4e06dc6eaef3a0b977b4"
-    inputs.property("sha256", hash)
-    outputs.file(sherpaAar)
-    doLast {
-        val target = sherpaAar.get().asFile
+abstract class FetchSherpaRuntime : DefaultTask() {
+    @get:Input abstract val expectedSha256: Property<String>
+    @get:Input abstract val sourceUrl: Property<String>
+    @get:OutputFile abstract val targetFile: RegularFileProperty
+
+    @TaskAction fun fetch() {
+        val target = targetFile.get().asFile
+        val hash = expectedSha256.get()
         fun digest(file: File): String = file.inputStream().buffered().use { input ->
             val md = MessageDigest.getInstance("SHA-256")
             val buf = ByteArray(65536)
@@ -87,12 +96,11 @@ val fetchSherpaRuntime = tasks.register("fetchSherpaRuntime") {
             }
             md.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
         }
-        if (target.isFile && digest(target) == hash) return@doLast
+        if (target.isFile && digest(target) == hash) return
         target.parentFile.mkdirs()
         val temporary = File(target.parentFile, target.name + ".part")
         try {
-            val connection = URI("https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.3/" +
-                target.name).toURL().openConnection()
+            val connection = URI(sourceUrl.get()).toURL().openConnection()
             connection.connectTimeout = 15000
             connection.readTimeout = 60000
             connection.getInputStream().buffered().use { input ->
@@ -109,9 +117,15 @@ val fetchSherpaRuntime = tasks.register("fetchSherpaRuntime") {
                 }
             }
             check(digest(temporary) == hash) { "Sherpa AAR SHA-256 mismatch" }
-            check(temporary.renameTo(target)) { "Cannot publish verified Sherpa AAR" }
+            Files.move(temporary.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
         } finally { temporary.delete() }
     }
+}
+val sherpaAar = layout.buildDirectory.file("verified-deps/sherpa-onnx-static-link-onnxruntime-2.0.3.aar")
+val fetchSherpaRuntime = tasks.register<FetchSherpaRuntime>("fetchSherpaRuntime") {
+    expectedSha256.set("7744a3a8f08f017d59c2d8ed8d9b700345561f5abe9f4e06dc6eaef3a0b977b4")
+    sourceUrl.set("https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.3/sherpa-onnx-static-link-onnxruntime-2.0.3.aar")
+    targetFile.set(sherpaAar)
 }
 
 dependencies {
