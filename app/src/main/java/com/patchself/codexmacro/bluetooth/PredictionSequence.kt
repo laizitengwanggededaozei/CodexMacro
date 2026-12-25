@@ -3,19 +3,25 @@ package com.patchself.codexmacro.bluetooth
 import com.patchself.codexmacro.protocol.CodexProtocol
 
 /**
- * One deliberate focus-then-Tab gesture. After Alt+L is released, allow a
+ * One deliberate auxiliary keyboard gesture (focus-then-Tab or Windows Dot).
+ * After Alt+L is released, allow a
  * short settling interval for the desktop UI to process focus. Transport
  * completion is not a focus or suggestion acknowledgement.
  */
-internal class PredictionSequence(private val now: () -> Long) {
+internal class PredictionSequence(val kind: Kind = Kind.Prediction, private val now: () -> Long) {
+    enum class Kind { Prediction, Dot }
+    val firstStep get() = if (kind == Kind.Dot) Step.DotDown else Step.FocusDown
     private val started = now()
     private var focusReleasedAt: Long? = null
     private var tabCompleted = false
+    private var dotCompleted = false
     enum class Step(val binding: CustomKeyBinding?, val pressed: Boolean) {
         FocusDown(CustomKeyBinding(key = KeyboardKey.L, modifiers = KeyboardModifier.Option.mask), true),
         FocusUp(null, false),
         TabDown(CustomKeyBinding(key = KeyboardKey.Tab), true),
         TabUp(null, false),
+        DotDown(windowsDotShortcut, true),
+        DotUp(null, false),
         RecoveryRelease(null, false);
 
         fun report(): ByteArray = binding?.inputReport(pressed) ?: CodexProtocol.keyboardReport(0, 0)
@@ -32,8 +38,9 @@ internal class PredictionSequence(private val now: () -> Long) {
         if (cancelled || !eligible) return false
         val elapsed = now() - started
         return when (step) {
-            Step.FocusDown -> elapsed in 0..maxRequestAgeMs
-            Step.TabDown -> !tabCompleted && elapsed in 0..maxRequestAgeMs &&
+            Step.FocusDown -> kind == Kind.Prediction && elapsed in 0..maxRequestAgeMs
+            Step.DotDown -> kind == Kind.Dot && !dotCompleted && elapsed in 0..maxRequestAgeMs
+            Step.TabDown -> kind == Kind.Prediction && !tabCompleted && elapsed in 0..maxRequestAgeMs &&
                 focusReleasedAt?.let { now() - it in focusSettleMs..maxFocusAgeMs } == true
             else -> false
         }
@@ -59,7 +66,11 @@ internal class PredictionSequence(private val now: () -> Long) {
                 tabCompleted = true
                 Step.TabUp
             }
-            Step.TabUp, Step.RecoveryRelease -> null
+            Step.DotDown -> {
+                dotCompleted = true
+                Step.DotUp
+            }
+            Step.TabUp, Step.DotUp, Step.RecoveryRelease -> null
         }
     }
 

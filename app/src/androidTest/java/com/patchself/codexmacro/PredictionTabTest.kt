@@ -24,7 +24,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.patchself.codexmacro.bluetooth.ControllerSettings
 import com.patchself.codexmacro.bluetooth.CustomKeyBinding
 import com.patchself.codexmacro.bluetooth.KeyboardKey
-import com.patchself.codexmacro.bluetooth.KeyboardModifier
+import com.patchself.codexmacro.bluetooth.PredictionSequence
 import com.patchself.codexmacro.protocol.ControllerPhase
 import com.patchself.codexmacro.protocol.ControllerReadiness
 import com.patchself.codexmacro.protocol.ControllerState
@@ -47,6 +47,7 @@ class PredictionTabTest {
         ))
         val keyboardEvents = mutableListOf<Pair<CustomKeyBinding, Boolean>>()
         val nativeEvents = mutableListOf<String>()
+        var dotActions = 0
         composeRule.setContent {
             CodexMacroTheme {
                 CodexMicroApp(
@@ -54,6 +55,7 @@ class PredictionTabTest {
                     onSettingsChange = {}, onStart = {}, onStop = {}, onOpenBluetoothSettings = {},
                     onKey = { key, _, _ -> nativeEvents.add(key) },
                     onShortcut = { binding, pressed -> keyboardEvents.add(binding to pressed) },
+                    onOpenDot = { dotActions++ },
                     onJoystick = { _, _ -> }, onCycleLayer = {},
                 )
             }
@@ -82,11 +84,8 @@ class PredictionTabTest {
                 context.getString(R.string.keyboard_dot_context)))
         dot.performTouchInput { click() }
         composeRule.runOnIdle {
-            assertEquals(4, keyboardEvents.size)
-            assertEquals(listOf(true, false), keyboardEvents.drop(2).map { it.second })
-            assertTrue(keyboardEvents.drop(2).all { (binding, _) ->
-                binding.key == KeyboardKey.Period && binding.modifiers == KeyboardModifier.Control.mask
-            })
+            assertEquals(2, keyboardEvents.size) // no raw modifier shortcut
+            assertEquals(1, dotActions) // dedicated completion-driven service entry
             assertTrue(nativeEvents.isEmpty())
             state.value = state.value.copy(readiness = state.value.readiness.copy(keyboardReady = false))
         }
@@ -96,8 +95,54 @@ class PredictionTabTest {
         tab.performTouchInput { click() }
         dot.assertIsNotEnabled().performTouchInput { click() }
         composeRule.runOnIdle {
-            assertEquals(4, keyboardEvents.size)
+            assertEquals(2, keyboardEvents.size)
+            assertEquals(1, dotActions)
             assertTrue(nativeEvents.isEmpty())
+        }
+    }
+
+    @Test
+    fun openingCrossCancelsPendingAcceptBeforeSelectingAnyDirection() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        var now = 0L
+        var pending: PredictionSequence? = null
+        var cancellations = 0
+        val native = mutableListOf<String>()
+        val keyboard = mutableListOf<CustomKeyBinding>()
+        val pulses = mutableListOf<Double>()
+        composeRule.setContent {
+            CodexMacroTheme {
+                CodexMicroApp(
+                    state = ControllerState(phase = ControllerPhase.CONNECTED,
+                        readiness = ControllerReadiness(bluetoothLinked = true, nativeControlReady = true, keyboardReady = true)),
+                    settings = ControllerSettings(), onSettingsChange = {}, onStart = {}, onStop = {},
+                    onOpenBluetoothSettings = {}, onKey = { key, _, _ -> native.add(key) },
+                    onShortcut = { binding, _ -> keyboard.add(binding) },
+                    onAcceptPrediction = {
+                        // Actual production sequence at its neutral focus-settling boundary.
+                        pending = PredictionSequence { now }.apply {
+                            completed(PredictionSequence.Step.FocusDown, true, true)
+                            completed(PredictionSequence.Step.FocusUp, true, true)
+                        }
+                    },
+                    onCancelPrediction = { cancellations++; pending?.cancel() },
+                    onJoystick = { _, _ -> }, onJoystickPulse = { pulses += it }, onCycleLayer = {},
+                )
+            }
+        }
+        composeRule.onNodeWithContentDescription(context.getString(R.string.keyboard_accept_label)).performTouchInput { click() }
+        composeRule.runOnIdle {
+            assertTrue(pending != null)
+            assertEquals(0, cancellations)
+        }
+        composeRule.onNodeWithContentDescription("Analog stick").performTouchInput { click() }
+        composeRule.onNodeWithContentDescription("Down").assertIsDisplayed()
+        composeRule.runOnIdle {
+            now += PredictionSequence.focusSettleMs
+            assertEquals(1, cancellations)
+            assertTrue(pending!!.cancelled)
+            assertTrue(!pending!!.maySend(PredictionSequence.Step.TabDown, eligible = true))
+            assertTrue(native.isEmpty() && keyboard.isEmpty() && pulses.isEmpty())
         }
     }
 

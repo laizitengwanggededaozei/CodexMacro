@@ -40,7 +40,6 @@ import com.patchself.codexmacro.R
 import com.patchself.codexmacro.bluetooth.ControllerSettings
 import com.patchself.codexmacro.bluetooth.CustomKeyBinding
 import com.patchself.codexmacro.bluetooth.KeyboardKey
-import com.patchself.codexmacro.bluetooth.windowsDotShortcut
 import com.patchself.codexmacro.protocol.ControllerState
 import com.patchself.codexmacro.ui.components.ControllerStatus
 import com.patchself.codexmacro.ui.components.HapticCue
@@ -54,6 +53,7 @@ internal data class ControllerCallbacks(
     val onKey: (String, Int, Int?) -> Unit,
     val onShortcut: (CustomKeyBinding, Boolean) -> Unit,
     val onAcceptPrediction: () -> Unit,
+    val onOpenDot: () -> Unit,
     val onJoystick: (Double, Double) -> Unit,
     val onJoystickPulse: (Double) -> Unit,
     val onCycleLayer: () -> Unit,
@@ -215,7 +215,7 @@ private fun DotShortcutKey(
         context = stringResource(if (ready) R.string.keyboard_dot_context else R.string.keyboard_tab_unavailable),
         ready = ready,
         modifier = modifier,
-    ) { sendShortcutTap(callbacks, windowsDotShortcut) }
+    ) { callbacks.onOpenDot() }
 }
 
 private fun sendShortcutTap(callbacks: ControllerCallbacks, binding: CustomKeyBinding) {

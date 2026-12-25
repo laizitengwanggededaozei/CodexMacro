@@ -31,7 +31,6 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.patchself.codexmacro.bluetooth.ControllerSettings
 import com.patchself.codexmacro.bluetooth.CustomKeyBinding
 import com.patchself.codexmacro.bluetooth.KeyboardKey
-import com.patchself.codexmacro.bluetooth.KeyboardModifier
 import com.patchself.codexmacro.protocol.ControllerPhase
 import com.patchself.codexmacro.protocol.ControllerReadiness
 import com.patchself.codexmacro.protocol.ControllerState
@@ -105,6 +104,7 @@ class ControllerGestureTest {
         val pulses = mutableListOf<Double>()
         val keyboard = mutableListOf<Pair<CustomKeyBinding, Boolean>>()
         var gateChecks = 0
+        var dotActions = 0
         composeRule.setContent {
                 CodexMacroTheme {
                     CodexMicroApp(
@@ -114,6 +114,7 @@ class ControllerGestureTest {
                         onStart = {}, onStop = {}, onOpenBluetoothSettings = {},
                         onKey = { key, action, agent -> native.add(Triple(key, action, agent)) },
                         onShortcut = { binding, pressed -> keyboard.add(binding to pressed) },
+                        onOpenDot = { dotActions++ },
                         onJoystick = { angle, distance -> analog.add(angle to distance) },
                         onJoystickPulse = { pulses += it },
                         liveHapticsAllowed = { gateChecks++; false },
@@ -168,10 +169,8 @@ class ControllerGestureTest {
             dotTextLayouts.all { !it.hasVisualOverflow && !it.isLineEllipsized(0) })
         composeRule.onNodeWithContentDescription(dotLabel).performTouchInput { click() }
         composeRule.runOnIdle {
-            assertEquals(listOf(true, false), keyboard.map { it.second })
-            assertTrue(keyboard.all { it.first.key == KeyboardKey.Period && it.first.modifiers == KeyboardModifier.Control.mask })
-            assertTrue(native.isEmpty() && pulses.isEmpty())
-            keyboard.clear()
+            assertEquals(1, dotActions)
+            assertTrue(keyboard.isEmpty() && native.isEmpty() && pulses.isEmpty())
         }
         context.openFileOutput("controller-$viewport.txt", 0).bufferedWriter().use {
             it.appendLine("viewport=$viewport root=$root density=$density fontScale=" + context.resources.configuration.fontScale)

@@ -52,6 +52,8 @@ fun CodexMicroApp(
     onCycleLayer: () -> Unit,
     onOpenMicSettings: (() -> Unit)? = null,
     onAcceptPrediction: () -> Unit = {},
+    onOpenDot: () -> Unit = {},
+    onCancelPrediction: () -> Unit = {},
     micPresentation: MicPresentation = MicPresentation(),
     hapticsEnabled: Boolean = true,
     onHapticsChange: (Boolean) -> Unit = {},
@@ -67,7 +69,8 @@ fun CodexMicroApp(
     BackHandler(enabled = showLayerEditor, onBack = closeLayerEditor)
     val mic = micPresentation
     val crossEligible = settings.activeLayer == 0 && state.readiness.nativeControlReady && !showSettings && !showLayerEditor && !mic.suppressHaptics
-    val cross = remember(crossEligible) { BorrowedJoystick() }
+    val cancelPrediction by rememberUpdatedState(onCancelPrediction)
+    val cross = remember(crossEligible) { BorrowedJoystick { cancelPrediction() } }
     val currentPulse by rememberUpdatedState(onJoystickPulse)
     BackHandler(enabled = cross.open) { cross.close() }
     CrossEscape(cross)
@@ -97,6 +100,7 @@ fun CodexMicroApp(
                 onKey = onKey,
                 onShortcut = onShortcut,
                 onAcceptPrediction = onAcceptPrediction,
+                onOpenDot = onOpenDot,
                 onJoystick = onJoystick,
                 onJoystickPulse = { currentPulse(it) },
                 onCycleLayer = onCycleLayer,

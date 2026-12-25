@@ -28,6 +28,59 @@ class PredictionSequenceTest {
     }
 
     @Test
+    fun dotUsesExactlyOneCtrlPeriodPairAndNoFocusOrTabReports() {
+        var now = 0L
+        val sequence = PredictionSequence(PredictionSequence.Kind.Dot) { now }
+        val down = sequence.firstStep
+        assertEquals(PredictionSequence.Step.DotDown, down)
+        assertFalse(sequence.maySend(PredictionSequence.Step.FocusDown, true))
+        assertFalse(sequence.maySend(PredictionSequence.Step.TabDown, true))
+        assertFalse(sequence.maySend(down, false))
+        assertTrue(sequence.maySend(down, true))
+        assertArrayEquals(byteArrayOf(1, 0, 0x37, 0, 0, 0, 0, 0), down.report())
+        val up = sequence.completed(down, true, true)!!
+        assertEquals(PredictionSequence.Step.DotUp, up)
+        assertArrayEquals(ByteArray(8), up.report())
+        assertFalse(sequence.maySend(down, true)) // no duplicate press
+        now += 2_000L
+        assertTrue(sequence.maySend(up, false)) // neutral always allowed
+        assertNull(sequence.completed(up, true, false))
+    }
+
+    @Test
+    fun dotRejectionCancellationAndFailedReleaseNeverRepeatTheModifier() {
+        var now = 0L
+        fun newDot() = PredictionSequence(PredictionSequence.Kind.Dot) { now }
+        val down = PredictionSequence.Step.DotDown
+        val neutral = PredictionSequence.Step.RecoveryRelease
+        val rejected = newDot()
+        assertNull(rejected.completed(down, false, true, enqueueRejected = true))
+        assertFalse(rejected.maySend(down, true))
+        val failedDown = newDot()
+        assertEquals(neutral, failedDown.completed(down, false, true))
+        assertTrue(failedDown.maySend(neutral, false))
+        val failedUp = newDot()
+        val up = failedUp.completed(down, true, true)!!
+        assertEquals(neutral, failedUp.completed(up, false, true, enqueueRejected = true))
+        assertFalse(failedUp.maySend(down, true))
+        assertArrayEquals(ByteArray(8), neutral.report())
+        assertNull(failedUp.completed(neutral, false, false))
+        val barrier = PredictionReleaseBarrier()
+        barrier.requireDisconnect() // exact service barrier on failed neutral completion
+        assertFalse(barrier.canNotify)
+        barrier.reset()
+        assertTrue(barrier.canNotify)
+        val cancelled = newDot()
+        cancelled.cancel()
+        assertEquals(neutral, cancelled.completed(down, true, false))
+        assertFalse(cancelled.maySend(down, true))
+        val late = newDot()
+        now += 1_001L
+        assertFalse(late.maySend(down, true))
+        assertTrue(newDot().maySend(down, true))
+    }
+
+    @Test
     fun tabOnlyWithinBoundedNeutralWindowAndExactlyOnce() {
         var time = 500L
         val sequence = PredictionSequence { time }

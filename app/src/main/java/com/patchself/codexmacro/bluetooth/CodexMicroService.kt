@@ -502,20 +502,26 @@ class CodexMicroService : Service(), MicTransport {
     }
 
     /** Explicit opt-in Alt+L then Tab; ordinary custom keys still use sendShortcut. */
-    fun acceptPrediction() {
-        if (Looper.myLooper() != handler.looper || !predictionEligible() || activePrediction != null) return
+    fun acceptPrediction() = startAuxiliaryKeyboard(PredictionSequence.Kind.Prediction)
+
+    /** One Windows Ctrl+period tap, using the same completion-driven neutral barrier. */
+    fun openDot() = startAuxiliaryKeyboard(PredictionSequence.Kind.Dot)
+
+    private fun startAuxiliaryKeyboard(kind: PredictionSequence.Kind) {
+        if (Looper.myLooper() != handler.looper || !predictionEligible(kind) || activePrediction != null) return
         val device = connectedDevice ?: return
         val characteristic = keyboardInputReport ?: return
-        val sequence = PredictionSequence(SystemClock::elapsedRealtime)
+        val sequence = PredictionSequence(kind, SystemClock::elapsedRealtime)
         activePrediction = sequence
-        controlNotifications.addLast(predictionNotification(device, characteristic, sequence, PredictionSequence.Step.FocusDown))
+        controlNotifications.addLast(predictionNotification(device, characteristic, sequence, sequence.firstStep))
         pumpNotifications()
     }
 
-    private fun predictionEligible(): Boolean =
-        predictionReleaseBarrier.canNotify && controllerStarted && _settings.value.activeLayer == 0 && _settings.value.focusComposerBeforeTab &&
-            connectedDevice != null && nativeLink.nativeReady && keyboardNotificationsEnabled &&
-            _state.value.readiness.nativeControlReady && _state.value.readiness.keyboardReady
+    private fun predictionEligible(kind: PredictionSequence.Kind): Boolean =
+        predictionReleaseBarrier.canNotify && controllerStarted && _settings.value.activeLayer == 0 &&
+            connectedDevice != null && keyboardNotificationsEnabled && _state.value.readiness.keyboardReady &&
+            (kind == PredictionSequence.Kind.Dot ||
+                (_settings.value.focusComposerBeforeTab && nativeLink.nativeReady && _state.value.readiness.nativeControlReady))
 
     private fun predictionNotification(
         device: BluetoothDevice, characteristic: BluetoothGattCharacteristic,
@@ -540,11 +546,11 @@ class CodexMicroService : Service(), MicTransport {
         val dispatch = notification.prediction ?: return true
         val sequence = dispatch.sequence
         if (activePrediction !== sequence || notification.device.address != connectedDevice?.address) return true
-        val next = sequence.completed(dispatch.step, success, predictionEligible(), enqueueRejected)
+        val next = sequence.completed(dispatch.step, success, predictionEligible(sequence.kind), enqueueRejected)
         if (next == null) {
             activePrediction = null
             if (!success && dispatch.step == PredictionSequence.Step.RecoveryRelease) {
-                blockPredictionTransport(notification.device, "prediction key release failed; disconnecting to clear possible held key")
+                blockPredictionTransport(notification.device, "auxiliary key release failed; disconnecting to clear possible held key")
                 return false
             }
             return true
@@ -553,7 +559,7 @@ class CodexMicroService : Service(), MicTransport {
             // Cannot send a release on a revoked keyboard CCCD. Disconnect only
             // when a possibly pressed key cannot be safely neutralized.
             activePrediction = null
-            blockPredictionTransport(notification.device, "prediction keyboard unsubscribed before release")
+            blockPredictionTransport(notification.device, "auxiliary keyboard unsubscribed before release")
             return false
         }
         if (next == PredictionSequence.Step.TabDown) {
@@ -564,7 +570,7 @@ class CodexMicroService : Service(), MicTransport {
                 // controls also prevent a late Tab from landing in another view.
                 if (activePrediction !== sequence) return@postDelayed
                 if (epoch != transportEpoch || notification.device.address != connectedDevice?.address ||
-                    !sequence.maySend(next, predictionEligible()) ||
+                    !sequence.maySend(next, predictionEligible(sequence.kind)) ||
                     sendingReports || pendingReports.isNotEmpty() || pendingJoystickJson != null
                 ) {
                     cancelPrediction()
@@ -1337,7 +1343,7 @@ class CodexMicroService : Service(), MicTransport {
             if (next.audioGeneration != null && next.audioGeneration != micGeneration) continue
             next.prediction?.let { dispatch ->
                 if (activePrediction !== dispatch.sequence) return@let
-                if (!dispatch.sequence.maySend(dispatch.step, predictionEligible())) {
+                if (!dispatch.sequence.maySend(dispatch.step, predictionEligible(dispatch.sequence.kind))) {
                     activePrediction = null
                 }
             }

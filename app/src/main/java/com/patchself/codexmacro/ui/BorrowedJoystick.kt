@@ -49,7 +49,7 @@ internal enum class CrossTarget(val icon: String, val label: Int, val angle: Dou
 }
 
 /** Temporary local selection. No host event until a valid target is released. */
-internal class BorrowedJoystick {
+internal class BorrowedJoystick(private val onOpen: () -> Unit = {}) {
     var open by mutableStateOf(false)
         private set
     var selected by mutableStateOf<CrossTarget?>(null)
@@ -62,7 +62,14 @@ internal class BorrowedJoystick {
         private set
     private var previous: Offset? = null
 
-    fun show() { open = true }
+    fun show() {
+        if (!open) {
+            // Opening the compass is a new deliberate intent, even before a
+            // direction is chosen. Cancel deferred composer input immediately.
+            onOpen()
+            open = true
+        }
+    }
     fun close() {
         epoch++
         open = false
