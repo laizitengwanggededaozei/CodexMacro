@@ -29,6 +29,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.material3.Surface
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -59,6 +60,9 @@ import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -346,10 +350,18 @@ private fun HardwareKey(
             }
             val iconSize = minOf(if (largeIcon) 28.dp else 25.dp, minOf(maxWidth, maxHeight) * 0.42f)
             val labelLineHeight = if (minOf(maxWidth, maxHeight) < 60.dp) 10.sp else androidx.compose.ui.unit.TextUnit.Unspecified
-            // The slot number is essential at narrow large-font sizes.
-            // Read BoxWithConstraints dimensions before entering Column's scope.
-            val shownLabel = if (compactLabel != null && maxWidth < 52.dp &&
-                LocalDensity.current.fontScale >= 1.25f) compactLabel else label
+            // The number must survive in every font/locale. Measure the full cap
+            // in exactly the label's style and compare to its available width.
+            // Only an Agent key has a numeric fallback; no font reduction.
+            val shownLabel = if (compactLabel != null && showLabel) {
+                val measurer = rememberTextMeasurer()
+                val style = LocalTextStyle.current.merge(TextStyle(fontSize = 8.sp,
+                    fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, lineHeight = labelLineHeight))
+                val fullWidth = measurer.measure(AnnotatedString(label), style = style,
+                    maxLines = 1, softWrap = false).size.width
+                val available = with(LocalDensity.current) { maxWidth.roundToPx() - 2 * 2.dp.roundToPx() }
+                if (fullWidth > available) compactLabel else label
+            } else label
             val singleLatinWord = shownLabel.isNotEmpty() && shownLabel.all { it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' }
             Column(Modifier.padding(horizontal = 2.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 val customIcon = rememberUploadedIcon(customIconUri)
