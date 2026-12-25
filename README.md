@@ -14,6 +14,7 @@ Turn an Android phone into a companion for the **Codex Micro** integration in Ch
 - **Six agent keys:** switch between sessions and see their status at a glance.
 - **Quick actions:** approve, decline, fork, and send from the familiar controller layout.
 - **Accept prediction (next version):** with Codex Desktop foreground and a visible prediction, the default Accept key sends Alt+L then Tab. It does not send a message. Disable “Focus composer before Tab (Alt+L)” in Settings for plain Tab if your host uses another binding; macOS is not verified.
+- **Clear draft (next version, Windows):** one tap targets only the focused main ChatGPT/Codex text editor through the updated paired receiver. Requires the existing receiver and VB-CABLE. Unrecognized, embedded or changed targets are refused; rich/attachment layouts are not verified. No message is sent.
 - **Push to talk:** use your phone's built-in microphone over the same Bluetooth connection (Windows beta).
 - **One pairing:** no separate Wi-Fi connection, IP address, or audio pairing code.
 

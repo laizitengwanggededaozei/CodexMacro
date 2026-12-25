@@ -40,6 +40,7 @@ import com.patchself.codexmacro.R
 import com.patchself.codexmacro.bluetooth.ControllerSettings
 import com.patchself.codexmacro.bluetooth.CustomKeyBinding
 import com.patchself.codexmacro.bluetooth.KeyboardKey
+import com.patchself.codexmacro.protocol.ComposerClearStatus
 import com.patchself.codexmacro.protocol.ControllerState
 import com.patchself.codexmacro.ui.components.ControllerStatus
 import com.patchself.codexmacro.ui.components.HapticCue
@@ -54,6 +55,7 @@ internal data class ControllerCallbacks(
     val onShortcut: (CustomKeyBinding, Boolean) -> Unit,
     val onAcceptPrediction: () -> Unit,
     val onOpenDot: () -> Unit,
+    val onClearComposer: () -> Unit,
     val onJoystick: (Double, Double) -> Unit,
     val onJoystickPulse: (Double) -> Unit,
     val onCycleLayer: () -> Unit,
@@ -156,17 +158,19 @@ private fun ControllerBoard(
             prediction = { target ->
                 if (settings.activeLayer == 0) {
                     val blocked = cross?.open == true
-                    // The two auxiliary actions occupy the existing right-side shelf;
+                    // The three auxiliary actions occupy the existing right-side shelf;
                     // Tab stays at its original bottom/right position.
                     if (predictionOnSide) {
                         Column(target, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             DotShortcutKey(state, callbacks, Modifier.fillMaxWidth().height(48.dp), blocked)
+                            ClearComposerKey(state, callbacks, Modifier.fillMaxWidth().height(48.dp), blocked || mic.suppressHaptics)
                             PredictionTab(state, settings.focusComposerBeforeTab, callbacks,
                                 Modifier.fillMaxWidth().height(48.dp), blocked)
                         }
                     } else {
                         Row(target, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             DotShortcutKey(state, callbacks, Modifier.weight(1f).fillMaxHeight(), blocked)
+                            ClearComposerKey(state, callbacks, Modifier.weight(1f).fillMaxHeight(), blocked || mic.suppressHaptics)
                             PredictionTab(state, settings.focusComposerBeforeTab, callbacks,
                                 Modifier.weight(1f).fillMaxHeight(), blocked)
                         }
@@ -216,6 +220,23 @@ private fun DotShortcutKey(
         ready = ready,
         modifier = modifier,
     ) { callbacks.onOpenDot() }
+}
+
+@Composable
+private fun ClearComposerKey(state: ControllerState, callbacks: ControllerCallbacks, modifier: Modifier, blocked: Boolean) {
+    val waiting = state.composerClearStatus == ComposerClearStatus.Waiting
+    val ready = !blocked && !waiting && state.readiness.composerClearAvailable
+    AuxiliaryKey(
+        label = stringResource(R.string.composer_clear_face),
+        description = stringResource(R.string.composer_clear_label),
+        context = stringResource(when {
+            waiting -> R.string.composer_clear_waiting
+            ready -> R.string.composer_clear_context
+            else -> R.string.composer_clear_unavailable
+        }),
+        ready = ready,
+        modifier = modifier,
+    ) { callbacks.onClearComposer() }
 }
 
 private fun sendShortcutTap(callbacks: ControllerCallbacks, binding: CustomKeyBinding) {

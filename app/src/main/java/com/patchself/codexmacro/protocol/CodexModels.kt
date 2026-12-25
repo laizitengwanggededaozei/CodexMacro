@@ -37,6 +37,7 @@ data class ControllerReadiness(
     val nativeControlReady: Boolean = false,
     val keyboardReady: Boolean = false,
     val receiverLinked: Boolean = false,
+    val composerClearAvailable: Boolean = false,
 ) {
     fun layerReady(activeLayer: Int): Boolean = if (activeLayer == 0) nativeControlReady else keyboardReady
 
@@ -60,6 +61,8 @@ data class ControllerReadiness(
     }
 }
 
+enum class ComposerClearStatus { Idle, Waiting, Cleared, Empty, Blocked, Unconfirmed }
+
 data class ControllerState(
     val phase: ControllerPhase = ControllerPhase.STOPPED,
     val hostName: String? = null,
@@ -72,6 +75,7 @@ data class ControllerState(
     val readiness: ControllerReadiness = ControllerReadiness(),
     /** True only during the bounded recovery of an unconfirmed advertising error 3. */
     val advertisingRecovering: Boolean = false,
+    val composerClearStatus: ComposerClearStatus = ComposerClearStatus.Idle,
 ) {
     val isConnected: Boolean
         get() = phase == ControllerPhase.CONNECTED

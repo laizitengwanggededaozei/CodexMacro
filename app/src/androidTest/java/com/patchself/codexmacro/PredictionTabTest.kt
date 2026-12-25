@@ -52,6 +52,7 @@ class PredictionTabTest {
         val keyboardEvents = mutableListOf<Pair<CustomKeyBinding, Boolean>>()
         val nativeEvents = mutableListOf<String>()
         var dotActions = 0
+        var clearActions = 0
         composeRule.setContent {
             CodexMacroTheme {
                 CodexMicroApp(
@@ -60,6 +61,7 @@ class PredictionTabTest {
                     onKey = { key, _, _ -> nativeEvents.add(key) },
                     onShortcut = { binding, pressed -> keyboardEvents.add(binding to pressed) },
                     onOpenDot = { dotActions++ },
+                    onClearComposer = { clearActions++ },
                     onJoystick = { _, _ -> }, onCycleLayer = {},
                 )
             }
@@ -86,6 +88,9 @@ class PredictionTabTest {
         dot.assertIsDisplayed().assertIsEnabled()
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription,
                 context.getString(R.string.keyboard_dot_context)))
+        val clear = composeRule.onNodeWithContentDescription(context.getString(R.string.composer_clear_label))
+        clear.assertIsNotEnabled().performTouchInput { click() } // old receiver, no capability
+        composeRule.runOnIdle { assertEquals(0, clearActions) }
         dot.performTouchInput { click() }
         composeRule.runOnIdle {
             assertEquals(2, keyboardEvents.size) // no raw modifier shortcut

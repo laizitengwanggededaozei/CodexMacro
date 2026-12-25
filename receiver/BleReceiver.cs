@@ -52,6 +52,8 @@ internal sealed record AudioPacket(byte Type, int Id, int Sequence, List<byte[]>
 
 internal sealed class BleReceiver(Action<string> status)
 {
+    private int composerWorkerActive;
+    internal bool ComposerWorkerRunning => Volatile.Read(ref composerWorkerActive) != 0;
     private static readonly Guid AudioService = new("9e6d01b0-b42b-47f4-b688-214b513a1000");
     private static readonly Guid AudioNotify = new("9e6d01b0-b42b-47f4-b688-214b513a1001");
     private static readonly Guid AudioCommand = new("9e6d01b0-b42b-47f4-b688-214b513a1002");
@@ -156,7 +158,7 @@ internal sealed class BleReceiver(Action<string> status)
         }
         void OnPduChanged(GattSession sender, object _) => Invalidate();
 
-        async Task WriteCommand(byte[] value, CancellationToken token)
+        async Task WriteCommand(byte[] value, CancellationToken token, bool optional = false)
         {
             using var bounded = CancellationTokenSource.CreateLinkedTokenSource(sessionToken, token);
             bounded.CancelAfter(TimeSpan.FromSeconds(4));
@@ -168,6 +170,7 @@ internal sealed class BleReceiver(Action<string> status)
                 // an immediate post-commit notification is not dropped while ATT response is in flight.
                 if (value[0] == 5) Volatile.Write(ref audioAdmission, 1);
                 var result = await ack.WriteValueAsync(writer.DetachBuffer(), GattWriteOption.WriteWithResponse).AsTask(bounded.Token);
+                if (result == GattCommunicationStatus.ProtocolError && optional) return; // old Android or an expired optional action
                 if (result != GattCommunicationStatus.Success) throw new IOException("Bluetooth acknowledgement failed: " + result);
             } finally { writerGate.Release(); }
         }
@@ -190,14 +193,25 @@ internal sealed class BleReceiver(Action<string> status)
             int payload = Math.Min(512, Math.Max(0, session.MaxPduSize - 3));
             if (payload < 120) { status("蓝牙协商包长不足，暂不启用手机麦克风"); return; }
             var handshake = new AudioHandshake(AudioHandshake.NewEpoch(), payload);
-            await handshake.NegotiateAsync(readyReplies.Reader, WriteCommand, TimeSpan.FromSeconds(2), sessionToken);
+            await handshake.NegotiateAsync(readyReplies.Reader, (bytes, token) => WriteCommand(bytes, token), TimeSpan.FromSeconds(2), sessionToken);
+            // Older Android rejects the optional capability without disturbing audio.
+            // A previous session's stuck UIA provider must not spawn another worker.
+            var composer = !ComposerWorkerRunning
+                ? new ComposerClearSession<ComposerTarget>(handshake.Epoch, ComposerTarget.Capture,
+                    target => target.IsEmpty, (target, current, deadline) => target.Clear(current, deadline),
+                    () => Environment.TickCount64)
+                : null;
+            if (composer != null)
+                await WriteCommand(ComposerClearSession<ComposerTarget>.Capability(handshake.Epoch), sessionToken, optional: true);
             status("音频通道已就绪 · 手机控制连接后长按麦克风");
             async Task Renew() {
                 try {
                     while (!sessionToken.IsCancellationRequested) {
                         await Task.Delay(TimeSpan.FromSeconds(5), sessionToken);
                         if (!WaveSink.CableAvailable()) throw new IOException("Virtual microphone unavailable");
-                        await handshake.NegotiateAsync(readyReplies.Reader, WriteCommand, TimeSpan.FromSeconds(2), sessionToken);
+                        await handshake.NegotiateAsync(readyReplies.Reader, (bytes, token) => WriteCommand(bytes, token), TimeSpan.FromSeconds(2), sessionToken);
+                        if (composer != null)
+                            await WriteCommand(ComposerClearSession<ComposerTarget>.Capability(handshake.Epoch), sessionToken, optional: true);
                     }
                 } catch (OperationCanceledException) when (sessionToken.IsCancellationRequested) { }
                 catch (Exception ex) {
@@ -207,7 +221,8 @@ internal sealed class BleReceiver(Action<string> status)
             }
             keepAlive = Renew();
             await ProcessAudio(queue.Reader, () => device.ConnectionStatus == BluetoothConnectionStatus.Connected &&
-                session.SessionStatus == GattSessionStatus.Active, WaveSink.Open, Reply, sessionToken, handshake.Epoch);
+                session.SessionStatus == GattSessionStatus.Active, WaveSink.Open, Reply, sessionToken, handshake.Epoch,
+                composer, bytes => WriteCommand(bytes, sessionToken, optional: true));
         } catch (OperationCanceledException) when (sessionToken.IsCancellationRequested && !stop.IsCancellationRequested) {
             status("音频会话已断开，正在重新协商");
         } finally {
@@ -225,17 +240,26 @@ internal sealed class BleReceiver(Action<string> status)
     }
 
     internal async Task ProcessAudio(ChannelReader<byte[]> reader, Func<bool> connected,
-        Func<IAudioSink?> openSink, Func<byte[], Task> Reply, CancellationToken stop, int? expectedEpoch = null)
+        Func<IAudioSink?> openSink, Func<byte[], Task> Reply, CancellationToken stop, int? expectedEpoch = null,
+        IComposerClearSession? composer = null, Func<byte[],Task>? composerReply = null)
     {
         IAudioSink? sink = null;
         IOpusDecoder? decoder = null;
         int id = 0, nextSequence = 0, frames = 0;
+        int audioBusy = 0;
+        using var composerWorker = composer != null && composerReply != null &&
+            Interlocked.CompareExchange(ref composerWorkerActive, 1, 0) == 0
+            ? new ComposerClearWorker(composer, composerReply,
+                () => !stop.IsCancellationRequested && connected() && Volatile.Read(ref audioBusy) == 0,
+                () => Volatile.Write(ref composerWorkerActive, 0))
+            : null;
         void Cleanup()
         {
             sink?.Dispose();
             decoder?.Dispose();
             sink = null;
             decoder = null;
+            Volatile.Write(ref audioBusy, 0);
         }
 
         try {
@@ -250,14 +274,21 @@ internal sealed class BleReceiver(Action<string> status)
                     }
                     catch (ChannelClosedException) { break; }
                 }
+                if (raw.Length > 0 && raw[0] == 7) {
+                    composerWorker?.Enqueue(raw);
+                    continue;
+                }
+                // Mic capture is an independent competing intent; discard an uncommitted snapshot.
+                composerWorker?.Cancel();
                 AudioPacket p = AudioPacket.Parse(raw);
                 if (p.Type == 1) {
                     if (expectedEpoch.HasValue && p.Sequence != expectedEpoch.Value) continue;
                     if (sink != null) { await Reply(AudioPacket.Ack(4, p.Id)); continue; }
                     id = p.Id; nextSequence = 0; frames = 0;
+                    Volatile.Write(ref audioBusy, 1);
                     try {
                         sink = openSink();
-                        if (sink == null) { await Reply(AudioPacket.Ack(4, id)); status("请先安装 VB-CABLE"); continue; }
+                        if (sink == null) { Cleanup(); await Reply(AudioPacket.Ack(4, id)); status("请先安装 VB-CABLE"); continue; }
                         decoder = OpusCodecFactory.CreateDecoder(48000, 1);
                     } catch { Cleanup(); await Reply(AudioPacket.Ack(4, id)); continue; }
                     await Reply(AudioPacket.Ack(1, id));
@@ -291,6 +322,7 @@ internal sealed class BleReceiver(Action<string> status)
                 }
             }
         } finally {
+            composerWorker?.Dispose();
             Cleanup();
         }
     }

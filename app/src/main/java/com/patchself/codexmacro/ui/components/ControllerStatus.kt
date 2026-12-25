@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.patchself.codexmacro.R
 import com.patchself.codexmacro.protocol.ControllerPhase
+import com.patchself.codexmacro.protocol.ComposerClearStatus
 import com.patchself.codexmacro.protocol.ControllerState
 import com.patchself.codexmacro.ui.MicPhase
 import com.patchself.codexmacro.ui.MicPresentation
@@ -67,10 +68,18 @@ fun ControllerStatus(
         state.phase == ControllerPhase.STARTING -> state.message ?: stringResource(R.string.phase_starting)
         state.phase == ControllerPhase.ADVERTISING && !state.readiness.bluetoothLinked ->
             stringResource(R.string.status_pair_waiting)
-        state.readiness.bluetoothLinked && !state.readiness.nativeControlReady && activeLayer == 0 ->
-            stringResource(R.string.status_codex_waiting)
         mic.recording || (mic.keyHeld && !mic.phoneInput) ||
             mic.phase == MicPhase.Connecting || mic.phase == MicPhase.Draining -> mic.detail(state)
+        state.composerClearStatus != ComposerClearStatus.Idle -> stringResource(when (state.composerClearStatus) {
+            ComposerClearStatus.Waiting -> R.string.composer_clear_waiting
+            ComposerClearStatus.Cleared -> R.string.composer_clear_done
+            ComposerClearStatus.Empty -> R.string.composer_clear_empty
+            ComposerClearStatus.Blocked -> R.string.composer_clear_blocked
+            ComposerClearStatus.Unconfirmed -> R.string.composer_clear_unconfirmed
+            ComposerClearStatus.Idle -> error("No status")
+        })
+        state.readiness.bluetoothLinked && !state.readiness.nativeControlReady && activeLayer == 0 ->
+            stringResource(R.string.status_codex_waiting)
         state.readiness.bluetoothLinked && activeLayer != 0 && !state.readiness.keyboardReady ->
             stringResource(R.string.service_waiting_keyboard_subscription)
         mic.phase == MicPhase.Pair -> stringResource(R.string.status_audio_not_ready)

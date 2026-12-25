@@ -159,6 +159,7 @@ class MainActivity : ComponentActivity() {
                     onShortcut = { binding, pressed -> service?.sendShortcut(binding, pressed) },
                     onAcceptPrediction = { service?.acceptPrediction() },
                     onOpenDot = { service?.openDot() },
+                    onClearComposer = { service?.clearComposer() },
                     onCancelPrediction = { service?.cancelPrediction() },
                     onJoystick = { angle, distance -> service?.sendJoystick(angle, distance) },
                     onJoystickPulse = { angle -> service?.sendJoystickPulse(angle) },

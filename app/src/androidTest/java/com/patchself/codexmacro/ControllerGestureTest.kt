@@ -109,7 +109,7 @@ class ControllerGestureTest {
         }))
         val state = mutableStateOf(ControllerState(
             phase = ControllerPhase.CONNECTED,
-            readiness = ControllerReadiness(bluetoothLinked = true, nativeControlReady = true, keyboardReady = true, receiverLinked = true),
+            readiness = ControllerReadiness(bluetoothLinked = true, nativeControlReady = true, keyboardReady = true, receiverLinked = true, composerClearAvailable = true),
             message = context.getString(R.string.service_connected),
         ))
         val micPresentation = mutableStateOf(MicPresentation())
@@ -119,6 +119,7 @@ class ControllerGestureTest {
         val keyboard = mutableListOf<Pair<CustomKeyBinding, Boolean>>()
         var gateChecks = 0
         var dotActions = 0
+        var clearActions = 0
         composeRule.setContent {
                 CodexMacroTheme {
                     CodexMicroApp(
@@ -129,6 +130,7 @@ class ControllerGestureTest {
                         onKey = { key, action, agent -> native.add(Triple(key, action, agent)) },
                         onShortcut = { binding, pressed -> keyboard.add(binding to pressed) },
                         onOpenDot = { dotActions++ },
+                        onClearComposer = { clearActions++ },
                         onJoystick = { angle, distance -> analog.add(angle to distance) },
                         onJoystickPulse = { pulses += it },
                         liveHapticsAllowed = { gateChecks++; false },
@@ -181,13 +183,16 @@ class ControllerGestureTest {
         val tab = bounds(context.getString(R.string.keyboard_accept_label))
         val dotLabel = context.getString(R.string.keyboard_dot_label)
         val dot = bounds(dotLabel)
-        val all = row1 + row2 + row3 + row4 + tab + dot
-        assertTrue("Dot and Tab must not overlap and Tab stays lower/right",
-            if (root.width > root.height) dot.bottom <= tab.top else dot.right <= tab.left)
+        val clearLabel = context.getString(R.string.composer_clear_label)
+        val clear = bounds(clearLabel)
+        val all = row1 + row2 + row3 + row4 + tab + dot + clear
+        assertTrue("Dot, Clear, Tab must not overlap and Tab stays lower/right",
+            if (root.width > root.height) dot.bottom <= clear.top && clear.bottom <= tab.top
+            else dot.right <= clear.left && clear.right <= tab.left)
         context.openFileOutput("controller-$viewport.txt", 0).bufferedWriter().use {
             it.appendLine("viewport=$viewport root=$root density=$density fontScale=" + context.resources.configuration.fontScale)
             it.appendLine("minimumTargetDp=" + all.minOf { b -> minOf(b.width, b.height) / density })
-            it.appendLine("row1=$row1 dot=$dot tab=$tab")
+            it.appendLine("row1=$row1 dot=$dot clear=$clear tab=$tab")
         }
         // Always retain the actual rendered screen, even if the text measurement fails.
         snapshot("controller-$viewport-native.png")
@@ -215,6 +220,23 @@ class ControllerGestureTest {
             dotTextBounds.width > 0f && dotTextBounds.height > 0f &&
             dotTextBounds.left >= dot.left - 1f && dotTextBounds.right <= dot.right + 1f &&
             dotTextBounds.top >= dot.top - 1f && dotTextBounds.bottom <= dot.bottom + 1f)
+        val clearFace = context.getString(R.string.composer_clear_face)
+        val clearText = composeRule.onNodeWithText(clearFace, useUnmergedTree = true).assertIsDisplayed()
+        val clearLayouts = mutableListOf<TextLayoutResult>()
+        clearText.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { get -> assertTrue(get(clearLayouts)) }
+        val clearLayout = clearLayouts.firstOrNull { it.layoutInput.text.text == clearFace } ?: error("No actual Clear caption layout")
+        assertTrue("Clear caption fits", clearLayout.lineCount == 1 &&
+            clearLayout.getLineEnd(0, visibleEnd = true) == clearFace.length &&
+            !clearLayout.isLineEllipsized(0) &&
+            clearFace.indices.all {
+                val glyph = clearLayout.getBoundingBox(it)
+                glyph.left >= -1f && glyph.right <= clearLayout.multiParagraph.width + 1f
+            })
+        composeRule.onNodeWithContentDescription(clearLabel).assertIsEnabled().performTouchInput { click() }
+        composeRule.runOnIdle {
+            assertEquals(1, clearActions)
+            assertTrue(keyboard.isEmpty() && native.isEmpty())
+        }
         composeRule.onNodeWithContentDescription(dotLabel).performTouchInput { click() }
         composeRule.runOnIdle {
             assertEquals(1, dotActions)
@@ -392,6 +414,7 @@ class ControllerGestureTest {
         composeRule.onNodeWithContentDescription("Mic").assertIsNotEnabled()
         composeRule.onNodeWithContentDescription("Accept").assertIsNotEnabled()
         composeRule.onNodeWithContentDescription(dotLabel).assertIsNotEnabled()
+        composeRule.onNodeWithContentDescription(clearLabel).assertIsNotEnabled()
         snapshot("controller-$viewport-cross.png")
         composeRule.runOnIdle { assertTrue(pulses.isEmpty() && analog.isEmpty() && native.isEmpty()) }
         tapAt(row2[2].center)
@@ -464,6 +487,7 @@ class ControllerGestureTest {
             composeRule.onNodeWithContentDescription("Layer $layer").performTouchInput { click() }
             composeRule.onNodeWithContentDescription(keys[layer - 1].label).assertIsEnabled()
             composeRule.onAllNodesWithContentDescription(dotLabel, substring = false).assertCountEquals(0)
+            composeRule.onAllNodesWithContentDescription(clearLabel, substring = false).assertCountEquals(0)
             assertEquals(row1[1], bounds(keys[layer - 1].label))
             composeRule.onNodeWithContentDescription("Dial").assertIsNotEnabled()
             composeRule.onNodeWithContentDescription("Analog stick").assertIsNotEnabled()
@@ -485,5 +509,6 @@ class ControllerGestureTest {
         composeRule.onNodeWithContentDescription("Layer 6").performTouchInput { click() }
         assertEquals(row1[1], bounds("Agent 1"))
         assertEquals(dot, bounds(dotLabel))
+        assertEquals(clear, bounds(clearLabel))
     }
 }

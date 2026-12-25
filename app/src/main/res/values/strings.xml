@@ -151,4 +151,13 @@
     <string name="cross_cancel">Cancel direction</string>
     <string name="cross_right">Right</string>
     <string name="cross_down">Down</string>
+    <string name="composer_clear_face">Clear</string>
+    <string name="composer_clear_label">Clear current draft</string>
+    <string name="composer_clear_context">Clear focused ChatGPT or Codex plain-text draft. No message is sent.</string>
+    <string name="composer_clear_unavailable">Requires the updated Windows receiver and a ready connection.</string>
+    <string name="composer_clear_waiting">Checking the current draft…</string>
+    <string name="composer_clear_done">Draft cleared.</string>
+    <string name="composer_clear_empty">Draft is already empty.</string>
+    <string name="composer_clear_blocked">Not cleared. Focus a plain-text draft on PC.</string>
+    <string name="composer_clear_unconfirmed">Clear not confirmed. Check the draft on PC.</string>
 </resources>

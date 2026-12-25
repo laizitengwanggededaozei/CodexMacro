@@ -45,6 +45,7 @@ import com.patchself.codexmacro.audio.MicPackets
 import com.patchself.codexmacro.protocol.CodexProtocol
 import com.patchself.codexmacro.protocol.CodexRpcEngine
 import com.patchself.codexmacro.protocol.ControllerPhase
+import com.patchself.codexmacro.protocol.ComposerClearStatus
 import com.patchself.codexmacro.protocol.ControllerState
 import com.patchself.codexmacro.protocol.ControllerReadiness
 import com.patchself.codexmacro.protocol.DecodeResult
@@ -88,6 +89,7 @@ class CodexMicroService : Service(), MicTransport {
     private var micNotify: BluetoothGattCharacteristic? = null
     private var micCommand: BluetoothGattCharacteristic? = null
     private val micLink = MicLinkHandshake(SystemClock::elapsedRealtime)
+    private val composerClear = ComposerClearLink(SystemClock::elapsedRealtime)
     private var micSubscribed = false
     private val _micReadiness = MutableStateFlow(0)
     val micReadiness = _micReadiness.asStateFlow()
@@ -110,6 +112,7 @@ class CodexMicroService : Service(), MicTransport {
         val audioGeneration: Int? = null,
         val prediction: PredictionDispatch? = null,
         val radial: RadialDispatch? = null,
+        val composer: ComposerClearLink.Packet? = null,
     )
     private data class RadialDispatch(val pulse: RadialPulse, val step: RadialPulse.Step)
     private var activeRadial: RadialPulse? = null
@@ -204,6 +207,7 @@ class CodexMicroService : Service(), MicTransport {
                     traceLink("notification completion failed status=$status")
                     if (current.audioGeneration == micGeneration) micFailureListener?.invoke()
                 }
+                if (current.composer != null && composerClear.matches(current.composer) && status != BluetoothGatt.GATT_SUCCESS) cancelComposerClear()
                 if (!completePrediction(current, status == BluetoothGatt.GATT_SUCCESS)) return@post
                 if (!completeRadial(current, status == BluetoothGatt.GATT_SUCCESS)) return@post
                 pumpNotifications()
@@ -253,6 +257,9 @@ class CodexMicroService : Service(), MicTransport {
                     val commit = MicLinkHandshake.commit(bytes)
                     var accepted = false
                     var audioAck = false
+                    val capability = ComposerClearLink.capability(bytes)
+                    val composerPacket = ComposerClearLink.parse(bytes)
+                    var composerReply: ComposerClearLink.Packet? = null
                     if (valid && hello != null) {
                         val newEpoch = micLink.isNewEpoch(hello)
                         val reply = micLink.hello(hello)
@@ -271,6 +278,24 @@ class CodexMicroService : Service(), MicTransport {
                         accepted = micLink.commit(commit.first, commit.second)
                         if (!accepted && _micReadiness.value != 0 && micLink.payload == 0) invalidateMicSession()
 
+                    } else if (valid && capability != null) {
+                        accepted = composerClear.negotiate(capability, micLink.epoch)
+                    } else if (valid && composerPacket != null && composerEligible()) {
+                        if (composerPacket.stage == ComposerClearLink.Stage.Ready) {
+                            composerReply = composerClear.ready(composerPacket, micLink.epoch)
+                            accepted = composerReply != null
+                        } else {
+                            val result = composerClear.finish(composerPacket, micLink.epoch)
+                            if (result != null) {
+                                accepted = true
+                                showComposerResult(when (result) {
+                                    ComposerClearLink.Stage.Cleared -> ComposerClearStatus.Cleared
+                                    ComposerClearLink.Stage.Empty -> ComposerClearStatus.Empty
+                                    ComposerClearLink.Stage.Unconfirmed -> ComposerClearStatus.Unconfirmed
+                                    else -> ComposerClearStatus.Blocked
+                                })
+                            }
+                        }
                     } else if (valid && micLink.payload > 0 && bytes.size == 5 && bytes[0].toInt() in listOf(1, 3, 4)) {
                         audioAck = true
                         accepted = true
@@ -289,6 +314,8 @@ class CodexMicroService : Service(), MicTransport {
                             handler.removeCallbacks(micLeaseCheck)
                             handler.postDelayed(micLeaseCheck, micLink.remainingMs)
                         }
+                        if (capability != null) refreshReadiness()
+                        composerReply?.let { enqueueComposer(it) }
                         if (audioAck) micAckListener?.invoke(bytes)
                     }
                     if (!accepted) traceLink("audio command rejected size=${bytes.size}")
@@ -509,6 +536,7 @@ class CodexMicroService : Service(), MicTransport {
 
     private fun startAuxiliaryKeyboard(kind: PredictionSequence.Kind) {
         if (Looper.myLooper() != handler.looper || !predictionEligible(kind)) return
+        cancelComposerClear()
         // A new auxiliary intent supersedes a different pending gesture.
         // Never start a new press while the earlier one still needs its neutral.
         if (activePrediction?.kind?.let { it != kind } == true) cancelPrediction()
@@ -533,6 +561,7 @@ class CodexMicroService : Service(), MicTransport {
     ) = QueuedGattNotification(device, characteristic, step.report(), prediction = PredictionDispatch(sequence, step))
 
     internal fun cancelPrediction() {
+        cancelComposerClear()
         val sequence = activePrediction ?: return
         sequence.cancel()
         // If no report went out, nothing needs to be neutralized. Otherwise the
@@ -542,6 +571,50 @@ class CodexMicroService : Service(), MicTransport {
             activePrediction = null
         }
     }
+
+    /** One deliberate current-composer request; never injects a key or sends a prompt. */
+    fun clearComposer() {
+        if (Looper.myLooper() != handler.looper || !composerEligible() || composerClear.busy) return
+        cancelPrediction()
+        if (activePrediction != null || activeRadial != null) return
+        val request = composerClear.request(micLink.epoch) ?: return
+        showComposerResult(ComposerClearStatus.Waiting)
+        enqueueComposer(request)
+        handler.postDelayed({
+            if (composerClear.expire(request)) showComposerResult(ComposerClearStatus.Unconfirmed)
+        }, 1_501L)
+    }
+
+    private fun composerEligible() = controllerStarted && _settings.value.activeLayer == 0 &&
+        connectedDevice != null && keyboardNotificationsEnabled && micSubscribed &&
+        composerClear.available(micLink.epoch) && predictionReleaseBarrier.canNotify
+
+    private fun enqueueComposer(packet: ComposerClearLink.Packet) {
+        val device = connectedDevice ?: return cancelComposerClear()
+        val characteristic = micNotify ?: return cancelComposerClear()
+        controlNotifications.addLast(QueuedGattNotification(device, characteristic, packet.bytes(), composer = packet))
+        pumpNotifications()
+    }
+
+    private fun cancelComposerClear() {
+        if (_state.value.composerClearStatus == ComposerClearStatus.Waiting) {
+            showComposerResult(if (composerClear.dispatchedCommit) ComposerClearStatus.Unconfirmed else ComposerClearStatus.Blocked)
+        }
+        composerClear.cancel()
+        controlNotifications.removeIf { it.composer != null }
+    }
+
+    private fun showComposerResult(result: ComposerClearStatus) {
+        _state.value = _state.value.copy(composerClearStatus = result)
+        if (result != ComposerClearStatus.Waiting && result != ComposerClearStatus.Idle) {
+            val receipt = ++composerStatusGeneration
+            handler.postDelayed({
+                if (receipt == composerStatusGeneration && _state.value.composerClearStatus == result)
+                    _state.value = _state.value.copy(composerClearStatus = ComposerClearStatus.Idle)
+            }, 4_000L)
+        } else composerStatusGeneration++
+    }
+    private var composerStatusGeneration = 0L
 
     // Called on the same main owner as the GATT queue. Prioritize key release;
     // only the neutral focus-settling interval may yield to other traffic.
@@ -1305,6 +1378,8 @@ class CodexMicroService : Service(), MicTransport {
     }
 
     private fun clearMicSessionWork() {
+        cancelComposerClear()
+        composerClear.reset()
         micGeneration++
         audioNotifications.clear()
         micFailureListener?.invoke()
@@ -1314,9 +1389,9 @@ class CodexMicroService : Service(), MicTransport {
         micLink.invalidate()
         readyMicEpoch = 0
         _micReadiness.value = 0
+        clearMicSessionWork()
         refreshReadiness()
         handler.removeCallbacks(micLeaseCheck)
-        clearMicSessionWork()
     }
 
     private fun resetMicLink() {
@@ -1356,6 +1431,7 @@ class CodexMicroService : Service(), MicTransport {
                 if (radial.step == RadialPulse.Step.Direction && radial.pulse.mayStart(radialEligible(), radialEpoch)) activeRadial = radial.pulse
             }
             if (next.radial != null && activeRadial !== next.radial.pulse) continue
+            if (next.composer != null && (!composerEligible() || !composerClear.takeNotification(next.composer, micLink.epoch))) continue
             notificationInFlight = next
             if (next.prediction != null || next.radial != null) {
                 next.characteristic.value = next.value
@@ -1375,6 +1451,7 @@ class CodexMicroService : Service(), MicTransport {
             }
             notificationInFlight = null
             if (next.audioGeneration == micGeneration) micFailureListener?.invoke()
+            if (next.composer != null) cancelComposerClear()
             if (!completePrediction(next, false, enqueueRejected = true)) return
             if (!completeRadial(next, false, enqueueRejected = true)) return
         }
@@ -1528,7 +1605,7 @@ class CodexMicroService : Service(), MicTransport {
         codexHandshake = codexSessionActive,
         keyboardSubscribed = keyboardNotificationsEnabled,
         receiverHandshake = micSubscribed && micLink.payload >= MicPackets.MIN_LINK_PAYLOAD,
-    )
+    ).copy(composerClearAvailable = composerEligible())
 
     private fun refreshReadiness() {
         _state.value = _state.value.copy(readiness = currentReadiness())

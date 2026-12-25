@@ -16,5 +16,6 @@
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
   </PropertyGroup>
   <ItemGroup><PackageReference Include="NAudio.WinForms" Version="2.2.1" /><PackageReference Include="Concentus" Version="2.2.2" /></ItemGroup>
+  <ItemGroup><FrameworkReference Include="Microsoft.WindowsDesktop.App.WPF" /></ItemGroup>
   <ItemGroup><InternalsVisibleTo Include="VirtualReceiver" /></ItemGroup>
 </Project>
