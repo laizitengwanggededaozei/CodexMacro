@@ -142,17 +142,21 @@ class ControllerGestureTest {
             val visibleEnd = layout.getLineEnd(line, visibleEnd = true)
             val glyph = layout.getBoundingBox(digit)
             val baseline = layout.getLineBaseline(line)
+            val lineLeft = layout.getLineLeft(line)
+            val lineRight = layout.getLineRight(line)
+            val paragraphWidth = layout.multiParagraph.width
             val debug = "Agent $index cap=$shown size=${layout.size} line=$line visibleEnd=$visibleEnd " +
-                "digit=$digit glyph=$glyph baseline=$baseline widthOverflow=${layout.didOverflowWidth} heightOverflow=${layout.didOverflowHeight}"
+                "digit=$digit glyph=$glyph baseline=$baseline lineX=$lineLeft..$lineRight paragraphWidth=$paragraphWidth " +
+                "widthOverflow=${layout.didOverflowWidth} heightOverflow=${layout.didOverflowHeight}"
             context.openFileOutput("controller-$viewport.txt", android.content.Context.MODE_APPEND).bufferedWriter().use {
                 it.appendLine(debug)
             }
-            // The entire TextLayoutResult may report outer line-height overflow
-            // from inherited metrics even when the digit itself is visible.
-            // Assert that the actual digit is laid out, not ellipsized, fits inside
-            // the label's width and has its baseline within the rendered text.
+            // TextLayoutResult's glyph x uses paragraph coordinates, not the
+            // intrinsic Text width. Centering can offset the entire line in a wider
+            // paragraph (observed x122..135 for an 82px caption). Check the real
+            // digit and line extents in the same coordinate space.
             assertTrue(debug, visibleEnd > digit && !layout.isLineEllipsized(line) &&
-                glyph.left >= -1f && glyph.right <= layout.size.width + 1f &&
+                glyph.left >= -1f && glyph.right <= paragraphWidth + 1f &&
                 baseline >= 0f && baseline <= layout.size.height)
             composeRule.onNodeWithContentDescription(full).assertIsDisplayed()
         }

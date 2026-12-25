@@ -363,6 +363,9 @@ private fun HardwareKey(
                 if (fullWidth > available) compactLabel else label
             } else label
             val singleLatinWord = shownLabel.isNotEmpty() && shownLabel.all { it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' }
+            // Agent captions are measured to fit on one line above; do not let
+            // the centered paragraph soft-wrap or relocate their slot number.
+            val singleLineLabel = compactLabel != null || singleLatinWord
             Column(Modifier.padding(horizontal = 2.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 val customIcon = rememberUploadedIcon(customIconUri)
                 if (customIcon != null) {
@@ -391,8 +394,8 @@ private fun HardwareKey(
                     // compact large-text key (e.g. Approv/e). Keep its full semantic
                     // description, user font scale and the native key target.
                     Text(shownLabel, fontSize = 8.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
-                        lineHeight = labelLineHeight, softWrap = !singleLatinWord,
-                        maxLines = if (singleLatinWord) 1 else 2, overflow = TextOverflow.Ellipsis)
+                        lineHeight = labelLineHeight, softWrap = !singleLineLabel,
+                        maxLines = if (singleLineLabel) 1 else 2, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
