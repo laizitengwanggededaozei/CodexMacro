@@ -31,6 +31,8 @@ val hasReleaseSigning = listOf(
 
 android {
     namespace = "com.patchself.codexmacro"
+    // Internal test APK compiles against the unchanged non-debuggable release target.
+    testBuildType = "release"
     compileSdk {
         version = release(37)
     }

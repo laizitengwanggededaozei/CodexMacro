@@ -1,13 +1,13 @@
-name: Internal compact stable-prefix acceptance
+name: Internal physical PCM instrumentation
 on:
   push:
-    branches: [diagnostics/stable-compact-e0577c5]
+    branches: [diagnostics/pcm-live-hid-3c0fb719]
 permissions:
   contents: read
 jobs:
-  android:
+  instrumentation:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -18,38 +18,67 @@ jobs:
       - uses: android-actions/setup-android@v4
         with:
           packages: platform-tools
-      - name: All unit tests and exact unsigned candidate
-        run: ./gradlew -Pandroid.builder.sdkDownload=true :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleRelease
-      - name: Verify native package and candidate receipt
-        shell: bash
-        run: |
-          set -o pipefail
-          ./gradlew -Pandroid.builder.sdkDownload=true :app:dependencies --configuration releaseRuntimeClasspath > apk-runtime-dependencies.txt
-          python3 scripts/verify-android-native-packaging.py app/build/outputs/apk/release/app-release-unsigned.apk app/build/verified-deps/sherpa-onnx-static-link-onnxruntime-2.0.3.aar apk-runtime-dependencies.txt | tee apk-native-verification.txt
-          mkdir -p build/compact-stable
-          cp app/build/outputs/apk/release/app-release-unsigned.apk build/compact-stable/INTERNAL-STABLE-COMPACT-unsigned.apk
-          sha256sum build/compact-stable/INTERNAL-STABLE-COMPACT-unsigned.apk | tee build/compact-stable/sha256.txt
-      - uses: actions/upload-artifact@v4
-        with:
-          name: INTERNAL-STABLE-COMPACT-unsigned
-          path: build/compact-stable
-          retention-days: 7
-          if-no-files-found: error
-      - name: Cache pinned X-ASR model
+      - name: Cache pinned public X-ASR archive for WAV only
         uses: actions/cache@v4
         with:
           path: ~/.cache/codexmacro-xasr-smoke/model.tar.bz2
           key: codexmacro-xasr-smoke-v1-fa5f63d618e5a01526e275a358bb7772e403f84808a4769fba52cffd8160bf74
-      - name: Actual Android capture, compact reports and admission
-        run: bash scripts/test-virtual-mic.sh
+      - name: Embed only pinned public speech fixture in test APK
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          model=sherpa-onnx-x-asr-480ms-streaming-zipformer-transducer-zh-en-punct-int8-2026-06-05
+          sha=fa5f63d618e5a01526e275a358bb7772e403f84808a4769fba52cffd8160bf74
+          archive="$HOME/.cache/codexmacro-xasr-smoke/model.tar.bz2"
+          mkdir -p "$(dirname "$archive")" app/src/androidTest/assets build/pcm-physical
+          if [[ ! -f "$archive" ]]; then
+            curl --fail --location --retry 1 --retry-max-time 180 --connect-timeout 20 --max-time 180 --max-filesize 152043520 --output "$archive.part" "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/$model.tar.bz2"
+            printf '%s  %s\n' "$sha" "$archive.part" | sha256sum -c -
+            mv "$archive.part" "$archive"
+          fi
+          printf '%s  %s\n' "$sha" "$archive" | sha256sum -c -
+          python3 - "$archive" "$model" <<'PY'
+          import pathlib, shutil, tarfile, sys
+          arc, model=sys.argv[1:]
+          dest=pathlib.Path('app/src/androidTest/assets/public-xasr-fixture.wav')
+          found=False
+          with tarfile.open(arc,'r:bz2') as tar:
+              for member in tar:
+                  if member.name.removeprefix('./') != f'{model}/test_wavs/0.wav':
+                      continue
+                  assert not found and member.isfile() and 44 <= member.size <= 4_000_000
+                  with tar.extractfile(member) as src, dest.open('wb') as out: shutil.copyfileobj(src,out)
+                  found=True
+          assert found
+          PY
+          sha256sum app/src/androidTest/assets/public-xasr-fixture.wav | tee build/pcm-physical/fixture.sha256
+      - name: Build release-target test APK
+        run: ./gradlew -Pandroid.builder.sdkDownload=true :app:assembleReleaseAndroidTest
+      - name: Verify instrumentation package, fixture and exact parent
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          apk=$(find app/build/outputs/apk/androidTest/release -name '*.apk' -type f -print -quit)
+          test -n "$apk"
+          aapt=$(find "$ANDROID_HOME/build-tools" -maxdepth 2 -name aapt -type f | sort -V | tail -1)
+          test -x "$aapt"
+          "$aapt" dump badging "$apk" | tee build/pcm-physical/manifest.txt
+          grep -F "targetPackage='com.patchself.codexmacro'" build/pcm-physical/manifest.txt
+          grep -F "name='com.patchself.codexmacro.test'" build/pcm-physical/manifest.txt
+          python3 - "$apk" <<'PY'
+          import hashlib, sys, zipfile, pathlib
+          fixture=pathlib.Path('app/src/androidTest/assets/public-xasr-fixture.wav').read_bytes()
+          with zipfile.ZipFile(sys.argv[1]) as z:
+              assert z.read('assets/public-xasr-fixture.wav') == fixture
+              assert not any(n.endswith('.onnx') for n in z.namelist())
+          print('Public fixture SHA256='+hashlib.sha256(fixture).hexdigest())
+          PY
+          cp "$apk" build/pcm-physical/INTERNAL-PHYSICAL-PCM-test.apk
+          printf 'candidate_parent=3c0fb719017cd0850453fc9437cd34b7c34984e0\nsource=%s\n' "$GITHUB_SHA" > build/pcm-physical/receipt.txt
+          sha256sum build/pcm-physical/INTERNAL-PHYSICAL-PCM-test.apk | tee -a build/pcm-physical/receipt.txt
       - uses: actions/upload-artifact@v4
-        if: always()
         with:
-          name: compact-stable-evidence
-          path: |
-            build/virtual
-            app/build/test-results/testDebugUnitTest/TEST-*CompactHexStreamingTest.xml
-            app/build/test-results/testDebugUnitTest/TEST-*HidStreamingInterlockTest.xml
-            app/build/test-results/testDebugUnitTest/TEST-*StableGreedyPrefixTest.xml
+          name: INTERNAL-PHYSICAL-PCM-test
+          path: build/pcm-physical
           retention-days: 7
           if-no-files-found: error
