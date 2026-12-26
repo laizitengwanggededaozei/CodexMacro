@@ -34,8 +34,9 @@ sdkmanager --install emulator "$image"
 echo no | avdmanager create avd --name virtual-mic --device pixel_6 --package "$image" --force
 "$ANDROID_HOME/emulator/emulator" -avd virtual-mic -port 5558 -no-window -no-boot-anim \
     -gpu swiftshader_indirect -no-snapshot -wipe-data > "$out/emulator.log" 2>&1 &
+emulator_pid=$!
 cleanup() {
-    adb logcat -d -s PhoneMic AndroidRuntime TestRunner AudioRecord AudioFlinger > "$out/logcat.txt" || true
+    timeout 10 adb logcat -d -s PhoneMic AndroidRuntime TestRunner AudioRecord AudioFlinger > "$out/logcat.txt" || true
     if [[ ! -s "$out/mic.trace" ]]; then
         tail -5 "$out/emulator.log" | sed 's/^/::notice title=Emulator::/'
         grep -E 'AudioRecord|AudioFlinger' "$out/logcat.txt" | tail -6 | sed 's/^/::notice title=Audio::/' || true
@@ -57,9 +58,52 @@ done
 adb install -g app/build/outputs/apk/debug/app-debug.apk
 adb install -g app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 pkg=com.patchself.codexmacro
+adb_reconnected=false
+# The hosted emulator sometimes briefly reports offline between successful
+# instrumentation and artifact reads. Wait only for this disposable serial,
+# never reboot or re-run assertions merely to turn a failed test green.
+wait_online() {
+    if [[ "$(timeout 3 adb -s "$ANDROID_SERIAL" get-state 2>/dev/null || true)" == device ]]; then return 0; fi
+    local deadline=$((SECONDS + 30)) reconnect_after=$((SECONDS + 10))
+    {
+        date -u
+        ps -p "$emulator_pid" -o pid,stat,comm || true
+        timeout 3 adb devices -l || true
+    } >> "$out/adb-offline.txt" 2>&1
+    while (( SECONDS < deadline )); do
+        if [[ "$(timeout 3 adb -s "$ANDROID_SERIAL" get-state 2>/dev/null || true)" == device ]]; then
+            echo "::notice::Disposable emulator ADB transport recovered"
+            return 0
+        fi
+        if ! kill -0 "$emulator_pid" 2>/dev/null; then break; fi
+        if [[ "$adb_reconnected" == false ]] && (( SECONDS >= reconnect_after )); then
+            adb_reconnected=true
+            timeout 5 adb -s "$ANDROID_SERIAL" reconnect >> "$out/adb-offline.txt" 2>&1 || true
+        fi
+        sleep 1
+    done
+    echo "::error::Disposable emulator ADB transport did not recover"
+    exit 1
+}
+# Preserve actual nonempty artifacts immediately after their suite. Only a
+# transient transport outage may delay retrieval; no synthetic screenshots.
+collect_evidence() {
+    local file=$1
+    wait_online || return 1
+    if ! timeout 5 adb shell run-as "$pkg" test -s "files/$file" ||
+        ! timeout 10 adb exec-out run-as "$pkg" cat "files/$file" > "$out/$file.part"; then
+        wait_online || return 1
+        timeout 5 adb shell run-as "$pkg" test -s "files/$file" &&
+            timeout 10 adb exec-out run-as "$pkg" cat "files/$file" > "$out/$file.part" || return 1
+    fi
+    test -s "$out/$file.part" || return 1
+    if [[ "$file" == *.png ]]; then file "$out/$file.part" | grep -q 'PNG image data' || return 1; fi
+    mv "$out/$file.part" "$out/$file"
+}
 run_suite() {
     local name=$1 count=$2 viewport=${3:-default}
     local report="$out/$name${viewport:+-$viewport}.txt"
+    wait_online || return 1
     timeout 180 adb shell am instrument -w -e virtualMic true -e viewport "$viewport" -e class "$pkg.$name" \
         "$pkg.test/androidx.test.runner.AndroidJUnitRunner" | tr -d '\r' | tee "$report" || return 1
     if ! grep -Fxq "OK ($count)" "$report" || grep -Eq 'INSTRUMENTATION_FAILED|FAILURES!!!|^INSTRUMENTATION_STATUS_CODE: -|^I+$' "$report"; then
@@ -71,12 +115,12 @@ run_suite() {
     fi
     echo "::notice title=$name::Passed ($count)"
     echo "- $name passed ($count)" >> "$GITHUB_STEP_SUMMARY"
+    wait_online
 }
 failed=0
 if run_suite VirtualMicTest '4 tests'; then
     for file in mic.trace mic.png; do
-        adb exec-out run-as "$pkg" cat "files/$file" > "$out/$file"
-        test -s "$out/$file"
+        collect_evidence "$file"
     done
     file "$out/mic.png" | grep -q 'PNG image data'
     {
@@ -96,7 +140,7 @@ run_suite CodexMacroUiTest '6 tests' || failed=1
 # Preserve the actual offline Activity viewport of the original controller board.
 for file in controller-portrait.png controller-portrait.txt; do
     if adb shell run-as "$pkg" test -s "files/$file"; then
-        adb exec-out run-as "$pkg" cat "files/$file" > "$out/$file"
+        collect_evidence "$file"
     fi
 done
 run_suite PredictionTabTest '4 tests' || failed=1
@@ -104,6 +148,7 @@ run_suite ControllerPresentationTest '4 tests' || failed=1
 # The same app/test APK is exercised in the real tall, landscape, compact and larger-font viewports.
 run_controller_viewport() {
     local viewport=$1
+    wait_online
     adb shell input keyevent KEYCODE_WAKEUP
     adb shell wm dismiss-keyguard
     # Only remove the known third-party launcher ANR; the app under test must remain subject to normal ANR failure.
@@ -119,13 +164,22 @@ run_controller_viewport() {
         adb shell dumpsys power > "$out/power-$viewport.txt" || true
     }
     for file in "controller-$viewport.txt" "controller-$viewport-native.png" "controller-$viewport-custom.png" "controller-$viewport-cross.png" "controller-$viewport-transcript.png"; do
-        if adb shell run-as "$pkg" test -s "files/$file"; then
-            adb exec-out run-as "$pkg" cat "files/$file" > "$out/$file"
-        else
-            echo "::error::Missing controller evidence: $file"
+        if ! collect_evidence "$file"; then
+            echo "::error::Missing or invalid controller evidence: $file"
             failed=1
         fi
     done
+    case "$viewport" in
+        tall) collect_evidence controller-tall-cross-drag.png || failed=1 ;;
+        compact-font)
+            for file in controller-compact-font-recovering.png controller-compact-font-error.png controller-compact-font-headset-error.png controller-compact-font-recording.png; do
+                if ! collect_evidence "$file"; then
+                    echo "::error::Missing or invalid controller status evidence: $file"
+                    failed=1
+                fi
+            done ;;
+    esac
+    wait_online
 }
 run_controller_viewport tall
 # Display overrides are confined to this disposable emulator, never a user's phone.
@@ -135,14 +189,6 @@ adb shell settings put system font_scale 1.0
 run_controller_viewport compact
 adb shell settings put system font_scale 1.5
 run_controller_viewport compact-font
-for file in controller-tall-cross-drag.png controller-compact-font-recovering.png controller-compact-font-error.png controller-compact-font-headset-error.png controller-compact-font-recording.png; do
-    if adb shell run-as "$pkg" test -s "files/$file"; then
-        adb exec-out run-as "$pkg" cat "files/$file" > "$out/$file"
-    else
-        echo "::error::Missing controller status evidence: $file"
-        failed=1
-    fi
-done
 adb shell wm size 1600x2100
 run_controller_viewport large-font
 adb shell settings put system font_scale 1.0
@@ -155,11 +201,12 @@ run_suite PredictionTabLandscapeTest '1 test' || failed=1
 adb shell wm user-rotation lock 1
 run_controller_viewport landscape
 if adb shell run-as "$pkg" test -s files/controller-landscape-virtual.png; then
-    adb exec-out run-as "$pkg" cat files/controller-landscape-virtual.png > "$out/controller-landscape-virtual.png"
+    collect_evidence controller-landscape-virtual.png
 fi
 adb shell wm user-rotation lock 0
 adb shell wm user-rotation free
 if (( failed == 0 )); then
+    wait_online
     bash scripts/test-xasr-smoke.sh || failed=1
 fi
 exit "$failed"
