@@ -1,0 +1,102 @@
+name: Diagnostic - actual Android encrypted keyboard LED output
+on:
+  push:
+    branches: [diagnostics/led-android-24faf9]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  android-hogp:
+    if: github.repository == 'laizitengwanggededaozei/CodexMacro' && github.ref == 'refs/heads/diagnostics/led-android-24faf9'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      ANDROID_SERIAL: emulator-5558
+      GH_TOKEN: ${{ github.token }}
+      EXPECTED_SOURCE: 24faf9bb5fa63c03f23f87f31c0a779ab5d31d55
+      EXPECTED_ZIP: 6602d6db1c8304271a857499a30a8275a1d1ef21d508df7fb9d932b6f5b77225
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd
+        with:
+          packages: platform-tools
+      - name: Verify exact prior release payload and diagnostic-only changes
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p evidence "$RUNNER_TEMP/payload"
+          gh api repos/${GITHUB_REPOSITORY}/actions/runs/51996654965 | jq -e --arg sha "$EXPECTED_SOURCE" '.head_sha==$sha and .event=="push"' >/dev/null
+          gh api repos/${GITHUB_REPOSITORY}/actions/artifacts/17931017040 | jq -e '.workflow_run.id==51996654965 and .name=="INTERNAL-NUMLOCK-LED-unsigned" and .expired==false' >/dev/null
+          gh api repos/${GITHUB_REPOSITORY}/actions/runs/51996654965/jobs | jq -e 'any(.jobs[].steps[]; .name=="Build app and instrumentation" and .conclusion=="success")' >/dev/null
+          gh api repos/${GITHUB_REPOSITORY}/actions/artifacts/17931017040/zip > "$RUNNER_TEMP/payload.zip"
+          printf '%s  %s\n' "$EXPECTED_ZIP" "$RUNNER_TEMP/payload.zip" | sha256sum -c - | tee evidence/payload.txt
+          unzip -q "$RUNNER_TEMP/payload.zip" -d "$RUNNER_TEMP/payload"
+          apk="$(find "$RUNNER_TEMP/payload" -name app-release-unsigned.apk -print -quit)"
+          test -s "$apk"
+          sha256sum "$apk" | tee -a evidence/payload.txt
+          echo "source=$EXPECTED_SOURCE; diagnostic=$GITHUB_SHA; prior_run=51996654965; artifact=17931017040" >> evidence/payload.txt
+          signer="$(find "$ANDROID_HOME/build-tools" -maxdepth 2 -type f -name apksigner | sort -V | tail -1)"
+          test -x "$signer"
+          key="$RUNNER_TEMP/diagnostic-only.p12"
+          keytool -genkeypair -keystore "$key" -storetype PKCS12 -storepass disposable -keypass disposable -alias lab -dname "CN=Disposable HOGP diagnostic only" -keyalg RSA -keysize 2048 -validity 2 >/dev/null
+          "$signer" sign --ks "$key" --ks-pass pass:disposable --key-pass pass:disposable --ks-key-alias lab --out "$RUNNER_TEMP/hogp-test.apk" "$apk"
+          "$signer" verify --print-certs "$RUNNER_TEMP/hogp-test.apk" >> evidence/payload.txt
+          python3 - "$apk" "$RUNNER_TEMP/hogp-test.apk" <<'PY'
+          import sys, zipfile, hashlib
+          with zipfile.ZipFile(sys.argv[1]) as a,zipfile.ZipFile(sys.argv[2]) as b:
+              names=[n for n in a.namelist() if not n.startswith('META-INF/')]
+              assert names and all(a.read(n)==b.read(n) for n in names)
+              assert set(n for n in b.namelist() if not n.startswith('META-INF/'))==set(names)
+              print('All non-META-INF APK entries exactly equal; disposable signing only')
+          PY
+          rm -f "$key"
+      - name: Boot existing API 35 AVD with real virtual Bluetooth controller
+        shell: bash
+        run: |
+          set -euo pipefail
+          trap 'rc=$?; echo "AVD boot failed at shell line $LINENO exit=$rc"; tail -80 evidence/emulator.log 2>/dev/null || true; cat evidence/emulator-version.txt 2>/dev/null || true; timeout 10 adb devices -l || true; exit "$rc"' ERR
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test -c /dev/kvm
+          sudo chmod a+rw /dev/kvm
+          # Existing virtual-mic CI installs PulseAudio; this diagnostic only needs its runtime library.
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libpulse0
+          image='system-images;android-35;google_apis;x86_64'
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager --install emulator "$image"
+          "$ANDROID_HOME/emulator/emulator" -version > evidence/emulator-version.txt 2>&1
+          cat "$ANDROID_HOME/system-images/android-35/google_apis/x86_64/source.properties" >> evidence/emulator-version.txt
+          echo no | avdmanager create avd --name hogp-real-ble --device pixel_6 --package "$image" --force
+          "$ANDROID_HOME/emulator/emulator" -avd hogp-real-ble -port 5558 -no-window -no-boot-anim -gpu swiftshader_indirect -no-snapshot -wipe-data -packet-streamer-endpoint default > evidence/emulator.log 2>&1 &
+          timeout 90 adb wait-for-device
+          timeout 300 bash -c 'until [[ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]]; do sleep 2; done'
+          timeout 15 adb shell input keyevent 82
+          timeout 15 adb shell cmd bluetooth_manager enable || true
+          timeout 20 adb shell dumpsys bluetooth_manager > evidence/android-bluetooth-before-start.txt || true
+          timeout 90 adb install -g "$RUNNER_TEMP/hogp-test.apk"
+          timeout 15 adb logcat -c
+          timeout 30 adb shell am start -W -n com.patchself.codexmacro/.MainActivity
+      - name: Run actual BLE discovery, encrypted bond, CCCD and keyboard LED writes through app
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/ble-env"
+          source "$RUNNER_TEMP/ble-env/bin/activate"
+          pip install 'bumble==0.0.226'
+          pip freeze > evidence/pip-freeze.txt
+          timeout 240 python -u tools/netsim-led-hogp-smoke.py | tee evidence/stages.txt
+      - name: Evidence and disposable emulator shutdown
+        if: always()
+        shell: bash
+        run: |
+          mkdir -p evidence
+          timeout 20 adb shell dumpsys bluetooth_manager > evidence/android-bluetooth.txt 2>&1 || true
+          timeout 20 adb logcat -d -s CodexMicroService:I '*:S' > evidence/android-app-ble.txt 2>&1 || true
+          timeout 20 adb shell uiautomator dump /sdcard/hogp-screen.xml >/dev/null 2>&1 && timeout 15 adb pull /sdcard/hogp-screen.xml evidence/final-screen.xml || true
+          timeout 10 adb emu kill || true
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: android-real-netsim-hogp-metadata
+          path: evidence/
+          retention-days: 7
