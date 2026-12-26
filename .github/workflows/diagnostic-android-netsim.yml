@@ -17,6 +17,9 @@ jobs:
       EXPECTED_APK: 2895635e1befc000f5a7503af0179863680cdbe568e0667e359f20b8fe09f24e
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd
+        with:
+          packages: platform-tools
       - name: Verify exact prior release payload and diagnostic-only changes
         shell: bash
         run: |
