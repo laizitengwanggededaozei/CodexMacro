@@ -94,4 +94,16 @@ class HidNumLockGateTest {
         val vendor="c00600ff0901a1018506150026ff007508953f09018102953f09029102c0"
         assertEquals(keyboardOld+leds+vendor,hex)
     }
+    @Test fun restorationWarningRequiresFreshSamePeerOff() {
+        val warning = HidLockRestoreWarning()
+        warning.mark("old")
+        assertTrue(warning.blocks("old"))
+        assertFalse(warning.blocks("other"))
+        warning.observe("old", true, true)
+        warning.observe("old", false, false)
+        warning.observe("other", false, true)
+        assertTrue(warning.active)
+        warning.observe("old", false, true)
+        assertFalse(warning.active)
+    }
 }

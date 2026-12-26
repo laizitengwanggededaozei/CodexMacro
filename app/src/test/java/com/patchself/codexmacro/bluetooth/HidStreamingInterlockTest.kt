@@ -41,4 +41,24 @@ class HidStreamingInterlockTest {
         queue.clear()
         assertEquals(HidStreamingQueue.Choice.Empty,queue.poll(controls,60,100))
     }
+
+    @Test fun rejectedDownConsumesOnlyItsOwnCrossReadyRelease() {
+        val g=HidStreamingInterlock()
+        assertFalse(g.admitNative("AG",1,1,blocked=true))
+        assertFalse(g.admitNative("AG",1,0,blocked=false))
+        assertTrue(g.admitNative("AG",1,1,blocked=false))
+        g.nativeAction("AG",1,1)
+        assertFalse(g.canBegin(true,false))
+        assertTrue(g.admitNative("AG",1,0,blocked=false))
+        g.nativeAction("AG",1,0)
+        assertTrue(g.canBegin(true,false))
+        assertFalse(g.admitNative("AG",2,1,blocked=true))
+        assertTrue(g.admitNative("AG",1,1,blocked=false))
+        assertFalse(g.admitNative("AG",2,0,blocked=false))
+        val shortcut=CustomKeyBinding(key=KeyboardKey.Tab,modifiers=0)
+        assertFalse(g.admitShortcut(shortcut,true,blocked=true))
+        assertFalse(g.admitShortcut(shortcut,false,blocked=false))
+        assertTrue(g.admitShortcut(shortcut,true,blocked=false))
+        assertTrue(g.admitShortcut(shortcut,false,blocked=false))
+    }
 }

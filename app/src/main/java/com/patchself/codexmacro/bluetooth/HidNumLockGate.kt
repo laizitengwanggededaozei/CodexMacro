@@ -119,3 +119,14 @@ internal class HidNumLockGate {
         else -> Status.Unknown
     }
 }
+
+/** Only fresh same-host OFF proof clears a failed owned restoration. */
+internal class HidLockRestoreWarning {
+    private var owner: String? = null
+    val active get() = owner != null
+    fun mark(peer: String?) { if (peer != null) owner = peer }
+    fun blocks(peer: String?) = owner != null && owner == peer
+    fun observe(peer: String?, on: Boolean, canNotify: Boolean) {
+        if (canNotify && !on && blocks(peer)) owner = null
+    }
+}
