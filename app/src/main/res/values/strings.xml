@@ -151,7 +151,7 @@
     <string name="status_headset_error_short">Headset mic failed. Press Mic.</string>
     <string name="cross_up">Up</string>
     <string name="cross_left">Left</string>
-    <string name="cross_agent_face">Agent\n%1$d</string>
+    <string name="cross_agent_face">No. %1$d</string>
     <string name="cross_cancel">Cancel direction</string>
     <string name="cross_right">Right</string>
     <string name="cross_down">Down</string>

@@ -151,7 +151,7 @@
     <string name="status_headset_error_short">耳机收音失败，重新按麦克风键。</string>
     <string name="cross_up">上</string>
     <string name="cross_left">左</string>
-    <string name="cross_agent_face">会话\n%1$d</string>
+    <string name="cross_agent_face">%1$d号</string>
     <string name="cross_cancel">取消方向</string>
     <string name="cross_right">右</string>
     <string name="cross_down">下</string>

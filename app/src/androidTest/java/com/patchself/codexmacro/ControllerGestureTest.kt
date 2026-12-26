@@ -27,6 +27,9 @@ import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.assertCountEquals
 import kotlin.math.ceil
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.semantics.SemanticsActions
@@ -478,20 +481,23 @@ class ControllerGestureTest {
             val key = composeRule.onNodeWithContentDescription(directions[index].first)
             assertEquals(label, key.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
             val face = faceLabels[index]
-            val caption = composeRule.onNodeWithText(face, useUnmergedTree = true).assertIsDisplayed()
+            val keyBounds = key.fetchSemanticsNode().boundsInRoot
+            val caption = composeRule.onNode(
+                hasText(face) and hasAnyAncestor(hasContentDescription(directions[index].first)),
+                useUnmergedTree = true).assertIsDisplayed()
+            val captionBounds = caption.fetchSemanticsNode().boundsInRoot
             val layouts = mutableListOf<TextLayoutResult>()
             caption.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { get -> assertTrue(get(layouts)) }
             val layout = layouts.first { it.layoutInput.text.text == face }
-            val expectedLines = if (index < 3) 2 else 1
-            assertTrue("Function caption clipped: $face lines=${layout.lineCount} size=${layout.size}",
-                layout.lineCount == expectedLines &&
-                layout.getLineEnd(layout.lineCount - 1, visibleEnd = true) == face.length &&
-                (0 until layout.lineCount).none { layout.isLineEllipsized(it) } &&
-                face.indices.filter { face[it] != '\n' }.all {
-                    val glyph = layout.getBoundingBox(it)
-                    glyph.left >= -1f && glyph.right <= layout.multiParagraph.width + 1f &&
-                        glyph.top >= -1f && glyph.bottom <= layout.size.height + 1f
-                })
+            val glyphs = face.indices.map { layout.getBoundingBox(it) }
+            val evidence = "Function caption clipped: $face bounds=$captionBounds key=$keyBounds size=${layout.size} glyphs=$glyphs"
+            assertTrue(evidence, layout.lineCount == 1 &&
+                layout.getLineEnd(0, visibleEnd = true) == face.length && !layout.isLineEllipsized(0) &&
+                captionBounds.left >= keyBounds.left - 1f && captionBounds.right <= keyBounds.right + 1f &&
+                captionBounds.top >= keyBounds.top - 1f && captionBounds.bottom <= keyBounds.bottom + 1f &&
+                glyphs.all { it.left >= -1f && it.right <= layout.multiParagraph.width + 1f &&
+                    it.top + captionBounds.top >= keyBounds.top - 1f &&
+                    it.bottom + captionBounds.top <= keyBounds.bottom + 1f })
         }
         assertEquals(row2[2], bounds("Cancel direction"))
         composeRule.onNodeWithContentDescription("Agent 1").assertIsNotEnabled()
