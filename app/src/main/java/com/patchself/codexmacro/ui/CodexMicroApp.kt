@@ -2,6 +2,10 @@ package com.patchself.codexmacro.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import com.patchself.codexmacro.ui.components.HapticCue
+import com.patchself.codexmacro.ui.components.LocalControllerHaptics
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
@@ -20,10 +24,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.dp
 import com.patchself.codexmacro.bluetooth.ControllerSettings
 import com.patchself.codexmacro.bluetooth.CustomKeyBinding
 import com.patchself.codexmacro.protocol.ControllerState
 import com.patchself.codexmacro.ui.components.ControllerSettingsDialog
+import com.patchself.codexmacro.ui.components.ControllerHaptics
 import com.patchself.codexmacro.ui.components.LayerEditorScreen
 import com.patchself.codexmacro.ui.theme.CodexMacroTheme
 
@@ -45,6 +51,20 @@ fun CodexMicroApp(
     onJoystick: (Double, Double) -> Unit,
     onCycleLayer: () -> Unit,
     onOpenMicSettings: (() -> Unit)? = null,
+    onAcceptPrediction: () -> Unit = {},
+    onOpenDot: () -> Unit = {},
+    onClearComposer: () -> Unit = {},
+    hidClear: Boolean = false,
+    onCancelPrediction: () -> Unit = {},
+    micPresentation: MicPresentation = MicPresentation(),
+    hapticsEnabled: Boolean = true,
+    onHapticsChange: (Boolean) -> Unit = {},
+    liveHapticsAllowed: () -> Boolean = { true },
+    onJoystickPulse: (Double) -> Unit = { angle -> onJoystick(angle, 1.0); onJoystick(0.0, 0.0) },
+    onMicToggle: (() -> Unit)? = null,
+    onMicTouch: ((MicTouch) -> Unit)? = null,
+    onMicCancel: () -> Unit = {},
+    onOpenSkydive: () -> Unit = {},
 ) {
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var showLayerEditor by rememberSaveable { mutableStateOf(false) }
@@ -53,13 +73,23 @@ fun CodexMicroApp(
         showSettings = true
     }
     BackHandler(enabled = showLayerEditor, onBack = closeLayerEditor)
+    val mic = micPresentation
+    val crossEligible = settings.activeLayer == 0 && state.readiness.nativeControlReady && !showSettings && !showLayerEditor && !mic.suppressHaptics
+    val cancelPrediction by rememberUpdatedState(onCancelPrediction)
+    val cross = remember(crossEligible) { BorrowedJoystick { cancelPrediction() } }
+    val currentPulse by rememberUpdatedState(onJoystickPulse)
+    BackHandler(enabled = cross.open) { cross.close() }
+    CrossEscape(cross)
+    ControllerHaptics(hapticsEnabled, mic.suppressHaptics, liveHapticsAllowed) {
+    val haptics = LocalControllerHaptics.current
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .background(appBackground)
             .windowInsetsPadding(WindowInsets.statusBars.only(WindowInsetsSides.Top))
             .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))
-            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+            .crossGestures(cross, crossEligible, { currentPulse(it) }, { haptics.play(HapticCue.StickEntry) }),
     ) {
         if (showLayerEditor) {
             LayerEditorScreen(
@@ -72,17 +102,26 @@ fun CodexMicroApp(
                 onStart = onStart,
                 onStop = onStop,
                 onOpenBluetoothSettings = onOpenBluetoothSettings,
-                onOpenSettings = { showSettings = true },
+                onOpenSettings = { cancelPrediction(); onMicCancel(); showSettings = true },
                 onKey = onKey,
+                onMicToggle = onMicToggle,
+                onMicTouch = onMicTouch,
                 onShortcut = onShortcut,
+                onAcceptPrediction = onAcceptPrediction,
+                onOpenDot = onOpenDot,
+                onOpenSkydive = onOpenSkydive,
+                onClearComposer = onClearComposer,
+                hidClear = hidClear,
                 onJoystick = onJoystick,
+                onJoystickPulse = { currentPulse(it) },
                 onCycleLayer = onCycleLayer,
             )
             if (maxWidth > maxHeight) {
-                LandscapeController(state, settings, callbacks)
+                LandscapeController(state, settings, callbacks, mic, cross.takeIf { crossEligible })
             } else {
-                PortraitController(state, settings, callbacks)
+                PortraitController(state, settings, callbacks, mic, compactHeight = maxHeight < 500.dp, cross = cross.takeIf { crossEligible })
             }
+            CrossTrail(cross)
             if (showSettings) {
                 ControllerSettingsDialog(
                     settings = settings,
@@ -93,9 +132,12 @@ fun CodexMicroApp(
                     },
                     onDismiss = { showSettings = false },
                     onOpenMicSettings = onOpenMicSettings?.let { open -> { showSettings = false; open() } },
+                    hapticsEnabled = hapticsEnabled,
+                    onHapticsChange = onHapticsChange,
                 )
             }
         }
+    }
     }
 }
 

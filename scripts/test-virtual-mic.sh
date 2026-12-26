@@ -47,6 +47,10 @@ trap cleanup EXIT
 timeout 300 adb wait-for-device
 timeout 300 bash -c 'until [[ "$(adb shell getprop sys.boot_completed | tr -d "\r")" == 1 ]]; do sleep 2; done'
 adb shell input keyevent 82
+# Keep this disposable emulator awake and unlocked throughout real window-key injection.
+adb shell svc power stayon true
+adb shell input keyevent KEYCODE_WAKEUP
+adb shell wm dismiss-keyguard
 for scale in window_animation_scale transition_animation_scale animator_duration_scale; do
     adb shell settings put global "$scale" 0
 done
@@ -54,9 +58,9 @@ adb install -g app/build/outputs/apk/debug/app-debug.apk
 adb install -g app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 pkg=com.patchself.codexmacro
 run_suite() {
-    local name=$1 count=$2
-    local report="$out/$name.txt"
-    timeout 180 adb shell am instrument -w -e virtualMic true -e class "$pkg.$name" \
+    local name=$1 count=$2 viewport=${3:-default}
+    local report="$out/$name${viewport:+-$viewport}.txt"
+    timeout 180 adb shell am instrument -w -e virtualMic true -e viewport "$viewport" -e class "$pkg.$name" \
         "$pkg.test/androidx.test.runner.AndroidJUnitRunner" | tr -d '\r' | tee "$report" || return 1
     if ! grep -Fxq "OK ($count)" "$report" || grep -Eq 'INSTRUMENTATION_FAILED|FAILURES!!!|^INSTRUMENTATION_STATUS_CODE: -|^I+$' "$report"; then
         local message
@@ -69,7 +73,7 @@ run_suite() {
     echo "- $name passed ($count)" >> "$GITHUB_STEP_SUMMARY"
 }
 failed=0
-if run_suite VirtualMicTest '1 test'; then
+if run_suite VirtualMicTest '4 tests'; then
     for file in mic.trace mic.png; do
         adb exec-out run-as "$pkg" cat "files/$file" > "$out/$file"
         test -s "$out/$file"
@@ -85,6 +89,76 @@ if run_suite VirtualMicTest '1 test'; then
 else
     failed=1
 fi
-run_suite DialControlTest '3 tests' || failed=1
-run_suite CodexMacroUiTest '5 tests' || failed=1
+run_suite audio.asr.LocalAsrMicTest '2 tests' || failed=1
+run_suite DialControlTest '5 tests' || failed=1
+run_suite CodexMacroUiTest '6 tests' || failed=1
+# Preserve the actual offline Activity viewport of the original controller board.
+for file in controller-portrait.png controller-portrait.txt; do
+    if adb shell run-as "$pkg" test -s "files/$file"; then
+        adb exec-out run-as "$pkg" cat "files/$file" > "$out/$file"
+    fi
+done
+run_suite PredictionTabTest '4 tests' || failed=1
+run_suite ControllerPresentationTest '3 tests' || failed=1
+# The same app/test APK is exercised in the real tall, landscape, compact and larger-font viewports.
+run_controller_viewport() {
+    local viewport=$1
+    adb shell input keyevent KEYCODE_WAKEUP
+    adb shell wm dismiss-keyguard
+    # Only remove the known third-party launcher ANR; the app under test must remain subject to normal ANR failure.
+    local current_focus
+    current_focus=$(adb shell dumpsys window | grep -F "mCurrentFocus=" || true)
+    if [[ "$current_focus" == *"Application Not Responding: com.google.android.apps.nexuslauncher"* ]]; then
+        echo "::notice::Removing external launcher ANR overlay from disposable test device"
+        adb shell am force-stop com.google.android.apps.nexuslauncher
+    fi
+    run_suite ControllerGestureTest '2 tests' "$viewport" || {
+        failed=1
+        adb shell dumpsys window > "$out/window-$viewport.txt" || true
+        adb shell dumpsys power > "$out/power-$viewport.txt" || true
+    }
+    for file in "controller-$viewport.txt" "controller-$viewport-native.png" "controller-$viewport-custom.png" "controller-$viewport-cross.png"; do
+        if adb shell run-as "$pkg" test -s "files/$file"; then
+            adb exec-out run-as "$pkg" cat "files/$file" > "$out/$file"
+        else
+            echo "::error::Missing controller evidence: $file"
+            failed=1
+        fi
+    done
+}
+run_controller_viewport tall
+# Display overrides are confined to this disposable emulator, never a user's phone.
+adb shell wm density 420
+adb shell wm size 840x1260
+adb shell settings put system font_scale 1.0
+run_controller_viewport compact
+adb shell settings put system font_scale 1.5
+run_controller_viewport compact-font
+for file in controller-tall-cross-drag.png controller-compact-font-recovering.png controller-compact-font-error.png controller-compact-font-headset-error.png controller-compact-font-recording.png; do
+    if adb shell run-as "$pkg" test -s "files/$file"; then
+        adb exec-out run-as "$pkg" cat "files/$file" > "$out/$file"
+    else
+        echo "::error::Missing controller status evidence: $file"
+        failed=1
+    fi
+done
+adb shell wm size 1600x2100
+run_controller_viewport large-font
+adb shell settings put system font_scale 1.0
+adb shell wm size reset
+adb shell wm density reset
+# Exercise the original landscape board in a real wide emulator viewport.
+adb shell wm user-rotation lock 1
+run_suite PredictionTabLandscapeTest '1 test' || failed=1
+# Reassert for the fresh Activity; each landscape test also waits for its actual root.
+adb shell wm user-rotation lock 1
+run_controller_viewport landscape
+if adb shell run-as "$pkg" test -s files/controller-landscape-virtual.png; then
+    adb exec-out run-as "$pkg" cat files/controller-landscape-virtual.png > "$out/controller-landscape-virtual.png"
+fi
+adb shell wm user-rotation lock 0
+adb shell wm user-rotation free
+if (( failed == 0 )); then
+    bash scripts/test-xasr-smoke.sh || failed=1
+fi
 exit "$failed"
