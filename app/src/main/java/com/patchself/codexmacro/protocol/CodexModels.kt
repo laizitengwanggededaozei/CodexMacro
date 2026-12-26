@@ -61,6 +61,22 @@ data class ControllerReadiness(
     }
 }
 
+/** Observation stages, not a guarantee Windows has delivered actual key input. */
+enum class ControllerConnectionStage {
+    Offline, RegisteringServices, Advertising, Pairing, AwaitingHid,
+    KeyboardReady, AwaitingCodex, ControlsReady, Failed;
+
+    companion object {
+        fun admitted(keyboardSubscribed: Boolean, vendorSubscribed: Boolean, nativeReady: Boolean): ControllerConnectionStage =
+            when {
+                nativeReady -> ControlsReady
+                vendorSubscribed -> AwaitingCodex
+                keyboardSubscribed -> KeyboardReady
+                else -> AwaitingHid
+            }
+    }
+}
+
 enum class ComposerClearStatus { Idle, Waiting, Cleared, Empty, Blocked, Unconfirmed }
 
 data class ControllerState(
@@ -76,6 +92,8 @@ data class ControllerState(
     /** True only during the bounded recovery of an unconfirmed advertising error 3. */
     val advertisingRecovering: Boolean = false,
     val composerClearStatus: ComposerClearStatus = ComposerClearStatus.Idle,
+    /** Explicit for real service observations; null supports synthetic/older UI fixtures. */
+    val connectionStage: ControllerConnectionStage? = null,
 ) {
     val isConnected: Boolean
         get() = phase == ControllerPhase.CONNECTED

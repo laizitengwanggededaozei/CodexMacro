@@ -85,7 +85,7 @@
     <string name="keycap_apps">Apps</string>
     <string name="keycap_mic">Mic</string>
     <string name="keycap_codex">Codex</string>
-    <string name="service_pair_from_settings">On your computer, pair Codex Micro (or the phone name) in Bluetooth settings.</string>
+    <string name="service_pair_from_settings">Pair your phone in the computer Bluetooth settings.</string>
     <string name="service_advertising_failed">BLE advertising failed (%1$d)</string>
     <string name="service_registration_failed">GATT service registration failed (%1$d)</string>
     <string name="service_paused">Controller paused; stable connection remains active</string>
@@ -189,4 +189,11 @@
     <string name="asr_hid_sending">Typing on computer…</string>
     <string name="asr_model_ready_explanation">The speech model is ready. Tap to start or stop; hold and release to finish. Recognition is local and the final text is typed over Bluetooth, up to 512 supported characters per recording. Focus the intended input box first. It never sends the message automatically.</string>
     <string name="asr_local_status">Local text</string>
+    <string name="service_pair_phone_name">Pair in Windows: %1$s</string>
+    <string name="service_pair_system_phone">Pair your phone in Windows Bluetooth.</string>
+    <string name="service_pair_in_progress">Bluetooth pairing in progress</string>
+    <string name="service_waiting_encrypted_hid">BLE link observed; waiting for secure HID pairing</string>
+    <string name="service_keyboard_waiting_vendor">Keyboard ready; waiting for Codex controls</string>
+    <string name="service_keyboard_waiting_codex">Keyboard ready; waiting for Codex handshake</string>
+    <string name="phase_advertising">ADVERTISING</string>
 </resources>

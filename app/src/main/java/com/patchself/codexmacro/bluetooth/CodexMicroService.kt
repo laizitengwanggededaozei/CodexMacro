@@ -45,6 +45,7 @@ import com.patchself.codexmacro.audio.MicPackets
 import com.patchself.codexmacro.protocol.CodexProtocol
 import com.patchself.codexmacro.protocol.CodexRpcEngine
 import com.patchself.codexmacro.protocol.ControllerPhase
+import com.patchself.codexmacro.protocol.ControllerConnectionStage
 import com.patchself.codexmacro.protocol.ComposerClearStatus
 import com.patchself.codexmacro.protocol.ControllerState
 import com.patchself.codexmacro.protocol.ControllerReadiness
@@ -246,7 +247,7 @@ class CodexMicroService : Service(), MicTransport {
     private var advertiseCallback: AdvertiseCallback? = null
     private var gattReady = false
     private var controllerGeneration = 0L
-    private var nameRecoveryPending = false
+    private var nameRestoreRequested = false
     private var foregroundActive = false
 
     private val rpcEngine by lazy {
@@ -567,6 +568,7 @@ class CodexMicroService : Service(), MicTransport {
             val bond = intent.getIntExtra(BluetoothDevice.EXTRA_BOND_STATE, -1)
             if (device.bondState != bond) return
             when (bond) {
+                BluetoothDevice.BOND_BONDING -> if (controllerStarted && connectedDevice == null && hostAdmission.observed(device.address)) showUnclaimedHost(device)
                 BluetoothDevice.BOND_NONE -> {
                     preferences.edit { remove(nativeCccdKey(device.address)); remove("audio_cccd_" + device.address) }
                     hostAdmission.revoke(device.address)
@@ -579,7 +581,10 @@ class CodexMicroService : Service(), MicTransport {
                         gattServer?.cancelConnection(device)
                     }
                 }
-                BluetoothDevice.BOND_BONDED -> if (nativeLink.isCurrent(device.address)) { persistNativeSubscriptions(device); refreshHidText() }
+                BluetoothDevice.BOND_BONDED -> {
+                    if (nativeLink.isCurrent(device.address)) { persistNativeSubscriptions(device); refreshHidText() }
+                    else if (controllerStarted && connectedDevice == null && hostAdmission.observed(device.address)) showUnclaimedHost(device)
+                }
             }
         }
     }
@@ -588,7 +593,6 @@ class CodexMicroService : Service(), MicTransport {
         super.onCreate()
         createNotificationChannel()
         _settings.value = loadSettings()
-        nameRecoveryPending = !_settings.value.stableConnection && recoverBluetoothName()
         ContextCompat.registerReceiver(
             this,
             batteryReceiver,
@@ -596,10 +600,16 @@ class CodexMicroService : Service(), MicTransport {
             ContextCompat.RECEIVER_NOT_EXPORTED,
         )
         ContextCompat.registerReceiver(
+            this, localNameReceiver,
+            IntentFilter(BluetoothAdapter.ACTION_LOCAL_NAME_CHANGED),
+            ContextCompat.RECEIVER_EXPORTED,
+        )
+        ContextCompat.registerReceiver(
             this, nativeBondReceiver,
             IntentFilter(BluetoothDevice.ACTION_BOND_STATE_CHANGED),
             ContextCompat.RECEIVER_EXPORTED,
         )
+        recoverLegacyBluetoothName()
     }
 
     override fun onBind(intent: Intent?): IBinder = binder
@@ -622,7 +632,8 @@ class CodexMicroService : Service(), MicTransport {
 
     override fun onDestroy() {
         stopTransport()
-        if (!_settings.value.stableConnection) restoreBluetoothName()
+        recoverLegacyBluetoothName()
+        unregisterReceiver(localNameReceiver)
         unregisterReceiver(nativeBondReceiver)
         unregisterReceiver(batteryReceiver)
         super.onDestroy()
@@ -983,7 +994,7 @@ class CodexMicroService : Service(), MicTransport {
         }
         if (previous.stableConnection && !normalizedSettings.stableConnection && !controllerStarted) {
             stopTransport()
-            restoreBluetoothName()
+            recoverLegacyBluetoothName()
             if (foregroundActive) {
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 foregroundActive = false
@@ -1013,7 +1024,7 @@ class CodexMicroService : Service(), MicTransport {
             return
         }
         stopTransport()
-        restoreBluetoothName()
+        recoverLegacyBluetoothName()
         _state.value = ControllerState(
             battery = _state.value.battery,
             isCharging = _state.value.isCharging,
@@ -1046,6 +1057,7 @@ class CodexMicroService : Service(), MicTransport {
         controllerStarted = true
         val generation = ++controllerGeneration
         pruneNativeSubscriptions()
+        recoverLegacyBluetoothName()
         preferences.edit { putBoolean(controllerRunningKey, true) }
         if (gattServer != null) {
             if (connectedDevice != null) {
@@ -1058,21 +1070,9 @@ class CodexMicroService : Service(), MicTransport {
             return
         }
         setPhase(ControllerPhase.STARTING, message = getString(R.string.service_preparing))
-        if (nameRecoveryPending || recoverBluetoothName()) {
-            nameRecoveryPending = false
-            handler.postDelayed({ setControllerBluetoothName(bluetoothAdapter, generation) }, nameChangeDelayMs)
-        } else {
-            setControllerBluetoothName(bluetoothAdapter, generation)
-        }
-    }
-
-    private fun setControllerBluetoothName(bluetoothAdapter: BluetoothAdapter, generation: Long) {
-        if (!controllerStarted || generation != controllerGeneration) return
-        if (!saveAndSetBluetoothName(bluetoothAdapter)) {
-            fail(getString(R.string.service_name_failed))
-            return
-        }
-        handler.postDelayed({ openGattServer(generation) }, nameChangeDelayMs)
+        // A phone is already a Bluetooth device. Advertise its current system
+        // identity without changing its global Classic/LE adapter name.
+        openGattServer(generation)
     }
 
     private fun openGattServer(generation: Long) {
@@ -1256,7 +1256,7 @@ class CodexMicroService : Service(), MicTransport {
                     if (connectedDevice != null || !controllerStarted) {
                         stopAdvertising()
                         if (controllerStarted) updateHostPhase()
-                    } else setPhase(ControllerPhase.ADVERTISING, message = getString(R.string.service_pair_from_settings))
+                    } else if (!hostAdmission.hasObserved) setPairingPrompt()
                 }
             }
 
@@ -1403,6 +1403,7 @@ class CodexMicroService : Service(), MicTransport {
         if (hostAdmission.connected(device.address, bonded, restoredBits)) activateHost(device)
         else {
             traceLink("unclaimed GATT connection; awaiting encrypted HID interaction")
+            if (controllerStarted && connectedDevice == null) showUnclaimedHost(device)
             // Connectable advertising can stop at the controller on connection.
             // Keep the established GATT link, but re-arm only our own advertiser
             // once for a newly observed, unclaimed peer.
@@ -1438,22 +1439,37 @@ class CodexMicroService : Service(), MicTransport {
     }
 
     private fun onHostDisconnected(device: BluetoothDevice) {
-        if (!hostAdmission.disconnected(device.address)) return
+        val observed = hostAdmission.observed(device.address)
+        if (!hostAdmission.disconnected(device.address)) {
+            if (observed && controllerStarted && connectedDevice == null && !hostAdmission.hasObserved) setPairingPrompt()
+            return
+        }
         if (connectedDevice?.address != device.address) return
         connectedDevice = null
         resetMicLink()
         resetNotifications()
         clearPendingNativeReports()
         if (controllerStarted) {
-            setPhase(
-                ControllerPhase.ADVERTISING,
-                hostName = null,
-                message = getString(R.string.service_pair_from_settings),
-            )
+            setPairingPrompt()
             startAdvertising()
         } else {
             setPhase(ControllerPhase.STOPPED, hostName = null, message = getString(R.string.service_paused))
         }
+    }
+
+    private fun setPairingPrompt() {
+        val name = adapter?.name?.takeIf { it.isNotBlank() }
+        setPhase(ControllerPhase.ADVERTISING, hostName = null,
+            message = if (name != null) getString(R.string.service_pair_phone_name, name)
+                else getString(R.string.service_pair_system_phone),
+            connectionStage = ControllerConnectionStage.Advertising)
+    }
+
+    private fun showUnclaimedHost(device: BluetoothDevice) {
+        val pairing = device.bondState == BluetoothDevice.BOND_BONDING
+        setPhase(ControllerPhase.ADVERTISING, hostName = null,
+            message = getString(if (pairing) R.string.service_pair_in_progress else R.string.service_waiting_encrypted_hid),
+            connectionStage = if (pairing) ControllerConnectionStage.Pairing else ControllerConnectionStage.AwaitingHid)
     }
 
     private fun updateHostPhase() {
@@ -1476,6 +1492,11 @@ class CodexMicroService : Service(), MicTransport {
             },
             hostName = device.name ?: getString(R.string.default_host_name),
             message = getString(messageId),
+            connectionStage = ControllerConnectionStage.admitted(
+                keyboardSubscribed = readiness.keyboardReady,
+                vendorSubscribed = inputNotificationsEnabled,
+                nativeReady = readiness.nativeControlReady,
+            ),
         )
     }
 
@@ -1827,6 +1848,7 @@ class CodexMicroService : Service(), MicTransport {
         micNotify = null
         micCommand = null
         handler.removeCallbacksAndMessages(null)
+        nameRestoreRequested = false
         stopAdvertising()
         connectedDevice?.let { gattServer?.cancelConnection(it) }
         connectedDevice = null
@@ -1871,9 +1893,16 @@ class CodexMicroService : Service(), MicTransport {
         hostName: String? = _state.value.hostName,
         message: String? = null,
         advertisingRecovering: Boolean = false,
+        connectionStage: ControllerConnectionStage = when (phase) {
+            ControllerPhase.STOPPED -> ControllerConnectionStage.Offline
+            ControllerPhase.STARTING -> ControllerConnectionStage.RegisteringServices
+            ControllerPhase.ADVERTISING -> ControllerConnectionStage.Advertising
+            ControllerPhase.CONNECTED -> ControllerConnectionStage.ControlsReady
+            ControllerPhase.ERROR, ControllerPhase.UNSUPPORTED -> ControllerConnectionStage.Failed
+        },
     ) {
         _state.value = _state.value.copy(phase = phase, hostName = hostName, message = message,
-            readiness = currentReadiness(), advertisingRecovering = advertisingRecovering)
+            readiness = currentReadiness(), advertisingRecovering = advertisingRecovering, connectionStage = connectionStage)
         _xasrTextAvailable.value = xasrTransportEligible()
         refreshHidText()
         updateNotification()
@@ -1883,7 +1912,7 @@ class CodexMicroService : Service(), MicTransport {
         controllerStarted = false
         preferences.edit { putBoolean(controllerRunningKey, false) }
         stopTransport()
-        if (!_settings.value.stableConnection) restoreBluetoothName()
+        recoverLegacyBluetoothName()
         setPhase(ControllerPhase.ERROR, hostName = null, message = message)
         stopForeground(STOP_FOREGROUND_REMOVE)
         foregroundActive = false
@@ -1894,16 +1923,6 @@ class CodexMicroService : Service(), MicTransport {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return true
         return checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED &&
             checkSelfPermission(Manifest.permission.BLUETOOTH_ADVERTISE) == PackageManager.PERMISSION_GRANTED
-    }
-
-    private fun saveAndSetBluetoothName(bluetoothAdapter: BluetoothAdapter): Boolean {
-        val currentName = bluetoothAdapter.name ?: "Android"
-        if (currentName == deviceName) return true
-        preferences.edit(commit = true) {
-            putString(originalNameKey, currentName)
-            putBoolean(renameActiveKey, true)
-        }
-        return bluetoothAdapter.setName(deviceName)
     }
 
     private fun loadSettings(): ControllerSettings {
@@ -1926,24 +1945,45 @@ class CodexMicroService : Service(), MicTransport {
         )
     }
 
-    private fun recoverBluetoothName(): Boolean {
-        if (!hasBluetoothPermissions()) return false
-        if (!preferences.getBoolean(renameActiveKey, false)) return false
-        val originalName = preferences.getString(originalNameKey, null) ?: return false
-        val restored = adapter?.takeIf { it.isEnabled && it.name == deviceName }?.setName(originalName) == true
-        clearSavedBluetoothName()
-        return restored
+    // Migrate only a legacy name we have evidence the old app changed. Never
+    // claim the current adapter name or overwrite an independently renamed phone.
+    private fun recoverLegacyBluetoothName(request: Boolean = true) {
+        if (!hasBluetoothPermissions()) return
+        val bluetoothAdapter = adapter ?: return
+        if (!bluetoothAdapter.isEnabled) return
+        val decision = LegacyBluetoothNameRecovery.decide(
+            preferences.getBoolean(renameActiveKey, false),
+            preferences.getString(originalNameKey, null),
+            bluetoothAdapter.name,
+        )
+        when (decision) {
+            LegacyBluetoothNameRecovery.Decision.NoRecord -> Unit
+            LegacyBluetoothNameRecovery.Decision.KeepRecord -> Unit
+            LegacyBluetoothNameRecovery.Decision.ClearRecord -> {
+                clearSavedBluetoothName()
+                nameRestoreRequested = false
+            }
+            is LegacyBluetoothNameRecovery.Decision.Restore -> {
+                if (!request || nameRestoreRequested) return
+                nameRestoreRequested = runCatching { bluetoothAdapter.setName(decision.name) }.getOrDefault(false)
+                // setName true means accepted, not necessarily applied. Keep the
+                // record until the actual adapter name is independently observed.
+                if (nameRestoreRequested) recoverLegacyBluetoothName(request = false)
+                else traceLink("legacy Bluetooth name recovery request failed; retained original")
+            }
+        }
     }
 
-    private fun restoreBluetoothName() {
-        if (!preferences.getBoolean(renameActiveKey, false)) {
-            clearSavedBluetoothName()
-            return
+    private val localNameReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action != BluetoothAdapter.ACTION_LOCAL_NAME_CHANGED || !hasBluetoothPermissions()) return
+            // The broadcast is a signal, not trusted name data. Read the adapter.
+            recoverLegacyBluetoothName(request = false)
+            if (controllerStarted && gattReady && connectedDevice == null) {
+                stopAdvertising()
+                startAdvertising()
+            }
         }
-        if (!hasBluetoothPermissions()) return
-        val originalName = preferences.getString(originalNameKey, null)
-        if (originalName != null) adapter?.takeIf { it.isEnabled && it.name == deviceName }?.setName(originalName)
-        clearSavedBluetoothName()
     }
 
     private fun clearSavedBluetoothName() {
@@ -1976,7 +2016,7 @@ class CodexMicroService : Service(), MicTransport {
             Intent(this, CodexMicroService::class.java).setAction(controllerAction),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        val text = when (_state.value.phase) {
+        val text = _state.value.message ?: when (_state.value.phase) {
             ControllerPhase.CONNECTED -> getString(
                 R.string.notification_connected,
                 _state.value.hostName ?: getString(R.string.default_host_name),
@@ -2014,7 +2054,6 @@ class CodexMicroService : Service(), MicTransport {
         const val actionStop = "com.patchself.codexmacro.action.STOP"
 
         private const val logTag = "CodexMicroService"
-        private const val deviceName = "Codex Micro"
         private const val notificationChannelId = "codex_micro_controller"
         private const val notificationId = 6
         private const val preferencesName = "codex_micro_service"
@@ -2033,7 +2072,6 @@ class CodexMicroService : Service(), MicTransport {
         private const val controllerRunningKey = "controller_running"
         private const val reportDelayMs = 4L
         private const val joystickPrecision = 1000.0
-        private const val nameChangeDelayMs = 500L
 
         private val deviceInformationServiceUuid = uuid(0x180A)
         private val manufacturerNameUuid = uuid(0x2A29)

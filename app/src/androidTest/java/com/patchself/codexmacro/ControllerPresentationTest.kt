@@ -19,6 +19,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.test.platform.app.InstrumentationRegistry
 import com.patchself.codexmacro.bluetooth.ControllerSettings
 import com.patchself.codexmacro.protocol.ControllerPhase
+import com.patchself.codexmacro.protocol.ControllerConnectionStage
 import com.patchself.codexmacro.protocol.ControllerReadiness
 import com.patchself.codexmacro.protocol.ControllerState
 import com.patchself.codexmacro.ui.CodexMicroApp
@@ -117,6 +118,40 @@ class ControllerPresentationTest {
         composeRule.onNodeWithText(context.getString(R.string.service_advertising_failed, 3), substring = true, useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText(context.getString(R.string.status_retry_action)).assertIsDisplayed().performTouchInput { click() }
         composeRule.runOnIdle { assertEquals(1, starts); assertTrue(events.isEmpty()) }
+    }
+
+    @Test fun realConnectionStagesExposePhoneNameWithoutClaimingControlsReady() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val state = mutableStateOf(ControllerState(
+            phase = ControllerPhase.STARTING, connectionStage = ControllerConnectionStage.RegisteringServices,
+            message = context.getString(R.string.service_preparing),
+        ))
+        composeRule.setContent { CodexMacroTheme {
+            CodexMicroApp(state = state.value, settings = ControllerSettings(),
+                onSettingsChange = {}, onStart = {}, onStop = {}, onOpenBluetoothSettings = {},
+                onKey = { _, _, _ -> }, onShortcut = { _, _ -> }, onJoystick = { _, _ -> }, onCycleLayer = {})
+        } }
+        fun visible(text: String) = composeRule.onNodeWithText(text, useUnmergedTree = true).assertIsDisplayed()
+        fun stage(next: ControllerConnectionStage, message: String, readiness: ControllerReadiness = ControllerReadiness()) {
+            composeRule.runOnIdle { state.value = ControllerState(phase = ControllerPhase.ADVERTISING,
+                connectionStage = next, message = message, readiness = readiness) }
+            visible(message)
+            composeRule.onNodeWithContentDescription("Accept").assertIsNotEnabled()
+        }
+        visible(context.getString(R.string.service_preparing))
+        stage(ControllerConnectionStage.Advertising, context.getString(R.string.service_pair_phone_name, "vivo X100s"))
+        stage(ControllerConnectionStage.Pairing, context.getString(R.string.service_pair_in_progress))
+        stage(ControllerConnectionStage.AwaitingHid, context.getString(R.string.service_waiting_encrypted_hid))
+        stage(ControllerConnectionStage.AwaitingHid, context.getString(R.string.service_waiting_input_subscription),
+            ControllerReadiness(bluetoothLinked = true))
+        stage(ControllerConnectionStage.KeyboardReady, context.getString(R.string.service_keyboard_waiting_vendor),
+            ControllerReadiness(bluetoothLinked = true, keyboardReady = true))
+        stage(ControllerConnectionStage.AwaitingCodex, context.getString(R.string.service_keyboard_waiting_codex),
+            ControllerReadiness(bluetoothLinked = true, keyboardReady = true))
+        composeRule.runOnIdle { state.value = ControllerState(phase = ControllerPhase.CONNECTED,
+            connectionStage = ControllerConnectionStage.ControlsReady,
+            readiness = ControllerReadiness(bluetoothLinked = true, keyboardReady = true, nativeControlReady = true)) }
+        composeRule.onNodeWithContentDescription("Accept").assertIsEnabled()
     }
 
     @Test fun microphoneToggleIgnoresCanceledTouchesAndNeverClaimsDiscardOrBuzzDuringCapture() {

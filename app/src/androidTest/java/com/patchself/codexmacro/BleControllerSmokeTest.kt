@@ -47,28 +47,28 @@ class BleControllerSmokeTest {
         try {
             composeRule.onNodeWithText("Start").performClick()
             composeRule.waitUntil(timeoutMillis = 15_000) {
-                composeRule.onAllNodesWithText("PAIRING").fetchSemanticsNodes().isNotEmpty() ||
+                composeRule.onAllNodesWithText("Pair in Windows: $originalName").fetchSemanticsNodes().isNotEmpty() ||
                     composeRule.onAllNodesWithText("BLUETOOTH LINKED").fetchSemanticsNodes().isNotEmpty() ||
                     composeRule.onAllNodesWithText("CONTROLS READY").fetchSemanticsNodes().isNotEmpty() ||
                     composeRule.onAllNodesWithText("KEYBOARD READY").fetchSemanticsNodes().isNotEmpty()
             }
-            assertEquals("Codex Micro", adapter.name)
+            assertEquals(originalName, adapter.name)
 
             composeRule.onNodeWithText("Stop").performClick()
             composeRule.waitUntil(timeoutMillis = 10_000) {
                 composeRule.onAllNodesWithText("OFFLINE").fetchSemanticsNodes().isNotEmpty()
             }
             composeRule.onNodeWithText("OFFLINE").assertIsDisplayed()
-            assertEquals("Codex Micro", adapter.name)
+            assertEquals(originalName, adapter.name)
 
             composeRule.onNodeWithText("Start").performClick()
             composeRule.waitUntil(timeoutMillis = 10_000) {
-                composeRule.onAllNodesWithText("PAIRING").fetchSemanticsNodes().isNotEmpty() ||
+                composeRule.onAllNodesWithText("Pair in Windows: $originalName").fetchSemanticsNodes().isNotEmpty() ||
                     composeRule.onAllNodesWithText("BLUETOOTH LINKED").fetchSemanticsNodes().isNotEmpty() ||
                     composeRule.onAllNodesWithText("CONTROLS READY").fetchSemanticsNodes().isNotEmpty() ||
                     composeRule.onAllNodesWithText("KEYBOARD READY").fetchSemanticsNodes().isNotEmpty()
             }
-            assertEquals("Codex Micro", adapter.name)
+            assertEquals(originalName, adapter.name)
         } finally {
             val stopNodes = composeRule.onAllNodesWithText("Stop").fetchSemanticsNodes()
             if (stopNodes.isNotEmpty()) composeRule.onNodeWithText("Stop").performClick()

@@ -1,10 +1,20 @@
 package com.patchself.codexmacro.protocol
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ControllerReadinessTest {
+    @Test fun observedHidAndRpcStagesAreNotInterchangeable() {
+        assertEquals(ControllerConnectionStage.AwaitingHid, ControllerConnectionStage.admitted(false, false, false))
+        assertEquals(ControllerConnectionStage.KeyboardReady, ControllerConnectionStage.admitted(true, false, false))
+        assertEquals(ControllerConnectionStage.AwaitingCodex, ControllerConnectionStage.admitted(false, true, false))
+        assertEquals(ControllerConnectionStage.AwaitingCodex, ControllerConnectionStage.admitted(true, true, false))
+        assertEquals(ControllerConnectionStage.ControlsReady, ControllerConnectionStage.admitted(true, true, true))
+        assertEquals(ControllerConnectionStage.ControlsReady, ControllerConnectionStage.admitted(false, true, true))
+    }
+
     @Test
     fun bluetoothLinkAloneDoesNotMeanControlOrAudioReady() {
         val result = ControllerReadiness.fromLink(

@@ -85,7 +85,7 @@
     <string name="keycap_apps">应用</string>
     <string name="keycap_mic">麦克风</string>
     <string name="keycap_codex">Codex</string>
-    <string name="service_pair_from_settings">请在电脑的蓝牙设置中配对 Codex Micro（或手机名称）。</string>
+    <string name="service_pair_from_settings">请在电脑蓝牙设置中配对手机。</string>
     <string name="service_advertising_failed">BLE 广播失败（%1$d）</string>
     <string name="service_registration_failed">GATT 服务注册失败（%1$d）</string>
     <string name="service_paused">控制器已暂停，稳定连接仍保持活动</string>
@@ -189,4 +189,11 @@
     <string name="asr_hid_sending">正在向电脑输入文字…</string>
     <string name="asr_model_ready_explanation">语音模型已就绪。点按开始或结束，也可按住说话、松手结束。手机本地识别，最终文字通过蓝牙输入电脑，每次最多512个支持的字符。请先聚焦目标输入框，不会自动发送消息。</string>
     <string name="asr_local_status">本地文字</string>
+    <string name="service_pair_phone_name">在电脑蓝牙中配对：%1$s</string>
+    <string name="service_pair_system_phone">请在电脑蓝牙设置中配对手机。</string>
+    <string name="service_pair_in_progress">蓝牙正在配对</string>
+    <string name="service_waiting_encrypted_hid">已发现蓝牙连接，等待安全 HID 配对</string>
+    <string name="service_keyboard_waiting_vendor">键盘就绪，等待 Codex 控制订阅</string>
+    <string name="service_keyboard_waiting_codex">键盘就绪，等待 Codex 握手</string>
+    <string name="phase_advertising">正在广播</string>
 </resources>

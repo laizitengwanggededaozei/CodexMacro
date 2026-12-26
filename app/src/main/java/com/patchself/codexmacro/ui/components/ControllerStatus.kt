@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.patchself.codexmacro.R
 import com.patchself.codexmacro.protocol.ControllerPhase
+import com.patchself.codexmacro.protocol.ControllerConnectionStage
 import com.patchself.codexmacro.protocol.ComposerClearStatus
 import com.patchself.codexmacro.protocol.ControllerState
 import com.patchself.codexmacro.ui.MicPhase
@@ -66,6 +67,13 @@ fun ControllerStatus(
         mic.phase == MicPhase.HeadsetError -> stringResource(R.string.status_headset_error_short)
         mic.error -> mic.detail(state)
         state.phase == ControllerPhase.STARTING -> state.message ?: stringResource(R.string.phase_starting)
+        state.connectionStage == ControllerConnectionStage.Advertising ->
+            state.message ?: stringResource(R.string.service_pair_system_phone)
+        state.connectionStage == ControllerConnectionStage.Pairing ->
+            stringResource(R.string.service_pair_in_progress)
+        state.connectionStage == ControllerConnectionStage.AwaitingHid ->
+            if (state.readiness.bluetoothLinked) stringResource(R.string.service_waiting_input_subscription)
+            else stringResource(R.string.service_waiting_encrypted_hid)
         state.phase == ControllerPhase.ADVERTISING && !state.readiness.bluetoothLinked ->
             stringResource(R.string.status_pair_waiting)
         mic.recording || (mic.keyHeld && !mic.phoneInput) ||
@@ -79,7 +87,12 @@ fun ControllerStatus(
             ComposerClearStatus.Idle -> error("No status")
         })
         state.readiness.bluetoothLinked && !state.readiness.nativeControlReady && activeLayer == 0 ->
-            stringResource(R.string.status_codex_waiting)
+            when (state.connectionStage) {
+                ControllerConnectionStage.KeyboardReady -> stringResource(R.string.service_keyboard_waiting_vendor)
+                ControllerConnectionStage.AwaitingCodex -> stringResource(if (state.readiness.keyboardReady)
+                    R.string.service_keyboard_waiting_codex else R.string.status_codex_waiting)
+                else -> stringResource(R.string.status_codex_waiting)
+            }
         state.readiness.bluetoothLinked && activeLayer != 0 && !state.readiness.keyboardReady ->
             stringResource(R.string.service_waiting_keyboard_subscription)
         mic.localMode -> mic.detail(state)
@@ -148,6 +161,14 @@ private fun StatusIndicators(state: ControllerState, mic: MicPresentation, modif
         state.advertisingRecovering -> R.string.service_advertising_retry
         state.phase == ControllerPhase.ERROR -> R.string.status_bluetooth_failed
         state.phase == ControllerPhase.UNSUPPORTED -> R.string.phase_unsupported
+        state.connectionStage == ControllerConnectionStage.RegisteringServices -> R.string.service_preparing
+        state.connectionStage == ControllerConnectionStage.Advertising -> R.string.phase_advertising
+        state.connectionStage == ControllerConnectionStage.Pairing -> R.string.service_pair_in_progress
+        state.connectionStage == ControllerConnectionStage.AwaitingHid -> R.string.service_waiting_input_subscription
+        state.connectionStage == ControllerConnectionStage.KeyboardReady ||
+            ((state.connectionStage == ControllerConnectionStage.AwaitingCodex ||
+              state.connectionStage == ControllerConnectionStage.ControlsReady) && state.readiness.keyboardReady) ->
+            R.string.phase_keyboard_ready
         state.readiness.bluetoothLinked -> R.string.phase_bluetooth_linked
         state.phase == ControllerPhase.STARTING -> R.string.phase_starting
         state.phase == ControllerPhase.ADVERTISING -> R.string.phase_pairing
@@ -156,7 +177,8 @@ private fun StatusIndicators(state: ControllerState, mic: MicPresentation, modif
     val pcColor = when {
         state.advertisingRecovering -> waitingColor
         state.phase == ControllerPhase.ERROR || state.phase == ControllerPhase.UNSUPPORTED -> errorColor
-        state.readiness.bluetoothLinked -> readyColor
+        state.readiness.keyboardReady || state.readiness.nativeControlReady -> readyColor
+        state.connectionStage == null && state.readiness.bluetoothLinked -> readyColor
         state.isRunning -> waitingColor
         else -> offlineColor
     }
@@ -199,7 +221,8 @@ private fun StatusActions(
     modifier: Modifier = Modifier,
     vertical: Boolean = false,
 ) {
-    val showPair = state.phase == ControllerPhase.ADVERTISING && !state.readiness.bluetoothLinked && !state.advertisingRecovering
+    val showPair = state.phase == ControllerPhase.ADVERTISING && !state.readiness.bluetoothLinked && !state.advertisingRecovering &&
+        (state.connectionStage == null || state.connectionStage == ControllerConnectionStage.Advertising)
     val startLabel = stringResource(when {
         state.phase == ControllerPhase.ERROR -> R.string.status_retry_action
         state.isRunning -> R.string.notification_stop

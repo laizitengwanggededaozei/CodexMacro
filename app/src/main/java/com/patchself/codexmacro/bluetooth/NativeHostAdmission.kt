@@ -29,6 +29,7 @@ internal class NativeHostAdmission(private val link: NativeControlLink) {
     }
 
     fun observed(address: String): Boolean = peers.containsKey(address)
+    val hasObserved: Boolean get() = peers.isNotEmpty()
 
     fun candidate(address: String): Peer? = if (!link.hasHost || link.isCurrent(address)) peers[address] else null
 
