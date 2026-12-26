@@ -259,8 +259,8 @@ class MainActivity : ComponentActivity() {
         val selected = service.hidTextTransport
         if (!selected.available.value) { micStatus.value = "asr_pair"; return }
         if (!requestMicPermissions()) { micStatus.value = "permission"; return }
-        micPreview.reset()
         if (phoneMic.pressLocal(service, selected)) {
+            micPreview.reset() // Only an admitted new capture replaces the previous preview.
             micPress = true
             micHeld.value = true
         }
@@ -291,7 +291,7 @@ class MainActivity : ComponentActivity() {
         when (warm.phase) {
             XasrWarmModel.Phase.Idle, XasrWarmModel.Phase.DownloadRequired, XasrWarmModel.Phase.Error -> offerLocalDownload()
             else -> AlertDialog.Builder(this).setTitle(R.string.asr_local_mode)
-                .setMessage(if (warm.phase == XasrWarmModel.Phase.Ready) getString(R.string.asr_model_ready_explanation)
+                .setMessage(if (warm.phase == XasrWarmModel.Phase.Ready) getString(if (boundService.value?.stableGreedyHidEnabled == true) R.string.asr_stream_model_ready_explanation else R.string.asr_model_ready_explanation)
                     else localMicDetail(warm, false, XasrTextLink.State.Idle))
                 .setPositiveButton(android.R.string.ok, null).show()
         }
@@ -310,8 +310,9 @@ class MainActivity : ComponentActivity() {
         text: XasrTextLink.State, progress: Int? = null): String = when {
         micStatus.value == "permission" -> getString(R.string.status_mic_permission)
         micStatus.value == "headset_error" -> getString(R.string.phone_mic_headset_error)
+        micStatus.value == "asr_control_busy" -> getString(R.string.asr_control_busy)
         micStatus.value == "asr_blocked" && micPreview.final && micPreview.text.isBlank() -> getString(R.string.asr_empty_result)
-        micStatus.value == "asr_blocked" -> getString(R.string.asr_hid_blocked)
+        micStatus.value == "asr_blocked" -> getString(if (boundService.value?.stableGreedyHidEnabled == true) R.string.asr_hid_stream_blocked else R.string.asr_hid_blocked)
         micStatus.value == "asr_unconfirmed" -> getString(R.string.asr_hid_unconfirmed)
         micStatus.value == "error" -> getString(R.string.phone_mic_error)
         micStatus.value == "draining" -> if (text == XasrTextLink.State.Finishing && progress != null)
@@ -324,7 +325,7 @@ class MainActivity : ComponentActivity() {
         warm.phase in setOf(XasrWarmModel.Phase.Checking, XasrWarmModel.Phase.Warming) -> getString(R.string.asr_warming)
         warm.phase == XasrWarmModel.Phase.Error -> getString(R.string.asr_setup_error)
         warm.phase != XasrWarmModel.Phase.Ready -> getString(R.string.asr_download_required)
-        text == XasrTextLink.State.Blocked -> getString(R.string.asr_hid_blocked)
+        text == XasrTextLink.State.Blocked -> getString(if (boundService.value?.stableGreedyHidEnabled == true) R.string.asr_hid_stream_blocked else R.string.asr_hid_blocked)
         text == XasrTextLink.State.Unconfirmed -> getString(R.string.asr_hid_unconfirmed)
         !peer -> getString(R.string.asr_hid_waiting)
         text == XasrTextLink.State.Finished -> getString(R.string.asr_hid_finished)
