@@ -1,0 +1,91 @@
+name: Diagnostic - actual Android HOGP over netsim
+on:
+  push:
+    branches: [diagnostics/netsim-android-hogp-39fee]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  android-hogp:
+    if: github.repository == 'laizitengwanggededaozei/CodexMacro' && github.ref == 'refs/heads/diagnostics/netsim-android-hogp-39fee'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      ANDROID_SERIAL: emulator-5558
+      GH_TOKEN: ${{ github.token }}
+      EXPECTED_SOURCE: 39fee1baa081f1a54e22cd3c03748ccb6bff2d08
+      EXPECTED_APK: 2895635e1befc000f5a7503af0179863680cdbe568e0667e359f20b8fe09f24e
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Verify exact prior release payload and diagnostic-only changes
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p evidence "$RUNNER_TEMP/payload"
+          gh api repos/${GITHUB_REPOSITORY}/actions/runs/51912951415 | jq -e --arg sha "$EXPECTED_SOURCE" '.head_sha==$sha and .conclusion=="success"' >/dev/null
+          gh api repos/${GITHUB_REPOSITORY}/actions/artifacts/17898492413 | jq -e '.workflow_run.id==51912951415 and .name=="CodexMacro-android-UNSIGNED-verification-only" and .expired==false' >/dev/null
+          gh run download 51912951415 -n CodexMacro-android-UNSIGNED-verification-only -D "$RUNNER_TEMP/payload"
+          apk="$(find "$RUNNER_TEMP/payload" -name app-release-unsigned.apk -print -quit)"
+          test -s "$apk"
+          printf '%s  %s\n' "$EXPECTED_APK" "$apk" | sha256sum -c - | tee evidence/payload.txt
+          echo "source=$EXPECTED_SOURCE; diagnostic=$GITHUB_SHA; prior_run=51912951415; artifact=17898492413" >> evidence/payload.txt
+          signer="$(find "$ANDROID_HOME/build-tools" -maxdepth 2 -type f -name apksigner | sort -V | tail -1)"
+          test -x "$signer"
+          key="$RUNNER_TEMP/diagnostic-only.p12"
+          keytool -genkeypair -keystore "$key" -storetype PKCS12 -storepass disposable -keypass disposable -alias lab -dname "CN=Disposable HOGP diagnostic only" -keyalg RSA -keysize 2048 -validity 2 >/dev/null
+          "$signer" sign --ks "$key" --ks-pass pass:disposable --key-pass pass:disposable --ks-key-alias lab --out "$RUNNER_TEMP/hogp-test.apk" "$apk"
+          "$signer" verify --print-certs "$RUNNER_TEMP/hogp-test.apk" >> evidence/payload.txt
+          python3 - "$apk" "$RUNNER_TEMP/hogp-test.apk" <<'PY'
+          import sys, zipfile, hashlib
+          with zipfile.ZipFile(sys.argv[1]) as a,zipfile.ZipFile(sys.argv[2]) as b:
+              names=[n for n in a.namelist() if not n.startswith('META-INF/')]
+              assert names and all(a.read(n)==b.read(n) for n in names)
+              assert set(n for n in b.namelist() if not n.startswith('META-INF/'))==set(names)
+              print('All non-META-INF APK entries exactly equal; disposable signing only')
+          PY
+          rm -f "$key"
+      - name: Boot existing API 35 AVD with real virtual Bluetooth controller
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test -c /dev/kvm
+          sudo chmod a+rw /dev/kvm
+          image='system-images;android-35;google_apis;x86_64'
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager --install emulator "$image"
+          "$ANDROID_HOME/emulator/emulator" -version > evidence/emulator-version.txt 2>&1
+          cat "$ANDROID_HOME/system-images/android-35/google_apis/x86_64/source.properties" >> evidence/emulator-version.txt
+          echo no | avdmanager create avd --name hogp-real-ble --device pixel_6 --package "$image" --force
+          "$ANDROID_HOME/emulator/emulator" -avd hogp-real-ble -port 5558 -no-window -no-boot-anim -gpu swiftshader_indirect -no-snapshot -wipe-data -packet-streamer-endpoint default > evidence/emulator.log 2>&1 &
+          adb wait-for-device
+          timeout 300 bash -c 'until [[ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]]; do sleep 2; done'
+          adb shell input keyevent 82
+          adb shell cmd bluetooth_manager enable || true
+          adb install -g "$RUNNER_TEMP/hogp-test.apk"
+          adb logcat -c
+          adb shell am start -W -n com.patchself.codexmacro/.MainActivity
+      - name: Run actual BLE discovery, encrypted bond and CCCD through app
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/ble-env"
+          source "$RUNNER_TEMP/ble-env/bin/activate"
+          pip install 'bumble==0.0.226'
+          pip freeze > evidence/pip-freeze.txt
+          timeout 240 python -u tools/netsim-hogp-smoke.py | tee evidence/stages.txt
+      - name: Evidence and disposable emulator shutdown
+        if: always()
+        shell: bash
+        run: |
+          mkdir -p evidence
+          adb shell dumpsys bluetooth_manager > evidence/android-bluetooth.txt 2>&1 || true
+          adb logcat -d -s CodexMicroService:I '*:S' > evidence/android-app-ble.txt 2>&1 || true
+          adb shell uiautomator dump /sdcard/hogp-screen.xml >/dev/null 2>&1 && adb pull /sdcard/hogp-screen.xml evidence/final-screen.xml || true
+          adb emu kill || true
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: android-real-netsim-hogp-metadata
+          path: evidence/
+          retention-days: 7

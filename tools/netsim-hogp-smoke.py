@@ -1,0 +1,158 @@
+"""Disposable API35 emulator + real Android BLE host stack; no fake app callbacks."""
+import asyncio
+import json
+import pathlib
+import re
+import subprocess
+import xml.etree.ElementTree as ET
+
+from bumble.core import AdvertisingData, UUID
+from bumble.device import Device, DeviceConfiguration
+from bumble.hci import Address
+from bumble.pairing import PairingConfig, PairingDelegate
+from bumble.transport import open_transport
+
+PKG = "com.patchself.codexmacro"
+REPORT_MAP = bytes.fromhex(
+    "05010906a1018501050719e029e71500250175019508810295017508810195067508150025650507190029658100c0"
+    "0600ff0901a1018506150026ff007508953f09018102953f09029102c0"
+    "05010906a1018502051019002affff150026ffff751095018140c0"
+)
+
+def adb(*args):
+    return subprocess.check_output(["adb", *args], text=True, timeout=20).strip()
+
+def ui():
+    adb("shell", "uiautomator", "dump", "/sdcard/hogp-screen.xml")
+    return ET.fromstring(adb("shell", "cat", "/sdcard/hogp-screen.xml"))
+
+def click_label(root, target, allowed):
+    matches = [
+        n for n in root.iter("node")
+        if n.get("package", "") in allowed and
+        (n.get("text", "") == target or n.get("content-desc", "") == target) and
+        n.get("enabled") == "true"
+    ]
+    if len(matches) != 1:
+        return False
+    coords = list(map(int, re.findall(r"\d+", matches[0].get("bounds", ""))))
+    assert len(coords) == 4 and coords[2] > coords[0] and coords[3] > coords[1]
+    adb("shell", "input", "tap", str((coords[0]+coords[2])//2), str((coords[1]+coords[3])//2))
+    return True
+
+async def start_controller():
+    for _ in range(8):
+        tree = await asyncio.to_thread(ui)
+        if await asyncio.to_thread(click_label, tree, "Start", {PKG}):
+            print("STAGE app Start actual UI tap")
+            return
+        await asyncio.sleep(1)
+    raise AssertionError("No unique enabled Start button in actual app UI")
+
+async def confirm_pairing():
+    while True:
+        try:
+            tree = await asyncio.to_thread(ui)
+            if await asyncio.to_thread(click_label, tree, "Pair", {"com.android.settings", "com.google.android.settings", "com.android.systemui"}):
+                print("STAGE confirmed actual Android system Pair dialog")
+        except (subprocess.SubprocessError, ET.ParseError):
+            pass
+        await asyncio.sleep(1)
+
+def only(items, label):
+    assert len(items) == 1, (label, len(items))
+    return items[0]
+
+async def main():
+    assert adb("get-serialno") == "emulator-5558"
+    assert adb("shell", "getprop", "ro.kernel.qemu") == "1"
+    await start_controller()
+    async with await open_transport("android-netsim:name=codexmacro-test-host") as transport:
+        device = Device.from_config_with_hci(
+            DeviceConfiguration(name="CodexMacro diagnostic host", address=Address.generate_static_address()),
+            transport.source, transport.sink,
+        )
+        device.pairing_config_factory = lambda connection: PairingConfig(
+            sc=True, mitm=False, bonding=True, delegate=PairingDelegate()
+        )
+        await device.power_on()
+        print("STAGE Bumble host controller connected to Android netsim")
+        seen = {}
+        found = asyncio.Event()
+        def on_adv(adv):
+            entry = seen.setdefault(adv.address, {"hid":False, "name":None, "connectable":False})
+            for t in (AdvertisingData.Type.COMPLETE_LIST_OF_16_BIT_SERVICE_CLASS_UUIDS,
+                      AdvertisingData.Type.INCOMPLETE_LIST_OF_16_BIT_SERVICE_CLASS_UUIDS):
+                entry["hid"] |= UUID(0x1812) in (adv.data.get(t) or [])
+            entry["name"] = adv.data.get(AdvertisingData.Type.COMPLETE_LOCAL_NAME) or entry["name"]
+            entry["connectable"] |= adv.is_connectable
+            if entry["hid"] and entry["name"] and entry["connectable"]:
+                found.set()
+        device.on("advertisement", on_adv)
+        await device.start_scanning(legacy=True, active=True)
+        try:
+            await asyncio.wait_for(found.wait(),30)
+        finally:
+            await device.stop_scanning()
+        candidates=[(a,e) for a,e in seen.items() if e["hid"] and e["name"] and e["connectable"]]
+        addr, record = only(candidates, "connectable 1812 advertisement with name")
+        print("STAGE advertising HOGP 1812, name=", record["name"])
+        assert record["name"] == "Codex Micro", "39fee baseline expected advertised Codex Micro name"
+        conn = await asyncio.wait_for(device.connect(addr),30)
+        print("STAGE real LE connection established")
+        client=conn.gatt_client
+        await client.request_mtu(247)
+        await client.discover_services()
+        print("STAGE discovered services", [str(s.uuid) for s in client.services])
+        hid=only(client.get_services_by_uuid(UUID(0x1812)),"HID service")
+        dis=only(client.get_services_by_uuid(UUID(0x180A)),"Device Information")
+        await hid.discover_characteristics()
+        await dis.discover_characteristics()
+        pnp=await only(dis.get_characteristics_by_uuid(UUID(0x2A50)),"PnP").read_value()
+        print("STAGE actual read PnP",pnp.hex())
+        assert pnp == bytes.fromhex("023a3060830401")
+        report_map=await only(hid.get_characteristics_by_uuid(UUID(0x2A4B)),"Report Map").read_value()
+        print("STAGE actual read report map",report_map.hex())
+        assert report_map == REPORT_MAP
+        pair_task=asyncio.create_task(confirm_pairing())
+        try:
+            await asyncio.wait_for(conn.pair(),45)
+        finally:
+            pair_task.cancel()
+            await asyncio.gather(pair_task,return_exceptions=True)
+        assert conn.is_encrypted, "BLE pair did not establish encryption"
+        print("STAGE pairing completed (encrypted link)")
+        refs={}
+        for c in hid.get_characteristics_by_uuid(UUID(0x2A4D)):
+            await c.discover_descriptors()
+            rr=only([d for d in c.descriptors if d.uuid == UUID(0x2908)],"report reference")
+            ref=await rr.read_value()
+            refs[ref]=c
+        assert set(refs)=={b"\x01\x01",b"\x02\x01",b"\x06\x01",b"\x06\x02"},[r.hex() for r in refs]
+        print("STAGE report references", [r.hex() for r in refs])
+        vendor_reply=asyncio.Queue()
+        for ref in (b"\x01\x01",b"\x02\x01",b"\x06\x01"):
+            c=refs[ref]
+            await c.subscribe(vendor_reply.put_nowait if ref==b"\x06\x01" else lambda data:None)
+            cccd=only([d for d in c.descriptors if d.uuid==UUID(0x2902)],"CCCD")
+            assert await cccd.read_value()==b"\x01\x00",ref.hex()
+            print("STAGE real encrypted CCCD committed",ref.hex())
+        rpc=b'{"method":"sys.version","id":731}\n'
+        frame=bytes([2,len(rpc)])+rpc+bytes(61-len(rpc))
+        await refs[b"\x06\x02"].write_value(frame,with_response=True)
+        payload=bytearray()
+        while b"\n" not in payload:
+            report=await asyncio.wait_for(vendor_reply.get(),10)
+            assert len(report)==63 and report[0]==2
+            payload+=report[2:2+report[1]]
+        answer=json.loads(payload.decode())
+        assert answer["id"]==731 and answer.get("result"), answer
+        print("STAGE actual app vendor RPC response received",answer)
+        logs=adb("logcat","-d","-s","CodexMicroService:I","*:S")
+        assert "HID host admitted" in logs and "first supported JSON RPC" in logs
+        print("STAGE Android production admission + RPC trace confirmed")
+        await conn.disconnect()
+        print("PASS actual Android BLE stack HOGP schema + pairing encryption + CCCD + RPC. Windows host not exercised.")
+
+if __name__=="__main__":
+    asyncio.run(main())
