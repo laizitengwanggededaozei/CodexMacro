@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.AlertDialog
 import com.patchself.codexmacro.audio.PhoneMic
 import com.patchself.codexmacro.audio.asr.XasrWarmModel
+import com.patchself.codexmacro.audio.asr.InternalPhysicalPcmFixture
 import com.patchself.codexmacro.bluetooth.XasrTextLink
 import android.app.Activity
 import android.bluetooth.BluetoothAdapter
@@ -63,6 +64,7 @@ class MainActivity : ComponentActivity() {
     private val micPreview = MicPreviewState()
     private val micGesture = MicGesture()
     private var micPress = false
+    private var internalPcmFixture: InternalPhysicalPcmFixture? = null
     private val micHeld = mutableStateOf(false)
     private val hapticsEnabled = mutableStateOf(true)
     private val micPermissions = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
@@ -76,6 +78,7 @@ class MainActivity : ComponentActivity() {
         }
 
         override fun onServiceDisconnected(name: ComponentName?) {
+            internalPcmFixture?.abort("service_disconnected")
             cancelMic()
             boundService.value = null
             isBound = false
@@ -229,12 +232,14 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onPause() {
+        internalPcmFixture?.abort("activity_paused")
         boundService.value?.cancelPrediction()
         cancelMic()
         super.onPause()
     }
 
     override fun onStop() {
+        internalPcmFixture?.abort("activity_stopped")
         cancelMic()
         if (isBound) {
             unbindService(serviceConnection)
@@ -293,7 +298,49 @@ class MainActivity : ComponentActivity() {
             else -> AlertDialog.Builder(this).setTitle(R.string.asr_local_mode)
                 .setMessage(if (warm.phase == XasrWarmModel.Phase.Ready) getString(if (boundService.value?.stableGreedyHidEnabled == true) R.string.asr_stream_model_ready_explanation else R.string.asr_model_ready_explanation)
                     else localMicDetail(warm, false, XasrTextLink.State.Idle))
+                .setNeutralButton("内部 PCM 验证") { _,_ -> showInternalPcmDialog() }
                 .setPositiveButton(android.R.string.ok, null).show()
+        }
+    }
+
+    /** Temporary, unmistakable diagnostic in this INTERNAL candidate only. */
+    private fun showInternalPcmDialog() {
+        val service=boundService.value
+        val host=service?.state?.value?.hostName
+        if (service==null || host.isNullOrBlank() || phoneMic.isBusy ||
+            !service.hidTextTransport.available.value || !service.state.value.readiness.keyboardReady ||
+            XasrWarmModel.state.value.phase!=XasrWarmModel.Phase.Ready ||
+            ContextCompat.checkSelfPermission(this,Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED) {
+            AlertDialog.Builder(this).setTitle("内部 PCM 验证")
+                .setMessage("测试未开始：请确认原连接、已安装模型、已有录音权限及空闲状态。")
+                .setPositiveButton(android.R.string.ok,null).show()
+            return
+        }
+        val dialog=AlertDialog.Builder(this).setTitle("内部 PCM 验证（非正式功能）")
+            .setMessage("目标电脑：$host\n\n仅在电脑专用测试输入框聚焦后开始。公开音频 PCM 将实时送入实际语音模型与蓝牙，约20秒；不会使用实际环境录音或自动发送。")
+            .setPositiveButton("开始公开样本",null)
+            .setNegativeButton("终止测试",null)
+            .setCancelable(false).create()
+        dialog.setOnDismissListener {
+            internalPcmFixture?.abort("dialog_dismissed")
+            internalPcmFixture=null
+        }
+        dialog.show()
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled=false
+            val fixture=InternalPhysicalPcmFixture(this,service,host,
+                foregroundGuard={ dialog.isShowing && dialog.window?.decorView?.hasWindowFocus()==true &&
+                    lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED) },
+                presentation={ message,terminal ->
+                    dialog.setMessage(message)
+                    if(terminal) dialog.getButton(AlertDialog.BUTTON_NEGATIVE).text="关闭"
+                })
+            internalPcmFixture=fixture
+            fixture.start()
+        }
+        dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener {
+            internalPcmFixture?.abort("explicit_stop")
+            dialog.dismiss()
         }
     }
 
