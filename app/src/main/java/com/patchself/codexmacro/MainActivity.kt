@@ -202,7 +202,14 @@ class MainActivity : ComponentActivity() {
                             listOf("connecting", "recording", "headset_recording", "draining"))
                             service?.openSkydive()
                     },
-                    onClearComposer = { service?.clearComposer() },
+                    hidClear = hidExperimentEnabled && localMode.value,
+                    onClearComposer = {
+                        if (!phoneMic.isBusy && !micHeld.value && micStatus.value !in
+                            listOf("connecting", "recording", "headset_recording", "draining")) {
+                            if (hidExperimentEnabled && localMode.value) service?.clearFocusedByHid()
+                            else service?.clearComposer()
+                        }
+                    },
                     onCancelPrediction = { service?.cancelPrediction() },
                     onJoystick = { angle, distance -> service?.sendJoystick(angle, distance) },
                     onJoystickPulse = { angle -> service?.sendJoystickPulse(angle) },

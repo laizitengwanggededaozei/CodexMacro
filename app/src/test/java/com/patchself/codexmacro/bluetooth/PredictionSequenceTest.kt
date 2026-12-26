@@ -236,4 +236,54 @@ class PredictionSequenceTest {
             assertNull(sequence.completed(next!!, success = false, eligible = true))
         }
     }
+
+    @Test fun clearOnlySelectAllNeutralBackspaceNeutralNeverEnter() {
+        val sequence = PredictionSequence(PredictionSequence.Kind.Clear) { 0L }
+        val steps = mutableListOf<PredictionSequence.Step>()
+        var step: PredictionSequence.Step? = sequence.firstStep
+        assertFalse(sequence.maySend(PredictionSequence.Step.BackspaceDown, true))
+        while (step != null) {
+            assertTrue(sequence.maySend(step, true))
+            steps += step
+            step = sequence.completed(step, true, true)
+        }
+        assertEquals(listOf(
+            byteArrayOf(1,0,0x04,0,0,0,0,0).toList(), ByteArray(8).toList(),
+            byteArrayOf(0,0,0x2a,0,0,0,0,0).toList(), ByteArray(8).toList()
+        ), steps.map { it.report().toList() })
+        assertFalse(sequence.maySend(sequence.firstStep, true))
+        assertFalse(sequence.maySend(PredictionSequence.Step.BackspaceDown, true))
+    }
+
+    @Test fun clearRequiresLiveKeyboardAndNeverContinuesAfterCancellationOrExpiredPress() {
+        var now = 0L
+        fun fresh() = PredictionSequence(PredictionSequence.Kind.Clear) { now }
+        val sequence = fresh()
+        assertFalse(sequence.maySend(sequence.firstStep, false))
+        val neutral = sequence.completed(sequence.firstStep, true, true)!!
+        assertTrue(sequence.maySend(neutral, false))
+        assertNull(sequence.completed(neutral, true, false))
+        assertFalse(sequence.maySend(PredictionSequence.Step.BackspaceDown, false))
+        val canceled = fresh()
+        val up = canceled.completed(canceled.firstStep, true, true)!!
+        canceled.cancel()
+        assertNull(canceled.completed(up, true, true))
+        assertFalse(canceled.maySend(PredictionSequence.Step.BackspaceDown, true))
+        val late = fresh()
+        val lateUp = late.completed(late.firstStep, true, true)!!
+        val lateBackspace = late.completed(lateUp, true, true)!!
+        now = 1001L
+        assertFalse(late.maySend(lateBackspace, true))
+    }
+
+    @Test fun clearFailedPressOrReleaseOnlyNeutralizesAndDoesNotDelete() {
+        val sequence = PredictionSequence(PredictionSequence.Kind.Clear) { 0L }
+        val recovery = sequence.completed(sequence.firstStep, false, true)
+        assertEquals(PredictionSequence.Step.RecoveryRelease, recovery)
+        assertFalse(sequence.maySend(PredictionSequence.Step.BackspaceDown, true))
+        val other = PredictionSequence(PredictionSequence.Kind.Clear) { 0L }
+        val release = other.completed(other.firstStep, true, true)!!
+        assertEquals(PredictionSequence.Step.RecoveryRelease, other.completed(release, false, true))
+        assertFalse(other.maySend(PredictionSequence.Step.BackspaceDown, true))
+    }
 }

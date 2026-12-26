@@ -158,6 +158,7 @@
     <string name="composer_clear_label">清空当前草稿</string>
     <string name="composer_clear_context">仅清空当前获得焦点的 ChatGPT 或 Codex 纯文本草稿，不发送消息。</string>
     <string name="composer_clear_unavailable">需更新 Windows 接收器并建立连接。</string>
+    <string name="composer_clear_hid_context">向当前获得焦点的输入框发送 Ctrl+A、退格键，不发送消息。</string>
     <string name="composer_clear_waiting">正在检查当前草稿…</string>
     <string name="composer_clear_done">草稿已清空。</string>
     <string name="composer_clear_empty">草稿已为空。</string>

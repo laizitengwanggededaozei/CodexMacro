@@ -158,6 +158,7 @@
     <string name="composer_clear_label">Clear current draft</string>
     <string name="composer_clear_context">Clear focused ChatGPT or Codex plain-text draft. No message is sent.</string>
     <string name="composer_clear_unavailable">Requires the updated Windows receiver and a ready connection.</string>
+    <string name="composer_clear_hid_context">Clear the currently focused control via Ctrl+A then Backspace. No message is sent.</string>
     <string name="composer_clear_waiting">Checking the current draft…</string>
     <string name="composer_clear_done">Draft cleared.</string>
     <string name="composer_clear_empty">Draft is already empty.</string>

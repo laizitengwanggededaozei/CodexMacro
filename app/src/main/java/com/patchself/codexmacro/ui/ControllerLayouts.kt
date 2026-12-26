@@ -61,6 +61,7 @@ internal data class ControllerCallbacks(
     val onOpenDot: () -> Unit,
     val onOpenSkydive: () -> Unit,
     val onClearComposer: () -> Unit,
+    val hidClear: Boolean,
     val onJoystick: (Double, Double) -> Unit,
     val onJoystickPulse: (Double) -> Unit,
     val onCycleLayer: () -> Unit,
@@ -213,12 +214,14 @@ private fun PredictionTab(
 @Composable
 private fun ClearComposerKey(state: ControllerState, callbacks: ControllerCallbacks, modifier: Modifier, blocked: Boolean) {
     val waiting = state.composerClearStatus == ComposerClearStatus.Waiting
-    val ready = !blocked && !waiting && state.readiness.composerClearAvailable
+    val ready = !blocked && !waiting && if (callbacks.hidClear) state.readiness.keyboardReady else state.readiness.composerClearAvailable
     AuxiliaryKey(
         label = stringResource(R.string.composer_clear_face),
         description = stringResource(R.string.composer_clear_label),
         context = stringResource(when {
             waiting -> R.string.composer_clear_waiting
+            callbacks.hidClear && ready -> R.string.composer_clear_hid_context
+            callbacks.hidClear -> R.string.keyboard_tab_unavailable
             ready -> R.string.composer_clear_context
             else -> R.string.composer_clear_unavailable
         }),

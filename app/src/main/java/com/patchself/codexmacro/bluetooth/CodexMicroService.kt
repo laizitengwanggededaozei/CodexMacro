@@ -640,6 +640,9 @@ class CodexMicroService : Service(), MicTransport {
     /** Only the verified Windows host chord; never starts phone capture or sends a prompt. */
     fun openSkydive() = startAuxiliaryKeyboard(PredictionSequence.Kind.Skydive)
 
+    /** Explicit user tap: select all and backspace in the already focused Windows control. */
+    fun clearFocusedByHid() = startAuxiliaryKeyboard(PredictionSequence.Kind.Clear)
+
     private fun startAuxiliaryKeyboard(kind: PredictionSequence.Kind) {
         if (Looper.myLooper() != handler.looper || !predictionEligible(kind)) return
         abortXasrText()
@@ -662,6 +665,7 @@ class CodexMicroService : Service(), MicTransport {
             when (kind) {
                 PredictionSequence.Kind.Dot -> windowsDotShortcutSupported
                 PredictionSequence.Kind.Skydive -> true
+                PredictionSequence.Kind.Clear -> hidExperimentEnabled && !hidActive && !xasrText.active && activeRadial == null
                 PredictionSequence.Kind.Prediction ->
                     _settings.value.focusComposerBeforeTab && nativeLink.nativeReady && _state.value.readiness.nativeControlReady
             }

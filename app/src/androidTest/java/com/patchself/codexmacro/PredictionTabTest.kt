@@ -294,4 +294,35 @@ class PredictionTabLandscapeTest {
         composeRule.onAllNodesWithContentDescription("Accept", substring = false).assertCountEquals(0)
         composeRule.onNodeWithContentDescription("Layer 2").assertIsDisplayed()
     }
+
+    @Test fun hidClearRequiresKeyboardAndIsBlockedDuringCaptureWithNoReceiver() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val state = mutableStateOf(ControllerState(phase = ControllerPhase.CONNECTED,
+            readiness = ControllerReadiness(bluetoothLinked = true, keyboardReady = true)))
+        val mic = mutableStateOf(MicPresentation(localMode = true))
+        var clears = 0
+        val events = mutableListOf<String>()
+        composeRule.setContent {
+            CodexMacroTheme {
+                CodexMicroApp(state = state.value, settings = ControllerSettings(),
+                    onSettingsChange = {}, onStart = {}, onStop = {}, onOpenBluetoothSettings = {},
+                    onKey = { id, action, _ -> events += "$id:$action" },
+                    onShortcut = { _, _ -> events += "shortcut" }, onJoystick = { _, _ -> }, onCycleLayer = {},
+                    micPresentation = mic.value, hidClear = true, onClearComposer = { clears++ })
+            }
+        }
+        val key = composeRule.onNodeWithContentDescription(context.getString(R.string.composer_clear_label))
+        key.assertIsEnabled().performTouchInput { click() }
+        composeRule.runOnIdle { assertEquals(1, clears); assertTrue(events.isEmpty()) }
+        for (phase in listOf(MicPhase.Connecting, MicPhase.RecordingPhone, MicPhase.RecordingHeadset, MicPhase.Draining)) {
+            composeRule.runOnIdle { mic.value = MicPresentation(phase = phase, localMode = true) }
+            key.assertIsNotEnabled().performTouchInput { click() }
+        }
+        composeRule.runOnIdle {
+            mic.value = MicPresentation(localMode = true)
+            state.value = state.value.copy(readiness = state.value.readiness.copy(keyboardReady = false))
+        }
+        key.assertIsNotEnabled().performTouchInput { click() }
+        composeRule.runOnIdle { assertEquals(1, clears); assertTrue(events.isEmpty()) }
+    }
 }

@@ -9,17 +9,19 @@ import com.patchself.codexmacro.protocol.CodexProtocol
  * completion is not a focus or suggestion acknowledgement.
  */
 internal class PredictionSequence(val kind: Kind = Kind.Prediction, private val now: () -> Long) {
-    enum class Kind { Prediction, Dot, Skydive }
+    enum class Kind { Prediction, Dot, Skydive, Clear }
     val firstStep get() = when (kind) {
         Kind.Prediction -> Step.FocusDown
         Kind.Dot -> Step.DotDown
         Kind.Skydive -> Step.SkydiveDown
+        Kind.Clear -> Step.SelectAllDown
     }
     private val started = now()
     private var focusReleasedAt: Long? = null
     private var tabCompleted = false
     private var dotCompleted = false
     private var skydiveCompleted = false
+    private var clearStage = 0
     enum class Step(val binding: CustomKeyBinding?, val pressed: Boolean) {
         FocusDown(CustomKeyBinding(key = KeyboardKey.L, modifiers = KeyboardModifier.Option.mask), true),
         FocusUp(null, false),
@@ -29,6 +31,10 @@ internal class PredictionSequence(val kind: Kind = Kind.Prediction, private val 
         DotUp(null, false),
         SkydiveDown(windowsSkydiveShortcut, true),
         SkydiveUp(null, false),
+        SelectAllDown(CustomKeyBinding(key = KeyboardKey.A, modifiers = KeyboardModifier.Control.mask), true),
+        SelectAllUp(null, false),
+        BackspaceDown(CustomKeyBinding(key = KeyboardKey.Backspace), true),
+        BackspaceUp(null, false),
         RecoveryRelease(null, false);
 
         fun report(): ByteArray = binding?.inputReport(pressed) ?: CodexProtocol.keyboardReport(0, 0)
@@ -48,6 +54,8 @@ internal class PredictionSequence(val kind: Kind = Kind.Prediction, private val 
             Step.FocusDown -> kind == Kind.Prediction && elapsed in 0..maxRequestAgeMs
             Step.DotDown -> kind == Kind.Dot && !dotCompleted && elapsed in 0..maxRequestAgeMs
             Step.SkydiveDown -> kind == Kind.Skydive && !skydiveCompleted && elapsed in 0..maxRequestAgeMs
+            Step.SelectAllDown -> kind == Kind.Clear && clearStage == 0 && elapsed in 0..maxRequestAgeMs
+            Step.BackspaceDown -> kind == Kind.Clear && clearStage == 2 && elapsed in 0..maxRequestAgeMs
             Step.TabDown -> kind == Kind.Prediction && !tabCompleted && elapsed in 0..maxRequestAgeMs &&
                 focusReleasedAt?.let { now() - it in focusSettleMs..maxFocusAgeMs } == true
             else -> false
@@ -82,7 +90,10 @@ internal class PredictionSequence(val kind: Kind = Kind.Prediction, private val 
                 skydiveCompleted = true
                 Step.SkydiveUp
             }
-            Step.TabUp, Step.DotUp, Step.SkydiveUp, Step.RecoveryRelease -> null
+            Step.SelectAllDown -> { if (kind != Kind.Clear || clearStage != 0) return null; clearStage = 1; Step.SelectAllUp }
+            Step.SelectAllUp -> { if (kind != Kind.Clear || clearStage != 1) return null; clearStage = 2; Step.BackspaceDown }
+            Step.BackspaceDown -> { if (kind != Kind.Clear || clearStage != 2) return null; clearStage = 3; Step.BackspaceUp }
+            Step.TabUp, Step.DotUp, Step.SkydiveUp, Step.BackspaceUp, Step.RecoveryRelease -> null
         }
     }
 
