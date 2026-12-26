@@ -1,6 +1,8 @@
 package com.patchself.codexmacro.ui.components
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,11 +20,14 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
@@ -40,6 +45,9 @@ import com.patchself.codexmacro.protocol.ComposerClearStatus
 import com.patchself.codexmacro.protocol.ControllerState
 import com.patchself.codexmacro.ui.MicPhase
 import com.patchself.codexmacro.ui.MicPresentation
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.launch
 
 private val readyColor = Color(0xFF328E66)
 private val waitingColor = Color(0xFFAF782C)
@@ -57,6 +65,7 @@ fun ControllerStatus(
     vertical: Boolean = false,
     activeLayer: Int = 0,
     mic: MicPresentation = MicPresentation(),
+    inlinePreview: Boolean = true,
 ) {
     val problem = state.phase == ControllerPhase.ERROR || state.phase == ControllerPhase.UNSUPPORTED || mic.error
     val message = when {
@@ -135,9 +144,10 @@ fun ControllerStatus(
         // pairing, recovery, ready or error. Keep the actual retry action above.
         // Font scaling is nonlinear at larger system text sizes; measure each 13sp line,
         // rather than assuming a 26sp font has the same height as two lines.
-        val slotHeight = with(LocalDensity.current) { 13.sp.toDp() * 2f } + 4.dp
+        val lineHeight = with(LocalDensity.current) { 13.sp.toDp() }
+        val slotHeight = lineHeight * 2f + 4.dp
         Box(Modifier.fillMaxWidth().height(slotHeight).padding(vertical = 2.dp), contentAlignment = Alignment.CenterStart) {
-            val preview = mic.previewText.takeIf { mic.localMode && it.isNotBlank() }
+            val preview = mic.previewText.takeIf { inlinePreview && mic.localMode && it.isNotBlank() }
             Column(Modifier.fillMaxWidth()) {
                 message?.let {
                     val accessibleMessage = if (mic.phase == MicPhase.HeadsetError) mic.detail(state) else it
@@ -154,13 +164,42 @@ fun ControllerStatus(
                     )
                 }
                 preview?.let {
-                    Text(text = it, color = Color(0xFF181714), fontSize = 11.sp,
-                        lineHeight = 13.sp, maxLines = if (message == null) 2 else 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.fillMaxWidth())
+                    // Compact devices retain the same fixed status slot. The
+                    // transcript is scrollable rather than elided, so long
+                    // speech is still readable without moving the board.
+                    SpeechPreview(it, Modifier.fillMaxWidth()
+                        .height(lineHeight * if (message == null) 2f else 1f), compact = true)
                 }
             }
         }
+    }
+}
+
+/** A quiet text surface, not a new controller key or a fake delivery result. */
+@Composable
+internal fun SpeechPreview(text: String, modifier: Modifier = Modifier, compact: Boolean = false) {
+    val scroll = rememberScrollState()
+    // Follow incoming text only while already at the tail. A reader who scrolls
+    // back to inspect earlier words keeps that position until returning to the end.
+    LaunchedEffect(scroll) {
+        var previousMaximum = 0
+        var tailJob: Job? = null
+        snapshotFlow { scroll.maxValue }.collect { maximum ->
+            if (maximum == Int.MAX_VALUE) return@collect
+            val follow = scroll.value >= previousMaximum
+            previousMaximum = maximum
+            tailJob?.cancel()
+            if (follow) tailJob = launch { scroll.scrollTo(maximum) }
+        }
+    }
+    Box(modifier.testTag("speech-preview").verticalScroll(scroll)) {
+        Text(
+            text = text,
+            color = Color(0xFF181714),
+            fontSize = if (compact) 11.sp else 16.sp,
+            lineHeight = if (compact) 13.sp else 22.sp,
+            modifier = Modifier.fillMaxWidth(),
+        )
     }
 }
 

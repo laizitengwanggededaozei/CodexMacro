@@ -27,12 +27,15 @@ import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.assertCountEquals
 import kotlin.math.ceil
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.test.platform.app.InstrumentationRegistry
@@ -236,6 +239,91 @@ class ControllerGestureTest {
         val targetPx = ceil(48 * density)
         assertTrue("48dp targets must fit the tested viewport $viewport: $root",
             all.all { it.width >= targetPx && it.height >= targetPx })
+        // The exact existing board geometry must survive a full 512-character
+        // local transcript, including long-screen, compact/font and landscape.
+        val transcript = ("这是一段实时语音测试，检查中英文和标点。CodexMacro preview, keep the input focused. ").repeat(20).take(512)
+        val progress = context.getString(R.string.asr_hid_sending_progress, 53)
+        fun assertOriginalBounds() {
+            val current = listOf("Dial", "Agent 1", "Agent 2", "Analog stick").map(::bounds) +
+                (3..6).map { bounds("Agent $it") } +
+                listOf("Fast", "Approve", "Reject", "Split", "Layer 1", "Mic", "Codex").map(::bounds) +
+                bounds(context.getString(R.string.keyboard_accept_label)) + bounds(clearLabel)
+            assertEquals("Transcript must not move or shrink any original key in $viewport", all, current)
+        }
+        composeRule.runOnIdle {
+            micPresentation.value = MicPresentation(phase = MicPhase.RecordingPhone, keyHeld = true,
+                localMode = true, localReady = true,
+                localDetail = context.getString(R.string.asr_recording), previewText = transcript)
+        }
+        val preview = composeRule.onNodeWithTag("speech-preview").assertIsDisplayed()
+        composeRule.onAllNodesWithText(transcript, useUnmergedTree = true).assertCountEquals(1)
+        assertOriginalBounds()
+        val previewRect = preview.fetchSemanticsNode().boundsInRoot
+        assertTrue("Preview must not obscure any original control: $previewRect",
+            all.none { key -> previewRect.left < key.right && previewRect.right > key.left &&
+                previewRect.top < key.bottom && previewRect.bottom > key.top })
+        if (viewport == "tall") {
+            assertTrue("Tall-screen preview must use the spare space above the board",
+                previewRect.height >= 100 * density)
+        }
+        // Confirm actual accessible scroll extent and that new text follows the
+        // tail without dropping any content from the semantic text.
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            val range = preview.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
+            range.maxValue() != Int.MAX_VALUE.toFloat() &&
+                kotlin.math.abs(range.value() - range.maxValue()) <= 1f
+        }
+        val extent = preview.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].maxValue()
+        if (viewport == "compact" || viewport == "compact-font" || viewport == "landscape")
+            assertTrue("Full compact/landscape transcript must be scrollable", extent > 0f)
+        if (extent > 1f) {
+            preview.performSemanticsAction(SemanticsActions.ScrollBy) { action -> assertTrue(action(0f, -extent)) }
+            composeRule.waitUntil(timeoutMillis = 5_000L) {
+                preview.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].value() <= 1f
+            }
+            val revised = transcript.dropLast(2) + "复核"
+            composeRule.runOnIdle { micPresentation.value = micPresentation.value.copy(previewText = revised) }
+            composeRule.onAllNodesWithText(revised, useUnmergedTree = true).assertCountEquals(1)
+            assertTrue("Reading an earlier paragraph must not jump to the tail",
+                preview.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].value() <= 1f)
+            composeRule.runOnIdle { micPresentation.value = micPresentation.value.copy(previewText = transcript) }
+            val restoredExtent = preview.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].maxValue()
+            preview.performSemanticsAction(SemanticsActions.ScrollBy) { action -> assertTrue(action(0f, restoredExtent)) }
+            composeRule.waitUntil(timeoutMillis = 5_000L) {
+                val range = preview.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
+                kotlin.math.abs(range.value() - range.maxValue()) <= 1f
+            }
+        }
+        fun assertStatusFits(status: String) {
+            val layouts = mutableListOf<TextLayoutResult>()
+            composeRule.onNodeWithText(status, useUnmergedTree = true).assertIsDisplayed()
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { get -> assertTrue(get(layouts)) }
+            val layout = layouts.firstOrNull { it.layoutInput.text.text == status } ?: error("Status has no layout")
+            assertTrue("Actual status must fit without ellipsis in $viewport: $status",
+                (0 until layout.lineCount).none { layout.isLineEllipsized(it) } &&
+                layout.getLineEnd(layout.lineCount - 1, visibleEnd = true) == status.length)
+        }
+        composeRule.runOnIdle {
+            micPresentation.value = micPresentation.value.copy(phase = MicPhase.Draining,
+                keyHeld = false, localDetail = progress)
+        }
+        assertStatusFits(progress)
+        composeRule.onAllNodesWithText(transcript, useUnmergedTree = true).assertCountEquals(1)
+        assertOriginalBounds()
+        snapshot("controller-$viewport-transcript.png")
+        composeRule.runOnIdle {
+            micPresentation.value = micPresentation.value.copy(phase = MicPhase.Idle,
+                localDetail = context.getString(R.string.asr_hid_finished))
+        }
+        assertStatusFits(context.getString(R.string.asr_hid_finished))
+        composeRule.onAllNodesWithText(transcript, useUnmergedTree = true).assertCountEquals(1)
+        assertOriginalBounds()
+        context.openFileOutput("controller-$viewport.txt", android.content.Context.MODE_APPEND).bufferedWriter().use {
+            it.appendLine("transcript=512chars preview=$previewRect scrollExtent=$extent nativeKeysUnchanged=true")
+        }
+        composeRule.runOnIdle { micPresentation.value = MicPresentation() }
+        composeRule.onAllNodesWithTag("speech-preview").assertCountEquals(0)
+        assertOriginalBounds()
         (1..6).forEach { index ->
             val full = "Agent $index"
             val shown = if (composeRule.onAllNodesWithText(full, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty())

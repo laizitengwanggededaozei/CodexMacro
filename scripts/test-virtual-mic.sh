@@ -117,7 +117,7 @@ run_controller_viewport() {
         adb shell dumpsys window > "$out/window-$viewport.txt" || true
         adb shell dumpsys power > "$out/power-$viewport.txt" || true
     }
-    for file in "controller-$viewport.txt" "controller-$viewport-native.png" "controller-$viewport-custom.png" "controller-$viewport-cross.png"; do
+    for file in "controller-$viewport.txt" "controller-$viewport-native.png" "controller-$viewport-custom.png" "controller-$viewport-cross.png" "controller-$viewport-transcript.png"; do
         if adb shell run-as "$pkg" test -s "files/$file"; then
             adb exec-out run-as "$pkg" cat "files/$file" > "$out/$file"
         else
