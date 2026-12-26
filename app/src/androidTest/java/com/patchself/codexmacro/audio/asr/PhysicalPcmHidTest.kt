@@ -131,6 +131,26 @@ class PhysicalPcmHidTest {
             val captured = AtomicInteger()
             val startNs = AtomicLong()
             val finalText = AtomicReference<String?>()
+            val acceptedPrefix = AtomicReference("")
+            val progressiveOffers = AtomicInteger()
+            val acceptedFinal = AtomicBoolean(false)
+            // Forward every real method untouched to the production transport.
+            // Observe *only* accepted full prefixes after their actual offer().
+            // This is the phone publication/admission timeline S(t), NOT a
+            // host acknowledgement or re-created preview timeline.
+            val observedTransport = object : XasrTransport by transport {
+                override fun offer(text: String, final: Boolean): Boolean {
+                    val accepted = transport.offer(text,final)
+                    if (accepted) {
+                        val previous = acceptedPrefix.getAndSet(text)
+                        if (!final && text.length>previous.length) progressiveOffers.incrementAndGet()
+                        if (final) acceptedFinal.set(true)
+                        if (final || text.length>previous.length)
+                            mark("accepted_prefix final=$final chars=${text.length} sha256=${sha(text.toByteArray(Charsets.UTF_8))}")
+                    }
+                    return accepted
+                }
+            }
             val lastStatus=AtomicReference("")
             val mic=PhoneMic(context,{ status -> lastStatus.set(status);mark("status=$status") }, { bytes,offset,count ->
                 val first=captured.getAndAdd(count)
@@ -161,19 +181,28 @@ class PhysicalPcmHidTest {
             await(90_000,"External focus guard did not arm"){ armed.get() }
             readyForArm.set(false)
             check(transport.available.value && service.state.value.hostName?.equals(expectedHost,ignoreCase=true)==true)
-            instrumentation.runOnMainSync { check(mic.pressLocal(service,transport)) { "Production capture admission rejected" } }
+            instrumentation.runOnMainSync { check(mic.pressLocal(service,observedTransport)) { "Production capture admission rejected" } }
             mark("press_admitted")
             await(30_000,"Fixture capture did not complete"){ captured.get()>=fixture.size+3840 ||
                 lastStatus.get() in setOf("asr_unconfirmed","asr_blocked","error","headset_error") }
             check(captured.get()>=fixture.size) { "Capture interrupted before full public fixture" }
+            val elapsedInputMs=(SystemClock.elapsedRealtimeNanos()-startNs.get())/1_000_000
+            val expectedInputMs=fixture.size*1000L/96_000L
+            check(elapsedInputMs>=expectedInputMs-100L) { "Physical fixture was fed too fast" }
+            check(progressiveOffers.get()>=2 && acceptedPrefix.get().isNotEmpty()) { "No progressive stable prefix during capture" }
             check(transport.available.value)
-            instrumentation.runOnMainSync { mark("RELEASE pcm_bytes=${captured.get()}");mic.release() }
+            instrumentation.runOnMainSync {
+                mark("RELEASE pcm_bytes=${captured.get()} real_pcm_ms=$elapsedInputMs before_release_chars=${acceptedPrefix.get().length} partial_offers=${progressiveOffers.get()}")
+                mic.release()
+            }
             await(30_000,"Production HID final drain not terminal"){ transport.state.value in setOf(
                 XasrTextLink.State.Finished,XasrTextLink.State.Blocked,XasrTextLink.State.Unconfirmed,XasrTextLink.State.Cancelled) && !mic.isBusy }
             assertEquals(XasrTextLink.State.Finished,transport.state.value)
             val actual=requireNotNull(finalText.get())
-            assertTrue(actual.contains("昨天") && actual.contains("星期三") && actual.contains("Monday",ignoreCase=true) &&
-                actual.contains("today",ignoreCase=true))
+            assertTrue(Regex("昨天").findAll(actual).count()>=2 && actual.contains("星期三") &&
+                Regex("Monday",RegexOption.IGNORE_CASE).findAll(actual).count()>=2 && actual.contains("today",ignoreCase=true))
+            assertTrue(acceptedFinal.get())
+            assertEquals(actual,acceptedPrefix.get())
             mark("COMPLETE chars=${actual.length} sha256=${sha(actual.toByteArray(Charsets.UTF_8))} host_text_unverified=true")
         } finally {
             readyForArm.set(false)

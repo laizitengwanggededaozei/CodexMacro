@@ -63,8 +63,10 @@ jobs:
           aapt=$(find "$ANDROID_HOME/build-tools" -maxdepth 2 -name aapt -type f | sort -V | tail -1)
           test -x "$aapt"
           "$aapt" dump badging "$apk" | tee build/pcm-physical/manifest.txt
-          grep -F "targetPackage='com.patchself.codexmacro'" build/pcm-physical/manifest.txt
           grep -F "name='com.patchself.codexmacro.test'" build/pcm-physical/manifest.txt
+          "$aapt" dump xmltree "$apk" AndroidManifest.xml | tee build/pcm-physical/instrumentation-manifest.txt
+          grep -E 'android:targetPackage.*="com.patchself.codexmacro"' build/pcm-physical/instrumentation-manifest.txt
+          grep -E 'android:name.*="androidx.test.runner.AndroidJUnitRunner"' build/pcm-physical/instrumentation-manifest.txt
           python3 - "$apk" <<'PY'
           import hashlib, sys, zipfile, pathlib
           fixture=pathlib.Path('app/src/androidTest/assets/public-xasr-fixture.wav').read_bytes()
