@@ -30,7 +30,8 @@ class StableGreedyPrefixTest {
         p.accept("你好",false)
         assertFails { p.accept("你坏",false) }
         assertFails { p.accept("你好\uFFFD",true) }
-        assertFails { StableGreedyPrefix().accept(" ",true) }
+        assertEquals(" ", StableGreedyPrefix().accept(" ",true))
+        assertNull(HidUnicodeText.packets(" "))
     }
     @Test fun incrementalEncodingEqualsSingleFinalExactlyAndQueueIsBounded() {
         val chunks = listOf("你好", " ", "Codex", " 123。")

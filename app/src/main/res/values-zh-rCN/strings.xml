@@ -199,4 +199,7 @@
     <string name="service_pair_name_omitted">在电脑蓝牙中配对手机：%1$s（名称或不显示）</string>
     <string name="asr_empty_result">未识别到语音，请按住重新说话。</string>
     <string name="asr_hid_sending_progress">发送报告 %1$d%% · 保持焦点</string>
+    <string name="asr_control_busy">请先松开其他按键，再试一次</string>
+    <string name="asr_hid_stream_blocked">未输入：待发送文字过多或含不支持的字符</string>
+    <string name="asr_stream_model_ready_explanation">按住说话，松手结束。本地识别期间开始输入稳定文字。Windows 需一次启用 EnableHexNumpad（见说明），无需接收器 EXE 或虚拟麦。请保持目标输入框聚焦；待发送队列满或遇不支持字符会停止输入，取消不会删除已输入内容。请核对电脑文字并自行发送。</string>
 </resources>

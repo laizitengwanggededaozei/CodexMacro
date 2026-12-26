@@ -117,6 +117,9 @@ class CodexMicroService : Service(), MicTransport {
     private var hidStreaming = false
     private var hidAcceptedPrefix = ""
     private var hidFinalReceived = false
+    private val nativePresses = HidStreamingInterlock()
+    private var hidAdmissionBlockedByControl = false
+    private val streamingHidQueue = HidStreamingQueue<QueuedGattNotification>()
     private val hidSending get() = hidActive && (hidStreaming || hidState.value == XasrTextLink.State.Finishing)
     private val hidProgress = MutableStateFlow<Int?>(null)
     val hidTextProgress = hidProgress.asStateFlow()
@@ -128,12 +131,23 @@ class CodexMicroService : Service(), MicTransport {
     internal val hidTextTransport = object : com.patchself.codexmacro.audio.asr.XasrTransport {
         override val requiresReceiverLink = false
         override val supportsStablePrefix get() = stableGreedyHidEnabled
+        override val beginFailureStatus get() = if (hidAdmissionBlockedByControl) "asr_control_busy" else "asr_pair"
         override val finalizationTimeoutMs = HidUnicodeText.finalizationTimeoutMs
         override val available = hidAvailable.asStateFlow()
         override val state = hidState.asStateFlow()
 
         override fun begin(): Boolean {
+            hidAdmissionBlockedByControl = false
             if (!hidEligible() || hidActive || activePrediction != null || activeRadial != null || xasrText.active) return false
+            if (stableGreedyHidEnabled && !nativePresses.canBegin(
+                keyboardNeutral = keyboardInputReport?.value?.all { it == 0.toByte() } == true,
+                previousReportsPending = sendingReports || pendingReports.isNotEmpty() || pendingJoystickJson != null ||
+                    notificationInFlight?.let { it.characteristic === keyboardInputReport || it.characteristic === inputReport } == true ||
+                    controlNotifications.any { it.characteristic === keyboardInputReport || it.characteristic === inputReport },
+            )) {
+                hidAdmissionBlockedByControl = true
+                return false // Reject mic press; never swallow an older key's release.
+            }
             hidActive = true
             hidStreaming = stableGreedyHidEnabled
             hidAcceptedPrefix = ""
@@ -174,16 +188,14 @@ class CodexMicroService : Service(), MicTransport {
     private fun offerStableHidPrefix(text: String, final: Boolean): Boolean {
         if (hidFinalReceived || !text.startsWith(hidAcceptedPrefix) ||
             (final && text.isBlank()) || activePrediction != null || activeRadial != null || xasrText.active) {
-            abortHidText()
-            return false
+            return rejectStableHidPrefix()
         }
         val suffix = text.substring(hidAcceptedPrefix.length)
         if (suffix.isNotEmpty()) {
             val packets = HidUnicodeText.suffixPackets(suffix, hidSubmitted == 0)
             if (packets == null || hidOutstanding + packets.size > 1 + HidUnicodeText.maxChars * HidUnicodeText.reportsPerCharacter) {
                 // Never silently drop a prefix or retry into potentially changed user text.
-                abortHidText()
-                return false
+                return rejectStableHidPrefix()
             }
             hidAcceptedPrefix = text
             if (!sendHidText(packets)) return false
@@ -194,6 +206,13 @@ class CodexMicroService : Service(), MicTransport {
             if (hidOutstanding == 0) finishHidText()
         }
         return true
+    }
+
+    private fun rejectStableHidPrefix(): Boolean {
+        val previouslyQueued = hidSubmitted > 0
+        abortHidText()
+        if (!previouslyQueued) hidState.value = XasrTextLink.State.Blocked
+        return false
     }
 
     private fun sendHidText(packets: List<ByteArray>): Boolean {
@@ -209,7 +228,10 @@ class CodexMicroService : Service(), MicTransport {
             hidState.value = XasrTextLink.State.Blocked
             return false
         }
-        packets.forEach { controlNotifications.addLast(QueuedGattNotification(peer, ch, it, hidText = true)) }
+        packets.forEach {
+            val notification = QueuedGattNotification(peer, ch, it, hidText = true)
+            if (hidStreaming) streamingHidQueue.add(notification) else controlNotifications.addLast(notification)
+        }
         pumpNotifications()
         return hidActive || hidState.value == XasrTextLink.State.Finished
     }
@@ -260,6 +282,7 @@ class CodexMicroService : Service(), MicTransport {
         hidProgress.value = null
         handler.removeCallbacks(hidPacer)
         controlNotifications.removeIf { it.hidText }
+        streamingHidQueue.clear()
         hidAcceptedPrefix = ""
         hidFinalReceived = false
         hidStreaming = false
@@ -724,8 +747,13 @@ class CodexMicroService : Service(), MicTransport {
     }
 
     fun sendKey(key: String, action: Int, agent: Int? = null) {
+        if (Looper.myLooper() != handler.looper) {
+            handler.post { sendKey(key, action, agent) }
+            return
+        }
         if(hidSending)return
         if (!_state.value.readiness.nativeControlReady) return
+        nativePresses.nativeAction(key, agent, action)
         val request = buildJsonObject {
             put("method", "v.oai.hid")
             put("params", buildJsonObject {
@@ -1478,6 +1506,7 @@ class CodexMicroService : Service(), MicTransport {
     }
 
     private fun clearPendingNativeReports(preserveInput: Boolean = false) {
+        nativePresses.reset()
         radialEpoch++
         activeRadial?.let { pulse ->
             inputReport?.value = pulse.report(RadialPulse.Step.Neutral)
@@ -1775,6 +1804,8 @@ class CodexMicroService : Service(), MicTransport {
         activePrediction = null
         predictionReleaseBarrier.reset()
         controlNotifications.clear()
+        streamingHidQueue.clear()
+        nativePresses.reset()
         audioNotifications.clear()
         notificationInFlight = null
     }
@@ -1782,7 +1813,7 @@ class CodexMicroService : Service(), MicTransport {
     // Shared Android GATT server: control messages take precedence over audio.
     private fun pumpNotifications() {
         if (notificationInFlight != null || !predictionReleaseBarrier.canNotify) return
-        if (hidActive) {
+        if (hidActive && !hidStreaming) {
             val remaining = hidNextSendAt - SystemClock.elapsedRealtime()
             if (remaining > 0) {
                 handler.removeCallbacks(hidPacer)
@@ -1791,9 +1822,29 @@ class CodexMicroService : Service(), MicTransport {
             }
         }
         while (true) {
-            val next = controlNotifications.pollFirst() ?: run {
+            // Existing non-keyboard host responses must not sit behind an entire
+            // streaming text backlog. One real GATT notification is still in flight.
+            val selected = if (hidStreaming) {
+                when (val choice = streamingHidQueue.poll(controlNotifications,
+                    SystemClock.elapsedRealtime(), hidNextSendAt)) {
+                    is HidStreamingQueue.Choice.Ready -> choice.value
+                    is HidStreamingQueue.Choice.Wait -> {
+                        handler.removeCallbacks(hidPacer)
+                        handler.postDelayed(hidPacer, choice.delayMs)
+                        return
+                    }
+                    HidStreamingQueue.Choice.Empty -> null
+                }
+            } else controlNotifications.pollFirst()
+            val next = selected ?: run {
                 if (!micSubscribed || sendingReports || pendingReports.isNotEmpty() || pendingJoystickJson != null) return
                 audioNotifications.pollFirst() ?: return
+            }
+            // A keyboard producer bypassing the active streaming lock must
+            // fail closed rather than interleave another chord under Alt.
+            if (hidStreaming && !next.hidText && next.characteristic === keyboardInputReport) {
+                abortHidText()
+                return
             }
             if (next.device.address != connectedDevice?.address) continue
             if(next.hidText && (!hidActive || !hidEligible())){abortHidText();return}

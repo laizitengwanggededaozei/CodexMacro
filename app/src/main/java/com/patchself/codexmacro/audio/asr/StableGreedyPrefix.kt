@@ -13,7 +13,9 @@ internal class StableGreedyPrefix {
         check(text.startsWith(committed)) { "Recognition prefix changed" }
         val limit = text.indexOfFirst { it == '\uFFFD' || it.isSurrogate() || it.isISOControl() }
         if (final) {
-            check(limit < 0 && text.isNotBlank()) { "Unsupported or empty final recognition" }
+            check(limit < 0) { "Unsupported final recognition" }
+            // Let the direct transport report a genuinely empty result as Blocked
+            // after publishing the real final preview; no reports will be sent.
         }
         val safe = if (final) text else text.substring(0, if (limit < 0) text.length else limit).trimEnd { it.isWhitespace() }
         check(safe.startsWith(committed)) { "Recognition prefix changed" }

@@ -142,7 +142,7 @@ class PhoneMic internal constructor(private val context: Context, private val st
         } else if (!local.transport.begin()) {
             local.lease.close()
             s.resourcesFinished()
-            finishMain(s, "asr_pair")
+            finishMain(s, local.transport.beginFailureStatus)
             return false
         }
         status("connecting")
