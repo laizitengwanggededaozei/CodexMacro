@@ -1,67 +1,18 @@
-name: Internal NumLock LED full verification
+name: Internal exact NumLock legacy replay recovery
 on:
   push:
-    branches: [diagnostics/numlock-led-3c0fb719]
+    branches: [diagnostics/numlock-exact-replay]
 permissions:
   contents: read
+  actions: read
 jobs:
-  emulator:
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    outputs:
-      trace_ready: ${{ steps.capture.outputs.trace_ready }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '21'
-      - uses: gradle/actions/setup-gradle@v4
-      - uses: android-actions/setup-android@v4
-        with:
-          packages: platform-tools
-      - name: Build app and instrumentation
-        run: ./gradlew -Pandroid.builder.sdkDownload=true :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleRelease
-      - name: Verify ordinary unsigned package and native runtime
-        shell: bash
-        run: |
-          set -o pipefail
-          ./gradlew -Pandroid.builder.sdkDownload=true :app:dependencies --configuration releaseRuntimeClasspath > apk-runtime-dependencies.txt
-          python3 scripts/verify-android-native-packaging.py app/build/outputs/apk/release/app-release-unsigned.apk app/build/verified-deps/sherpa-onnx-static-link-onnxruntime-2.0.3.aar apk-runtime-dependencies.txt | tee apk-native-verification.txt
-          mkdir -p build/numlock
-          cp app/build/outputs/apk/release/app-release-unsigned.apk build/numlock/INTERNAL-NUMLOCK-LED-unsigned.apk
-          sha256sum build/numlock/INTERNAL-NUMLOCK-LED-unsigned.apk | tee build/numlock/sha256.txt
-      - uses: actions/upload-artifact@v4
-        with:
-          name: INTERNAL-NUMLOCK-LED-unsigned
-          path: build/numlock
-          retention-days: 7
-          if-no-files-found: error
-      - name: Cache pinned X-ASR smoke model archive
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/codexmacro-xasr-smoke/model.tar.bz2
-          key: codexmacro-xasr-smoke-v1-fa5f63d618e5a01526e275a358bb7772e403f84808a4769fba52cffd8160bf74
-      - name: Android 15 UI and microphone capture
-        id: capture
-        run: bash scripts/test-virtual-mic.sh
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: emulator-evidence
-          path: |
-            build/virtual
-            app/build/test-results/testDebugUnitTest/TEST-*.xml
-          retention-days: 7
-          if-no-files-found: error
   replay:
-    needs: emulator
-    # Still diagnose the receiver if an unrelated UI assertion failed after capture.
-    if: ${{ !cancelled() && needs.emulator.outputs.trace_ready == 'true' }}
     runs-on: windows-latest
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: 24faf9bb5fa63c03f23f87f31c0a779ab5d31d55
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 8.0.x
@@ -69,32 +20,32 @@ jobs:
         with:
           name: emulator-evidence
           path: capture
-      - name: Decode Android trace and verify ACKs and loss handling
+          run-id: 51996654965
+          github-token: ${{ github.token }}
+      - name: Decode exact source trace and verify ACKs and loss handling
         shell: pwsh
+        env:
+          EXPECTED_SOURCE: 24faf9bb5fa63c03f23f87f31c0a779ab5d31d55
         run: |
-          $receipt = Get-Content capture/receipt.txt
-          if ($receipt[0] -ne "source=$env:GITHUB_SHA" -or (git rev-parse HEAD) -ne $env:GITHUB_SHA) {
+          $receipts = @(Get-ChildItem capture -Recurse -File -Filter receipt.txt)
+          if ($receipts.Count -ne 1) { throw "Expected exactly one trace receipt" }
+          $receipt = Get-Content $receipts[0].FullName
+          if ($receipt[0] -ne "source=$env:EXPECTED_SOURCE" -or (git rev-parse HEAD) -ne $env:EXPECTED_SOURCE) {
             throw "Source mismatch for captured trace"
           }
           $traceEntry = @($receipt | Where-Object { $_ -cmatch '^[0-9a-f]{64}  build/virtual/mic\.trace$' })
-          $traceHash = (Get-FileHash -Algorithm SHA256 capture/mic.trace).Hash.ToLowerInvariant()
+          $trace = Join-Path $receipts[0].DirectoryName mic.trace
+          $traceHash = (Get-FileHash -Algorithm SHA256 $trace).Hash.ToLowerInvariant()
           if ($traceEntry.Count -ne 1 -or $traceEntry[0].Split(' ')[0] -ne $traceHash) {
             throw "Trace digest mismatch"
           }
-          "Android source $env:GITHUB_SHA; trace SHA-256 $traceHash" > replay.txt
-          dotnet run --project tests/VirtualReceiver -c Release -- capture/mic.trace 2>&1 | Tee-Object -FilePath replay.txt -Append
-          if ($LASTEXITCODE -ne 0) {
-            $message = (Get-Content replay.txt -Tail 12) -join ' '
-            Write-Output "::error title=Receiver replay::$message"
-            exit 1
-          }
-          "### Android 15 → Windows (offline GATT replay) at $env:GITHUB_SHA" >> $env:GITHUB_STEP_SUMMARY
-          Get-Content replay.txt | Where-Object { $_ -match '^PASS ' } | ForEach-Object { "- $_" >> $env:GITHUB_STEP_SUMMARY }
-          "No physical Bluetooth, VB-CABLE, microphone quality or live latency checks." >> $env:GITHUB_STEP_SUMMARY
+          "Android source $env:EXPECTED_SOURCE; trace SHA-256 $traceHash; original run 51996654965" > replay.txt
+          dotnet run --project tests/VirtualReceiver -c Release -- $trace 2>&1 | Tee-Object -FilePath replay.txt -Append
+          if ($LASTEXITCODE -ne 0) { exit 1 }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: windows-replay
+          name: exact-numlock-windows-replay
           path: replay.txt
           retention-days: 7
           if-no-files-found: error
