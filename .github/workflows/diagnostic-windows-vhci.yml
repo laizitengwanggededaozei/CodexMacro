@@ -1,0 +1,70 @@
+name: Diagnostic - Windows in-box BLE and HOGP reference peer
+on:
+  push:
+    branches: [diagnostics/windows-vhci-hogp-39fee]
+permissions:
+  contents: read
+jobs:
+  windows-hogp:
+    if: github.repository == 'laizitengwanggededaozei/CodexMacro' && github.ref == 'refs/heads/diagnostics/windows-vhci-hogp-39fee'
+    runs-on: windows-11-vs2026-arm
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Check isolated supported runner and verified official driver package
+        id: driver
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture -ne 'Arm64') { throw 'BLOCKED: not GitHub-hosted Windows 11 ARM64' }
+          $os = Get-CimInstance Win32_OperatingSystem
+          if ($os.ProductType -ne 1) { throw 'BLOCKED: Windows client required' }
+          New-Item -ItemType Directory -Force evidence | Out-Null
+          $os | Select-Object Caption,Version,BuildNumber | ConvertTo-Json | Set-Content evidence/os.json
+          $zip = Join-Path $env:RUNNER_TEMP winvhci-v1.3.0-arm64.zip
+          Invoke-WebRequest 'https://github.com/dlech/windows-vhci-driver/releases/download/v1.3.0/winvhci-v1.3.0-arm64.zip' -OutFile $zip
+          $digest = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($digest -ne 'c2b42cd173cc6c678ac130245919e5a5d67c5e39fe3575e46ab4929250b5d368') { throw 'Driver ZIP digest mismatch' }
+          $digest | Set-Content evidence/driver-sha256.txt
+          $dir = Join-Path $env:RUNNER_TEMP winvhci-verified
+          Expand-Archive $zip $dir
+          $inf = @(Get-ChildItem $dir -Recurse -Filter winvhci.inf)
+          if ($inf.Count -ne 1) { throw 'Unexpected official package layout' }
+          "package-dir=$($inf[0].DirectoryName)" >> $env:GITHUB_OUTPUT
+      # Installs only on this disposable runner; never alters test-signing,
+      # Secure Boot, memory integrity, or device ACL configuration.
+      - uses: dlech/windows-vhci-driver/actions/install@22000d7504caa7260b237143c23a37f79aa86608
+        with:
+          package-path: ${{ steps.driver.outputs.package-dir }}
+          allow-interactive-users: 'false'
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e
+        with:
+          version: "0.13.17"
+      - name: Check out exact upstream Bleak test harness
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          git init upstream-bleak
+          git -C upstream-bleak fetch --depth=1 https://github.com/hbldh/bleak.git 6f7769660a7284d4749964d209fbc677b5aba911
+          if ($LASTEXITCODE -ne 0) { throw 'Bleak fetch failed' }
+          git -C upstream-bleak checkout --detach FETCH_HEAD
+          if ((git -C upstream-bleak rev-parse HEAD) -ne '6f7769660a7284d4749964d209fbc677b5aba911') { throw 'Wrong upstream revision' }
+          Copy-Item tools/windows-vhci-hogp-reference.py upstream-bleak/tests/integration/test_codexmacro_hogp_reference.py
+      - name: Upstream actual WinRT GATT baseline
+        shell: pwsh
+        working-directory: upstream-bleak
+        run: |
+          uv run --locked --python 3.12 pytest --bleak-vhci -s --reruns=2 --only-rerun=-2147467259 --only-rerun=-2147467260 tests/integration/test_client_characteristics.py::test_read_gatt_char tests/integration/test_client_characteristics.py::test_write_gatt_char_with_response --junitxml=../evidence/baseline.xml
+          if ($LASTEXITCODE -ne 0) { throw 'Actual Windows GATT baseline failed' }
+      - name: Production descriptor reference peer, real Windows HOGP pairing and PnP
+        shell: pwsh
+        working-directory: upstream-bleak
+        run: |
+          uv run --locked --python 3.12 pytest --bleak-vhci -s --reruns=2 --only-rerun=-2147467259 --only-rerun=-2147467260 tests/integration/test_codexmacro_hogp_reference.py --junitxml=../evidence/hogp.xml
+          if ($LASTEXITCODE -ne 0) { throw 'Reference HOGP PnP not proved' }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: windows-inbox-hogp-reference-metadata
+          path: evidence/
+          retention-days: 7
