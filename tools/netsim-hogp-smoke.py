@@ -166,7 +166,7 @@ async def main():
         for ref in (b"\x01\x01",b"\x02\x01",b"\x06\x01"):
             c=refs[ref]
             await c.subscribe(vendor_reply.put_nowait if ref==b"\x06\x01" else lambda data:None)
-            cccd=only([d for d in c.descriptors if d.uuid==UUID(0x2902)],"CCCD")
+            cccd=only([d for d in c.descriptors if d.type==UUID(0x2902)],"CCCD")
             assert await cccd.read_value()==b"\x01\x00",ref.hex()
             print("STAGE real encrypted CCCD committed",ref.hex())
         rpc=b'{"method":"sys.version","id":731}\n'
