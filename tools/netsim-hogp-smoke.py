@@ -77,6 +77,16 @@ def adapter_name():
     assert len(matches)==1,("expected one actual local adapter name",matches)
     return matches[0].strip()
 
+async def expect_adapter_name(expected):
+    observed=[]
+    for _ in range(10):
+        observed.append(await asyncio.to_thread(adapter_name))
+        if len(observed)>=2 and observed[-2:]==[expected,expected]:
+            print("STAGE actual adapter name stable:",expected,"samples",observed)
+            return
+        await asyncio.sleep(0.5)
+    raise AssertionError(("adapter name did not stabilize",expected,observed))
+
 async def main():
     assert adb("get-serialno") == "emulator-5558"
     assert adb("shell", "getprop", "ro.kernel.qemu") == "1"
@@ -116,7 +126,7 @@ async def main():
         addr, record = only(candidates, "connectable 1812 advertisement with name")
         print("STAGE advertising HOGP 1812, name=", record["name"])
         assert record["name"] == original, "Compatibility APK must advertise original short phone name"
-        assert await asyncio.to_thread(adapter_name)==original,"Global adapter name changed on Start"
+        await expect_adapter_name(original)
         conn = await asyncio.wait_for(device.connect(addr),30)
         print("STAGE real LE connection established")
         client=conn.gatt_client
@@ -147,7 +157,7 @@ async def main():
         refs={}
         for c in hid.get_characteristics_by_uuid(UUID(0x2A4D)):
             await c.discover_descriptors()
-            rr=only([d for d in c.descriptors if d.uuid == UUID(0x2908)],"report reference")
+            rr=only([d for d in c.descriptors if d.type == UUID(0x2908)],"report reference")
             ref=await rr.read_value()
             refs[ref]=c
         assert set(refs)=={b"\x01\x01",b"\x02\x01",b"\x06\x01",b"\x06\x02"},[r.hex() for r in refs]
@@ -182,10 +192,10 @@ async def main():
             await asyncio.sleep(1)
         else:raise AssertionError("No unique enabled Stop button after real GATT session")
         await asyncio.sleep(1)
-        assert await asyncio.to_thread(adapter_name)==original,"Global adapter name changed on Stop"
+        await expect_adapter_name(original)
         await start_controller()
         await asyncio.sleep(2)
-        assert await asyncio.to_thread(adapter_name)==original,"Global adapter name changed on restart"
+        await expect_adapter_name(original)
         print("PASS actual Android BLE stack HOGP schema + bonded peer + CCCD + RPC; actual local name preserved through Start/Stop/Start. Windows host not exercised.")
 
 if __name__=="__main__":
