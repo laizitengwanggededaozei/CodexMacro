@@ -55,11 +55,13 @@ async def start_controller():
         await asyncio.sleep(1)
     raise AssertionError("No unique enabled Start button in actual app UI")
 
-async def confirm_pairing():
+async def confirm_pairing(expected_address):
     while True:
         try:
             tree = await asyncio.to_thread(ui)
-            if await asyncio.to_thread(click_label, tree, "Pair", {"com.android.settings", "com.google.android.settings", "com.android.systemui"}):
+            labels=" ".join((n.get("text","")+" "+n.get("content-desc","")) for n in tree.iter("node"))
+            is_expected = "CodexMacro diagnostic host" in labels or expected_address.lower() in labels.lower()
+            if is_expected and await asyncio.to_thread(click_label, tree, "Pair", {"com.android.settings", "com.google.android.settings", "com.android.systemui"}):
                 print("STAGE confirmed actual Android system Pair dialog")
         except (subprocess.SubprocessError, ET.ParseError):
             pass
@@ -131,7 +133,9 @@ async def main():
         report_map=await only(hid.get_characteristics_by_uuid(UUID(0x2A4B)),"Report Map").read_value()
         print("STAGE actual read report map",report_map.hex())
         assert report_map == REPORT_MAP
-        pair_task=asyncio.create_task(confirm_pairing())
+        await asyncio.to_thread(adb,"shell","am","start","-W","-a","android.settings.BLUETOOTH_SETTINGS")
+        print("STAGE opened real Android Bluetooth settings for pairing consent")
+        pair_task=asyncio.create_task(confirm_pairing(str(device.random_address).split("/")[0]))
         try:
             await asyncio.wait_for(conn.pair(),45)
         finally:
@@ -139,6 +143,7 @@ async def main():
             await asyncio.gather(pair_task,return_exceptions=True)
         assert conn.is_encrypted, "BLE pair did not establish encryption"
         print("STAGE pairing completed (encrypted link)")
+        await asyncio.to_thread(adb,"shell","am","start","-W","-n",PKG+"/.MainActivity")
         refs={}
         for c in hid.get_characteristics_by_uuid(UUID(0x2A4D)):
             await c.discover_descriptors()
