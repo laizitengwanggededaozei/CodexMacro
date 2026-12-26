@@ -37,6 +37,8 @@ import com.patchself.codexmacro.protocol.ControllerState
 import com.patchself.codexmacro.ui.CodexMicroApp
 import com.patchself.codexmacro.ui.MicPhase
 import com.patchself.codexmacro.ui.MicPresentation
+import com.patchself.codexmacro.ui.MicTouch
+import com.patchself.codexmacro.ui.MicGesture
 import com.patchself.codexmacro.ui.theme.CodexMacroTheme
 
 class MainActivity : ComponentActivity() {
@@ -48,10 +50,11 @@ class MainActivity : ComponentActivity() {
     private val micStatus = mutableStateOf("idle")
     private val usePhoneMic = mutableStateOf(true)
     private val localMode = mutableStateOf(false)
+    private val micGesture = MicGesture()
     private var micPress = false
     private var hostMicService: CodexMicroService? = null
     private val micTimer = Handler(Looper.getMainLooper())
-    private val hostMicTimeout = Runnable { stopMic() }
+    private val hostMicTimeout = Runnable { micGesture.reset(); stopMic() }
     private val micHeld = mutableStateOf(false)
     private val hapticsEnabled = mutableStateOf(true)
     private val micPermissions = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
@@ -88,6 +91,7 @@ class MainActivity : ComponentActivity() {
         phoneMic = PhoneMic(this) {
             micStatus.value = it
             if (it !in listOf("connecting", "recording", "headset_recording", "draining")) {
+                micGesture.reset()
                 micPress = false
                 if (hostMicService == null) micHeld.value = false
             }
@@ -178,7 +182,15 @@ class MainActivity : ComponentActivity() {
                         startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
                     },
                     onKey = { key, action, agent -> service?.sendKey(key, action, agent) },
-                    onMicToggle = { toggleMic(service) },
+                    onMicToggle = { micGesture.reset(); toggleMic(service) },
+                    onMicTouch = { touch ->
+                        when (touch) {
+                            MicTouch.Down -> micGesture.down(micHeld.value, { toggleMic(service); micHeld.value }, { toggleMic(service) })
+                            MicTouch.ShortUp -> micGesture.up(false, ::stopMic)
+                            MicTouch.LongUp -> micGesture.up(true, ::stopMic)
+                            MicTouch.Cancel -> micGesture.cancel { cancelMic() }
+                        }
+                    },
                     onMicCancel = { cancelMic() },
                     onOpenMicSettings = { openMicSettings() },
                     onOpenHidExperiment = if(hidExperimentEnabled) ({ openHidExperiment(service) }) else null,
@@ -203,6 +215,11 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         bindControllerService()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus) cancelMic()
     }
 
     override fun onPause() {
@@ -272,6 +289,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun cancelMic(removeOwnedText: Boolean = false) {
+        micGesture.reset()
         micTimer.removeCallbacks(hostMicTimeout)
         micPress = false
         micHeld.value = false

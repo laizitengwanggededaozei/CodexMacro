@@ -62,6 +62,7 @@ fun CodexMicroApp(
     liveHapticsAllowed: () -> Boolean = { true },
     onJoystickPulse: (Double) -> Unit = { angle -> onJoystick(angle, 1.0); onJoystick(0.0, 0.0) },
     onMicToggle: (() -> Unit)? = null,
+    onMicTouch: ((MicTouch) -> Unit)? = null,
     onMicCancel: () -> Unit = {},
     onOpenSkydive: () -> Unit = {},
 ) {
@@ -104,6 +105,7 @@ fun CodexMicroApp(
                 onOpenSettings = { cancelPrediction(); onMicCancel(); showSettings = true },
                 onKey = onKey,
                 onMicToggle = onMicToggle,
+                onMicTouch = onMicTouch,
                 onShortcut = onShortcut,
                 onAcceptPrediction = onAcceptPrediction,
                 onOpenDot = onOpenDot,

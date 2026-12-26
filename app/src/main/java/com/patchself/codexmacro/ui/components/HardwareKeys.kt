@@ -35,6 +35,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -50,6 +51,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
@@ -57,6 +59,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.onClick as semanticClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -77,6 +80,7 @@ import com.patchself.codexmacro.protocol.ThreadLight
 import com.patchself.codexmacro.ui.theme.CodexMacroTheme
 import com.patchself.codexmacro.ui.MicPresentation
 import com.patchself.codexmacro.ui.MicPhase
+import com.patchself.codexmacro.ui.MicTouch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -136,6 +140,7 @@ fun CommandKey(
     description: String? = null,
     onClick: (() -> Unit)? = null,
     mic: MicPresentation? = null,
+    micTouch: ((MicTouch) -> Unit)? = null,
     micDetail: String? = null,
     receiverLinked: Boolean = false,
     onKey: (String, Int, Int?) -> Unit,
@@ -166,6 +171,7 @@ fun CommandKey(
         glow = glow,
         modifier = modifier,
         onClick = onClick,
+        micTouch = micTouch,
         onPress = { onKey(id, 1, null) },
         onRelease = { onKey(id, 0, null) },
     )
@@ -283,6 +289,7 @@ private fun HardwareKey(
     glow: Color,
     modifier: Modifier,
     onClick: (() -> Unit)? = null,
+    micTouch: ((MicTouch) -> Unit)? = null,
     onPress: () -> Unit,
     onRelease: () -> Unit,
 ) {
@@ -300,7 +307,45 @@ private fun HardwareKey(
     }
     val content = if (glow.luminance() > 0.65f) Color(0xFF33302B) else Color(0xFF242320)
     val visibleGlow = if (enabled) glow else Color.Transparent
-    val inputModifier = if (onClick == null) {
+    val currentMicTouch by rememberUpdatedState(micTouch)
+    val currentEnabled by rememberUpdatedState(enabled)
+    val inputModifier = if (micTouch != null) {
+        // The threshold classifies release only; capture is requested immediately on down.
+        // Stable pointerInput keys prevent a recording-state recomposition from canceling the gesture.
+        Modifier.pointerInput(description, micTouch != null) {
+            awaitEachGesture {
+                val down = awaitFirstDown()
+                if (!currentEnabled) return@awaitEachGesture
+                down.consume()
+                pressed = true
+                var released = false
+                try {
+                    currentMicTouch?.invoke(MicTouch.Down)
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Main)
+                        if (event.changes.any { it.id != down.id && it.pressed }) break
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        val position = change.position
+                        if (change.isConsumed || position.x < 0 || position.y < 0 ||
+                            position.x >= size.width || position.y >= size.height) break
+                        if (!change.pressed) {
+                            change.consume()
+                            released = true
+                            currentMicTouch?.invoke(if (change.uptimeMillis - down.uptimeMillis >= viewConfiguration.longPressTimeoutMillis)
+                                MicTouch.LongUp else MicTouch.ShortUp)
+                            break
+                        }
+                        // An ancestor may have consumed movement later in the same event.
+                        val finalEvent = awaitPointerEvent(PointerEventPass.Final)
+                        if (finalEvent.changes.any { it.id == down.id && it.isConsumed }) break
+                    }
+                } finally {
+                    pressed = false
+                    if (!released) currentMicTouch?.invoke(MicTouch.Cancel)
+                }
+            }
+        }
+    } else if (onClick == null) {
         Modifier.pointerInput(enabled, description) {
             if (!enabled) return@pointerInput
             awaitEachGesture {
@@ -332,6 +377,7 @@ private fun HardwareKey(
                 role = Role.Button
                 contentDescription = description
                 if (statusDetail != null) stateDescription = statusDetail
+                if (micTouch != null && enabled && onClick != null) semanticClick { onClick.invoke(); true }
                 if (!enabled) disabled()
             }
             .then(inputModifier),

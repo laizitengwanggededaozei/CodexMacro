@@ -24,6 +24,8 @@ import com.patchself.codexmacro.protocol.ControllerState
 import com.patchself.codexmacro.ui.CodexMicroApp
 import com.patchself.codexmacro.ui.MicPresentation
 import com.patchself.codexmacro.ui.MicPhase
+import com.patchself.codexmacro.ui.MicGesture
+import com.patchself.codexmacro.ui.MicTouch
 import com.patchself.codexmacro.ui.theme.CodexMacroTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -221,5 +223,60 @@ class ControllerPresentationTest {
             .fetchSemanticsNode().config[SemanticsProperties.StateDescription]
         assertTrue(audioDetail.contains(context.getString(R.string.phone_mic_receiver_linked)))
         assertTrue(audioDetail.contains(context.getString(R.string.phone_mic_headset_error)))
+    }
+
+    @Test fun micStartsOnDownAndClassifiesOnlyReleaseThroughProductionKey() {
+        val state = ControllerState(phase = ControllerPhase.CONNECTED,
+            readiness = ControllerReadiness(bluetoothLinked = true, nativeControlReady = true,
+                keyboardReady = true, receiverLinked = true))
+        val mic = mutableStateOf(MicPresentation())
+        val events = mutableListOf<String>()
+        val gesture = MicGesture()
+        fun change(action: String, held: Boolean) {
+            events += action
+            mic.value = MicPresentation(phase = if (held) MicPhase.RecordingPhone else MicPhase.Idle, keyHeld = held)
+        }
+        composeRule.setContent {
+            CodexMacroTheme {
+                CodexMicroApp(state = state, settings = ControllerSettings(),
+                    onSettingsChange = {}, onStart = {}, onStop = {}, onOpenBluetoothSettings = {},
+                    onKey = { id, action, _ -> events += "$id:$action" },
+                    onShortcut = { _, _ -> }, onJoystick = { _, _ -> }, onCycleLayer = {},
+                    micPresentation = mic.value,
+                    onMicToggle = { change(if (mic.value.keyHeld) "stop" else "start", !mic.value.keyHeld) },
+                    onMicTouch = { touch ->
+                        when (touch) {
+                            MicTouch.Down -> gesture.down(mic.value.keyHeld,
+                                { change("start", true); true }, { change("stop", false) })
+                            MicTouch.ShortUp -> gesture.up(false) { change("stop", false) }
+                            MicTouch.LongUp -> gesture.up(true) { change("stop", false) }
+                            MicTouch.Cancel -> gesture.cancel { change("abort", false) }
+                        }
+                    },
+                    onMicCancel = { gesture.reset(); if (mic.value.keyHeld) change("abort", false) })
+            }
+        }
+        val key = composeRule.onNodeWithContentDescription("Mic")
+        key.performTouchInput { down(center) }
+        composeRule.runOnIdle { assertEquals(listOf("start"), events) }
+        key.performTouchInput { advanceEventTime(50); up() }
+        composeRule.runOnIdle { assertEquals(listOf("start"), events); assertTrue(mic.value.keyHeld) }
+        key.performTouchInput { down(center) }
+        composeRule.runOnIdle { assertEquals(listOf("start", "stop"), events) }
+        key.performTouchInput { advanceEventTime(1000); up() }
+        composeRule.runOnIdle { assertEquals(listOf("start", "stop"), events); events.clear() }
+
+        key.performTouchInput { down(center) }
+        composeRule.runOnIdle { assertEquals(listOf("start"), events) }
+        key.performTouchInput { advanceEventTime(1000); up() }
+        composeRule.runOnIdle { assertEquals(listOf("start", "stop"), events); events.clear() }
+
+        key.performTouchInput { down(center); cancel() }
+        composeRule.runOnIdle { assertEquals(listOf("start", "abort"), events); events.clear() }
+        key.performTouchInput { down(center); moveTo(Offset(width * 2f, height * 2f), 100); up() }
+        composeRule.runOnIdle { assertEquals(listOf("start", "abort"), events); events.clear() }
+        key.performTouchInput { click() }
+        composeRule.onNodeWithText(InstrumentationRegistry.getInstrumentation().targetContext.getString(R.string.action_settings)).performClick()
+        composeRule.runOnIdle { assertEquals(listOf("start", "abort"), events); assertTrue(!mic.value.keyHeld) }
     }
 }

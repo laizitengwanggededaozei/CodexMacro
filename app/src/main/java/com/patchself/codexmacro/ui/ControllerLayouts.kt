@@ -55,6 +55,7 @@ internal data class ControllerCallbacks(
     val onOpenSettings: () -> Unit,
     val onKey: (String, Int, Int?) -> Unit,
     val onMicToggle: (() -> Unit)?,
+    val onMicTouch: ((MicTouch) -> Unit)?,
     val onShortcut: (CustomKeyBinding, Boolean) -> Unit,
     val onAcceptPrediction: () -> Unit,
     val onOpenDot: () -> Unit,
@@ -154,6 +155,7 @@ private fun ControllerBoard(
             mic = mic,
             onKey = callbacks.onKey,
             onMicToggle = callbacks.onMicToggle,
+            onMicTouch = callbacks.onMicTouch,
             onShortcut = callbacks.onShortcut,
             onJoystick = callbacks.onJoystick,
             cross = cross,
@@ -163,20 +165,16 @@ private fun ControllerBoard(
             prediction = { target ->
                 if (settings.activeLayer == 0) {
                     val blocked = cross?.open == true
-                    // The four auxiliary actions occupy the existing right-side shelf;
+                    // Only Clear and Tab remain in the existing auxiliary shelf;
                     // Tab stays at its original bottom/right position.
                     if (predictionOnSide) {
                         Column(target, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            DotShortcutKey(state, callbacks, Modifier.fillMaxWidth().height(48.dp), blocked)
-                            SkydiveShortcutKey(state, callbacks, Modifier.fillMaxWidth().height(48.dp), blocked || mic.suppressHaptics)
                             ClearComposerKey(state, callbacks, Modifier.fillMaxWidth().height(48.dp), blocked || mic.suppressHaptics)
                             PredictionTab(state, settings.focusComposerBeforeTab, callbacks,
                                 Modifier.fillMaxWidth().height(48.dp), blocked)
                         }
                     } else {
                         Row(target, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            DotShortcutKey(state, callbacks, Modifier.weight(1f).fillMaxHeight(), blocked)
-                            SkydiveShortcutKey(state, callbacks, Modifier.weight(1f).fillMaxHeight(), blocked || mic.suppressHaptics)
                             ClearComposerKey(state, callbacks, Modifier.weight(1f).fillMaxHeight(), blocked || mic.suppressHaptics)
                             PredictionTab(state, settings.focusComposerBeforeTab, callbacks,
                                 Modifier.weight(1f).fillMaxHeight(), blocked)
@@ -210,42 +208,6 @@ private fun PredictionTab(
         if (focusComposer) callbacks.onAcceptPrediction()
         else sendShortcutTap(callbacks, CustomKeyBinding(key = KeyboardKey.Tab, modifiers = 0))
     }
-}
-
-@Composable
-private fun DotShortcutKey(
-    state: ControllerState,
-    callbacks: ControllerCallbacks,
-    modifier: Modifier,
-    blocked: Boolean,
-) {
-    val ready = windowsDotShortcutSupported && !blocked && state.readiness.keyboardReady
-    AuxiliaryKey(
-        label = "dot",
-        description = stringResource(R.string.keyboard_dot_label),
-        context = stringResource(when {
-            !windowsDotShortcutSupported -> R.string.keyboard_dot_host_unverified
-            ready -> R.string.keyboard_dot_context
-            else -> R.string.keyboard_tab_unavailable
-        }),
-        ready = ready,
-        modifier = modifier,
-    ) { callbacks.onOpenDot() }
-}
-
-@Composable
-private fun SkydiveShortcutKey(state: ControllerState, callbacks: ControllerCallbacks, modifier: Modifier, blocked: Boolean) {
-    val ready = !blocked && state.readiness.keyboardReady
-    // Keep the full name at normal text size and a readable short label
-    // rather than shrinking user-selected large text on the compact shelf.
-    val label = if (LocalDensity.current.fontScale > 1.2f) "Sky" else "Skydive"
-    AuxiliaryKey(
-        label = label,
-        description = stringResource(R.string.keyboard_skydive_label),
-        context = stringResource(if (ready) R.string.keyboard_skydive_context else R.string.keyboard_tab_unavailable),
-        ready = ready,
-        modifier = modifier,
-    ) { callbacks.onOpenSkydive() }
 }
 
 @Composable

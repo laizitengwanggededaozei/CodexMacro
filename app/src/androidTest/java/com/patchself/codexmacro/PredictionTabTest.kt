@@ -89,30 +89,22 @@ class PredictionTabTest {
             })
             assertTrue(nativeEvents.isEmpty())
         }
-        // Dot stays visible but must not dispatch until the host shortcut is verified.
-        val dot = composeRule.onNodeWithContentDescription(context.getString(R.string.keyboard_dot_label), substring = false)
-        dot.assertIsDisplayed().assertIsNotEnabled()
-            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription,
-                context.getString(R.string.keyboard_dot_host_unverified)))
-        val clear = composeRule.onNodeWithContentDescription(context.getString(R.string.composer_clear_label))
-        clear.assertIsNotEnabled().performTouchInput { click() } // old receiver, no capability
-        composeRule.runOnIdle { assertEquals(0, clearActions) }
-        dot.performTouchInput { click() }
-        val sky = composeRule.onNodeWithContentDescription(context.getString(R.string.keyboard_skydive_label), substring = false)
-        sky.assertIsDisplayed().assertIsEnabled().performTouchInput { click() }
-        composeRule.runOnIdle {
-            assertEquals(1, skyActions)
-            assertEquals(2, keyboardEvents.size) // no raw modifier shortcut
-            assertEquals(0, dotActions) // no dedicated action or raw HID
-            assertTrue(nativeEvents.isEmpty())
+        // Removed UI entry points must not take space or dispatch actions.
+        val dotLabel = context.getString(R.string.keyboard_dot_label)
+        val skyLabel = context.getString(R.string.keyboard_skydive_label)
+        fun assertAbsent() {
+            composeRule.onAllNodesWithContentDescription(dotLabel, substring = false).assertCountEquals(0)
+            composeRule.onAllNodesWithContentDescription(skyLabel, substring = false).assertCountEquals(0)
         }
+        assertAbsent()
+        val clear = composeRule.onNodeWithContentDescription(context.getString(R.string.composer_clear_label))
+        clear.assertIsNotEnabled().performTouchInput { click() }
+        composeRule.runOnIdle { assertEquals(0, clearActions) }
         for (phase in listOf(MicPhase.Connecting, MicPhase.RecordingPhone, MicPhase.RecordingHeadset, MicPhase.Draining)) {
             composeRule.runOnIdle { mic.value = MicPresentation(phase = phase) }
-            sky.assertIsNotEnabled().performTouchInput { click() }
-            composeRule.runOnIdle { assertEquals(1, skyActions) }
+            assertAbsent()
         }
         composeRule.runOnIdle { mic.value = MicPresentation() }
-        sky.assertIsEnabled()
         composeRule.runOnIdle {
             state.value = state.value.copy(readiness = state.value.readiness.copy(keyboardReady = false))
         }
@@ -120,10 +112,9 @@ class PredictionTabTest {
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription,
                 context.getString(R.string.keyboard_tab_unavailable)))
         tab.performTouchInput { click() }
-        dot.assertIsNotEnabled().performTouchInput { click() }
-        sky.assertIsNotEnabled().performTouchInput { click() }
+        assertAbsent()
         composeRule.runOnIdle {
-            assertEquals(1, skyActions)
+            assertEquals(0, skyActions)
             assertEquals(2, keyboardEvents.size)
             assertEquals(0, dotActions)
             assertTrue(nativeEvents.isEmpty())

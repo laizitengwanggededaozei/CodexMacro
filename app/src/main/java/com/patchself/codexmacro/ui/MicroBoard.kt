@@ -88,6 +88,7 @@ internal fun MicroBoard(
     cross: BorrowedJoystick? = null,
     onJoystickPulse: (Double) -> Unit = {},
     onMicToggle: (() -> Unit)? = null,
+    onMicTouch: ((MicTouch) -> Unit)? = null,
 ) {
     val activeLayer = settings.activeLayer.coerceIn(0, CommandKeycap.layerCount - 1)
     val isCodexLayer = activeLayer == 0
@@ -304,6 +305,7 @@ internal fun MicroBoard(
                                                     )
                                                 },
                                                 onClick = onEditSlot?.let { edit -> { edit(index) } } ?: if (index == 4) onMicToggle else null,
+                                                micTouch = if (index == 4 && onEditSlot == null) onMicTouch else null,
                                                 mic = if (index == 4 && onEditSlot == null) mic else null,
                                                 micDetail = if (index == 4 && onEditSlot == null) mic.detail(state) else null,
                                                 receiverLinked = if (index == 4 && mic.localMode) mic.localReady else state.readiness.receiverLinked,
