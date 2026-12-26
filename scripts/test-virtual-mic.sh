@@ -90,6 +90,7 @@ else
     failed=1
 fi
 run_suite audio.asr.LocalAsrMicTest '2 tests' || failed=1
+run_suite audio.asr.StreamingAdmissionRuntimeTest '1 test' || failed=1
 run_suite DialControlTest '5 tests' || failed=1
 run_suite CodexMacroUiTest '6 tests' || failed=1
 # Preserve the actual offline Activity viewport of the original controller board.

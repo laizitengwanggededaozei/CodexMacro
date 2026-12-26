@@ -76,3 +76,10 @@ timeout 180 adb shell am instrument -w -e xasrSmoke true -e class "$pkg.audio.as
 grep -Fxq 'OK (1 test)' "$out/hold-runtime-test.txt"
 if grep -Eq 'INSTRUMENTATION_FAILED|FAILURES!!!|^INSTRUMENTATION_STATUS_CODE: -|^I+$' "$out/hold-runtime-test.txt"; then exit 1; fi
 adb logcat -d -s HoldRuntime:I '*:S' | grep 'gesture=hold' | tee "$out/hold-runtime-timing.txt"
+
+timeout 240 adb shell am instrument -w -e xasrSmoke true -e class "$pkg.audio.asr.StablePrefixRuntimeTest" \
+    "$pkg.test/androidx.test.runner.AndroidJUnitRunner" | tr -d '\r' | tee "$out/stable-prefix.txt"
+adb logcat -d -s StablePrefixRuntime:I '*:S' | tee "$out/stable-prefix-timing.txt"
+grep -Fxq 'OK (1 test)' "$out/stable-prefix.txt"
+if grep -Eq 'INSTRUMENTATION_FAILED|FAILURES!!!|^INSTRUMENTATION_STATUS_CODE: -|^I+$' "$out/stable-prefix.txt"; then exit 1; fi
+grep -F 'before_release_chars=' "$out/stable-prefix-timing.txt"

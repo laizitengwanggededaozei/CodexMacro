@@ -7,6 +7,9 @@ import kotlinx.coroutines.flow.StateFlow
 internal interface XasrTransport {
     /** Historical receiver transports retain their real receiver epoch; direct HID uses bonded GATT state. */
     val requiresReceiverLink: Boolean get() = true
+    /** Accept a monotonic FULL stable prefix; never arbitrary partial text. */
+    val supportsStablePrefix: Boolean get() = false
+    val beginFailureStatus: String get() = "asr_pair"
     /** A bounded terminal wait; completed transport returns immediately. */
     val finalizationTimeoutMs: Long get() = 10_000L
     val available: StateFlow<Boolean>

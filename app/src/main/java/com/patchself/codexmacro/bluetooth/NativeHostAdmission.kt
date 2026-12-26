@@ -12,6 +12,8 @@ internal class NativeHostAdmission(private val link: NativeControlLink) {
     class Peer(var bits: Int) {
         val decoder = CodexFrameDecoder()
         val prepared = ByteArrayOutputStream()
+        // Encrypted LED output can precede HID subscription; ephemeral per peer only.
+        var keyboardLeds: Int? = null
         fun subscribed(report: NativeControlLink.Report) = bits and report.bit != 0
         fun subscription(report: NativeControlLink.Report, enabled: Boolean) {
             bits = if (enabled) bits or report.bit else bits and report.bit.inv()
@@ -61,7 +63,7 @@ internal class NativeHostAdmission(private val link: NativeControlLink) {
     }
 
     fun revoke(address: String) {
-        peers[address]?.apply { bits = 0; decoder.reset(); prepared.reset() }
+        peers[address]?.apply { bits = 0; keyboardLeds = null; decoder.reset(); prepared.reset() }
     }
 
     fun reset() {

@@ -199,4 +199,11 @@
     <string name="service_pair_name_omitted">Pair your phone in Windows: %1$s (name may be hidden)</string>
     <string name="asr_empty_result">No speech recognized. Hold and speak again.</string>
     <string name="asr_hid_sending_progress">Sending reports %1$d%% · Keep focus</string>
+    <string name="asr_control_busy">Release the other key and try again</string>
+    <string name="asr_hid_stream_blocked">Not typed · Pending text too large or unsupported characters</string>
+    <string name="asr_stream_model_ready_explanation">Hold to speak; release to finish. Recognition is local; stable text starts typing while speaking. Windows requires EnableHexNumpad once (see setup in README), no receiver EXE or virtual audio. Keep the target focused. Unsupported characters or a full pending queue stop input. Cancellation never deletes text already typed. Check the computer text and send it yourself.</string>
+    <string name="asr_numlock_unknown">Keyboard lock state not confirmed. Toggle Num Lock once on the computer, then retry.</string>
+    <string name="asr_numlock_acquiring">Listening · Waiting for keyboard lock confirmation</string>
+    <string name="asr_numlock_restoring">Waiting for original keyboard lock state</string>
+    <string name="asr_numlock_restore_unknown">Keyboard lock restoration not confirmed. Check Num Lock on the computer before retrying.</string>
 </resources>
