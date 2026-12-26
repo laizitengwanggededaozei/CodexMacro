@@ -456,16 +456,30 @@ class ControllerGestureTest {
             context.getString(R.string.agent_description, 6),
             context.getString(R.string.keycap_reject)
         )
+        val faceLabels = listOf(
+            context.getString(R.string.cross_agent_face, 2),
+            context.getString(R.string.cross_agent_face, 4),
+            context.getString(R.string.cross_agent_face, 6),
+            context.getString(R.string.keycap_reject)
+        )
         for ((index, label) in functionLabels.withIndex()) {
             val key = composeRule.onNodeWithContentDescription(directions[index].first)
             assertEquals(label, key.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
-            val caption = composeRule.onNodeWithText(label, useUnmergedTree = true).assertIsDisplayed()
+            val face = faceLabels[index]
+            val caption = composeRule.onNodeWithText(face, useUnmergedTree = true).assertIsDisplayed()
             val layouts = mutableListOf<TextLayoutResult>()
             caption.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { get -> assertTrue(get(layouts)) }
-            val layout = layouts.first { it.layoutInput.text.text == label }
-            assertTrue("Function caption clipped: $label", layout.lineCount in 1..2 &&
-                layout.getLineEnd(layout.lineCount - 1, visibleEnd = true) == label.length &&
-                (0 until layout.lineCount).none { layout.isLineEllipsized(it) })
+            val layout = layouts.first { it.layoutInput.text.text == face }
+            val expectedLines = if (index < 3) 2 else 1
+            assertTrue("Function caption clipped: $face lines=${layout.lineCount} size=${layout.size}",
+                layout.lineCount == expectedLines &&
+                layout.getLineEnd(layout.lineCount - 1, visibleEnd = true) == face.length &&
+                (0 until layout.lineCount).none { layout.isLineEllipsized(it) } &&
+                face.indices.filter { face[it] != '\n' }.all {
+                    val glyph = layout.getBoundingBox(it)
+                    glyph.left >= -1f && glyph.right <= layout.multiParagraph.width + 1f &&
+                        glyph.top >= -1f && glyph.bottom <= layout.size.height + 1f
+                })
         }
         assertEquals(row2[2], bounds("Cancel direction"))
         composeRule.onNodeWithContentDescription("Agent 1").assertIsNotEnabled()

@@ -171,6 +171,12 @@ internal fun CrossKey(
         CrossTarget.Down -> stringResource(R.string.keycap_reject)
         CrossTarget.Center, CrossTarget.Stick -> null
     }
+    val faceLabel = when (target) {
+        CrossTarget.Up -> stringResource(R.string.cross_agent_face, 2)
+        CrossTarget.Left -> stringResource(R.string.cross_agent_face, 4)
+        CrossTarget.Right -> stringResource(R.string.cross_agent_face, 6)
+        else -> functionLabel
+    }
     Box(
         modifier.crossSlot(cross, target)
             .shadow(if (selected) 1.dp else 3.dp, shape)
@@ -184,11 +190,11 @@ internal fun CrossKey(
             },
         contentAlignment = Alignment.Center,
     ) {
-        if (functionLabel == null) {
+        if (faceLabel == null) {
             Text(target.icon, fontSize = 29.sp, fontWeight = FontWeight.Medium, color = Color(0xFF313B34))
         } else {
-            Text(functionLabel, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFF313B34),
-                textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(faceLabel, fontSize = 10.sp, lineHeight = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF313B34),
+                textAlign = TextAlign.Center, softWrap = false, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
     }
 }
