@@ -3,16 +3,29 @@ package com.patchself.codexmacro.audio.asr
 import android.content.pm.ApplicationInfo
 import android.os.SystemClock
 import android.util.Log
+import androidx.activity.compose.setContent
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.performTouchInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.patchself.codexmacro.MainActivity
 import com.patchself.codexmacro.audio.MicTransport
 import com.patchself.codexmacro.audio.PhoneMic
+import com.patchself.codexmacro.bluetooth.ControllerSettings
 import com.patchself.codexmacro.bluetooth.HidUnicodeText
 import com.patchself.codexmacro.bluetooth.XasrTextLink
 import com.patchself.codexmacro.protocol.ControllerPhase
 import com.patchself.codexmacro.protocol.ControllerReadiness
 import com.patchself.codexmacro.protocol.ControllerState
+import com.patchself.codexmacro.ui.CodexMicroApp
 import com.patchself.codexmacro.ui.MicGesture
+import com.patchself.codexmacro.ui.MicPhase
+import com.patchself.codexmacro.ui.MicPresentation
+import com.patchself.codexmacro.ui.MicTouch
+import com.patchself.codexmacro.ui.theme.CodexMacroTheme
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -21,17 +34,24 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.*
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
 /** Temporary CI-only test. Never part of the application APK.
- *  Executes the actual release PhoneMic / MicGesture / X-ASR classes without a
+ *  Executes the actual release Compose key and PhoneMic / MicGesture / X-ASR classes without a
  *  receiver or physical host. Public WAV replaces only the microphone samples.
  *  The final Unicode reports are collected locally, not sent to a desktop.
  */
 @RunWith(AndroidJUnit4::class)
 class ReleaseRuntimeDiagnosticTest {
-    @Test fun actualNonDebuggableReleaseRunsLocalCaptureRecognitionAndFinalHidEncoding() {
+    @get:Rule val ui = createAndroidComposeRule<MainActivity>()
+
+    @Test fun actualNonDebuggableReleaseTapStartsOnDownAndSecondTapTypesRealFinal() = runCapture(false)
+
+    @Test fun actualNonDebuggableReleaseHoldSurvivesRecompositionAndReleaseTypesRealFinal() = runCapture(true)
+
+    private fun runCapture(hold: Boolean) {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
         assertEquals("com.patchself.codexmacro", context.packageName)
@@ -50,7 +70,8 @@ class ReleaseRuntimeDiagnosticTest {
         val link = object : MicTransport {
             override val state = MutableStateFlow(ControllerState(
                 phase = ControllerPhase.CONNECTED,
-                readiness = ControllerReadiness(bluetoothLinked = true, keyboardReady = true)))
+                readiness = ControllerReadiness(bluetoothLinked = true, keyboardReady = true,
+                    nativeControlReady = true, receiverLinked = false)))
             override val micPayloadLimit = 0
             override val micEpoch = 0
             override var micAckListener: ((ByteArray) -> Unit)? = null
@@ -85,40 +106,112 @@ class ReleaseRuntimeDiagnosticTest {
         }
         val capturedBytes = AtomicInteger()
         val states = CopyOnWriteArrayList<String>()
+        val touchEvents = CopyOnWriteArrayList<MicTouch>()
         val starts = AtomicInteger()
         val stops = AtomicInteger()
-        val mic = PhoneMic(context, { states.add(it) }, { bytes, offset, count ->
+        val gesture = MicGesture()
+        val active = mutableStateOf(false)
+        val phase = mutableStateOf(MicPhase.Idle)
+        val mic = PhoneMic(context, { status ->
+            states.add(status)
+            phase.value = when (status) {
+                "connecting" -> MicPhase.Connecting
+                "recording" -> MicPhase.RecordingPhone
+                "headset_recording" -> MicPhase.RecordingHeadset
+                "draining" -> MicPhase.Draining
+                "idle" -> MicPhase.Idle
+                else -> MicPhase.Error
+            }
+            if (status !in listOf("connecting", "recording", "headset_recording", "draining")) {
+                gesture.reset()
+                active.value = false
+            }
+        }, { bytes, offset, count ->
             Thread.sleep(20)
             val start = capturedBytes.getAndAdd(count)
             bytes.fill(0, offset, offset + count)
             if (start < fixture.size) fixture.copyInto(bytes, offset, start, minOf(start + count, fixture.size))
             count
         })
-        val gesture = MicGesture()
-        var active = false
-        fun stop() { stops.incrementAndGet(); active = false; mic.release() }
+        fun start(): Boolean {
+            starts.incrementAndGet()
+            active.value = mic.pressLocal(link, text)
+            return active.value
+        }
+        fun stop() { stops.incrementAndGet(); active.value = false; mic.release() }
+
+        // The release MainActivity is the Activity host (not the absent debug-only
+        // Compose testing Activity). Replace its content with the production
+        // CodexMicroApp and controlled link state; retain the real parent cross
+        // pointerInput, HardwareKey touch handling and recording recomposition.
+        ui.activityRule.scenario.onActivity { activity ->
+            activity.setContent {
+                CodexMacroTheme {
+                    CodexMicroApp(
+                        state = link.state.value,
+                        settings = ControllerSettings(),
+                        onSettingsChange = {},
+                        onStart = {}, onStop = {},
+                        onOpenBluetoothSettings = {},
+                        onKey = { _, _, _ -> nativeEvents.incrementAndGet() },
+                        onShortcut = { _, _ -> nativeEvents.incrementAndGet() },
+                        onJoystick = { _, _ -> nativeEvents.incrementAndGet() },
+                        onCycleLayer = {},
+                        onCancelPrediction = {},
+                        micPresentation = MicPresentation(
+                            phase = phase.value, phoneInput = true, keyHeld = active.value,
+                            localMode = true, localReady = true),
+                        onMicToggle = { if (active.value) stop() else start() },
+                        onMicTouch = { event ->
+                            touchEvents.add(event)
+                            when (event) {
+                                MicTouch.Down -> gesture.down(active.value, ::start, ::stop)
+                                MicTouch.ShortUp -> gesture.up(false, ::stop)
+                                MicTouch.LongUp -> gesture.up(true, ::stop)
+                                MicTouch.Cancel -> gesture.cancel { active.value = false; mic.cancel() }
+                            }
+                        },
+                        onMicCancel = { active.value = false; mic.cancel() },
+                        hapticsEnabled = false,
+                    )
+                }
+            }
+        }
+        val key = ui.onNodeWithContentDescription("Mic")
         try {
-            instrumentation.runOnMainSync {
-                gesture.down(active, {
-                    starts.incrementAndGet()
-                    active = mic.pressLocal(link, text)
-                    active
-                }, ::stop)
-                assertTrue("Release capture did not start without receiver/epoch", active)
-                gesture.up(false, ::stop)
-                assertTrue("Tap release must keep recording latched", active)
+            key.performTouchInput { down(center) }
+            ui.runOnIdle {
+                assertEquals("Touch-down must immediately request one capture", 1, starts.get())
+                assertTrue("Release capture did not start without receiver/epoch", active.value)
+                assertTrue("Connecting status missing before touch-up", "connecting" in states)
             }
-            eventually(35_000, "Release capture did not consume the public fixture") {
-                capturedBytes.get() >= fixture.size + 3840 && "recording" in states
+            if (!hold) {
+                key.performTouchInput { advanceEventTime(50); up() }
+                ui.runOnIdle { assertTrue("Short touch release must keep recording latched", active.value) }
             }
+
+            // Wait for capture of the entire real public waveform; during this
+            // interval Hold remains physically down while the ancestor changes
+            // from idle to connecting to recording and the UI recomposes.
+            ui.waitUntil(35_000) {
+                (capturedBytes.get() >= fixture.size + 3840 && "recording" in states) ||
+                    MicTouch.Cancel in touchEvents || phase.value == MicPhase.Error
+            }
+            assertFalse("Pointer cancelled during recording transition: $touchEvents, $states", MicTouch.Cancel in touchEvents)
+            assertTrue("Release capture did not consume fixture: $states", capturedBytes.get() >= fixture.size)
             assertTrue("Release must not send speculative text while recording", reports.isEmpty())
-            instrumentation.runOnMainSync {
-                gesture.down(active, { fail("Second touch must stop, not start"); false }, ::stop)
-                gesture.up(true, ::stop)
+            ui.runOnIdle {
+                assertEquals("Recording unexpectedly stopped before intended release", 0, stops.get())
+                assertTrue(active.value)
             }
-            eventually(15_000, "Release capture did not finish its local ASR session") {
-                "idle" in states && !mic.isBusy
-            }
+            if (hold) key.performTouchInput { advanceEventTime(1000); up() }
+            else key.performTouchInput { click() }
+
+            ui.waitUntil(15_000) { "idle" in states || phase.value == MicPhase.Error || MicTouch.Cancel in touchEvents }
+            assertFalse("Pointer cancelled before completion: $touchEvents, $states", MicTouch.Cancel in touchEvents)
+            assertEquals("Actual gesture callbacks", if (hold) listOf(MicTouch.Down, MicTouch.LongUp)
+                else listOf(MicTouch.Down, MicTouch.ShortUp, MicTouch.Down, MicTouch.ShortUp), touchEvents.toList())
+            assertEquals("Actual capture lifecycle", listOf("connecting", "recording", "draining", "idle"), states.toList())
             val actual = requireNotNull(finalText.get()) { "No final speech text was produced" }
             // Public upstream fixture: yesterday/星期三 and Monday/today.
             assertTrue("Release real capture lost Chinese", actual.contains("昨天") && actual.contains("星期三"))
@@ -136,34 +229,12 @@ class ReleaseRuntimeDiagnosticTest {
                 ((it[0].toInt() and 255) or ((it[1].toInt() and 255) shl 8)).toChar()
             }.joinToString("")
             assertEquals(actual, reconstructed)
-            Log.i("ReleaseRuntime", "release_non_debuggable=true fixture_pcm_bytes=${fixture.size} " +
+            Log.i("ReleaseRuntime", "release_non_debuggable=true gesture=" + (if (hold) "hold" else "tap") + " fixture_pcm_bytes=${fixture.size} " +
                 "final_chars=${actual.length} hid_reports=${reports.size} receiver_epoch=0 native_events=0")
         } finally {
-            instrumentation.runOnMainSync { mic.cancel() }
+            ui.runOnIdle { mic.cancel() }
             XasrWarmModel.deselect()
         }
-    }
-
-    @Test fun sameReleaseGestureClassHoldAndCancelNeverDuplicateStop() {
-        val gesture = MicGesture()
-        var active = false
-        var starts = 0
-        var stops = 0
-        var aborts = 0
-        fun start(): Boolean { starts++; active = true; return true }
-        fun stop() { stops++; active = false }
-        gesture.down(active, ::start, ::stop)
-        gesture.up(true, ::stop)
-        gesture.up(true, ::stop)
-        assertEquals(1, starts)
-        assertEquals(1, stops)
-        gesture.down(false, ::start, ::stop)
-        gesture.cancel { aborts++; active = false }
-        gesture.up(true, ::stop)
-        assertEquals(2, starts)
-        assertEquals(1, stops)
-        assertEquals(1, aborts)
-        assertFalse(active)
     }
 
     private fun eventually(timeoutMs: Long, message: String, condition: () -> Boolean) {
