@@ -6,6 +6,7 @@ import androidx.activity.compose.setContent
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.performTouchInput
@@ -205,8 +206,7 @@ class StablePrefixRuntimeTest {
             assertFalse("Pointer cancelled during recording transition: $touchEvents, $states", MicTouch.Cancel in touchEvents)
             assertTrue("Release capture did not consume fixture: $states", capturedBytes.get() >= fixture.size)
             assertTrue("No verified stable prefix before release", reports.isNotEmpty())
-            val beforeRelease = acceptedPrefix.get()
-            val beforeReports = reports.size
+            val (beforeRelease,beforeReports) = ui.runOnIdle { acceptedPrefix.get() to reports.size }
             assertTrue("Continuous speech did not commit meaningful text while held", beforeRelease.length > 30)
             ui.runOnIdle {
                 assertEquals("Recording unexpectedly stopped before intended release", 0, stops.get())
@@ -215,7 +215,11 @@ class StablePrefixRuntimeTest {
             assertTrue("No actual streaming preview while physically held", partialPreviews.get() > 0)
             val shown = ui.runOnIdle { preview.value }
             assertTrue(shown.isNotBlank())
-            ui.onNodeWithText(shown, useUnmergedTree = true).assertIsDisplayed()
+            // The production preview is a bounded viewport; do not require its changing
+            // full 100+ character transcript to be a single visible text node.
+            // The actual full callback and final decoded HID text remain exact below.
+            ui.onNodeWithTag("speech-preview", useUnmergedTree = true).assertIsDisplayed()
+            assertTrue(shown.startsWith(beforeRelease) || beforeRelease.startsWith(shown))
             key.performTouchInput { advanceEventTime(1000); up() }
 
             ui.waitUntil(15_000) { "idle" in states || phase.value == MicPhase.Error || MicTouch.Cancel in touchEvents }
@@ -240,7 +244,7 @@ class StablePrefixRuntimeTest {
             val reconstructed = decodeWindowsHexReports(reports)
             assertEquals(actual, reconstructed)
             assertEquals(actual, finalPreview.get())
-            ui.onNodeWithText(actual, useUnmergedTree = true).assertIsDisplayed()
+            ui.onNodeWithTag("speech-preview", useUnmergedTree = true).assertIsDisplayed()
             Log.i("StablePrefixRuntime", "before_release_chars=${beforeRelease.length} tail_chars=${actual.length - beforeRelease.length} partial_offers=${partialOffers.get()} gesture=hold preview_partials=${partialPreviews.get()} fixture_pcm_bytes=${fixture.size} " +
                 "final_chars=${actual.length} hid_reports=${reports.size} receiver_epoch=0 native_events=0")
         } finally {
