@@ -125,4 +125,17 @@ class NativeHostAdmissionTest {
         assertFalse(peers.disconnected("headset"))
         assertTrue(peers.hidSubscription("pc", Report.Vendor, true, true))
     }
+
+    @Test fun ledStateCacheIsOnlyCurrentObservedPeerAndNeverAdmission() {
+        val link=NativeControlLink()
+        val peers=NativeHostAdmission(link)
+        assertFalse(peers.connected("pc",true,0))
+        requireNotNull(peers.candidate("pc")).keyboardLeds=1
+        assertFalse(link.hasHost)
+        assertTrue(peers.hidSubscription("pc",Report.Keyboard,true,true))
+        assertEquals(1,peers.candidate("pc")?.keyboardLeds)
+        peers.disconnected("pc")
+        assertFalse(peers.connected("pc",true,0))
+        assertNull(peers.candidate("pc")?.keyboardLeds)
+    }
 }

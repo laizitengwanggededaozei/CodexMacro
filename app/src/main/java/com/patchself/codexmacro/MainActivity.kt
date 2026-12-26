@@ -5,6 +5,7 @@ import android.app.AlertDialog
 import com.patchself.codexmacro.audio.PhoneMic
 import com.patchself.codexmacro.audio.asr.XasrWarmModel
 import com.patchself.codexmacro.bluetooth.XasrTextLink
+import com.patchself.codexmacro.bluetooth.HidNumLockGate
 import android.app.Activity
 import android.bluetooth.BluetoothAdapter
 import android.content.ComponentName
@@ -145,7 +146,14 @@ class MainActivity : ComponentActivity() {
                     val progress by service.hidTextProgress.collectAsState()
                     progress
                 } else null
-                val localDetail = localMicDetail(warm, localPeer, textState, textProgress)
+                val lockStatus = if (service != null) {
+                    val lock by service.hidLockStatus.collectAsState()
+                    lock
+                } else HidNumLockGate.Status.Unknown
+                LaunchedEffect(lockStatus) {
+                    if (micStatus.value == "asr_numlock_unknown" && lockStatus in setOf(HidNumLockGate.Status.On, HidNumLockGate.Status.Off)) micStatus.value = "idle"
+                }
+                val localDetail = localMicDetail(warm, localPeer, textState, textProgress, lockStatus)
                 val presentation = MicPresentation(
                     phase = when (micStatus.value) {
                         "connecting" -> MicPhase.Connecting
@@ -154,7 +162,7 @@ class MainActivity : ComponentActivity() {
                         "draining" -> MicPhase.Draining
                         "pair", "asr_pair" -> MicPhase.Pair
                         "permission" -> MicPhase.Permission
-                        "error", "asr_unconfirmed", "asr_blocked" -> MicPhase.Error
+                        "error", "asr_unconfirmed", "asr_blocked", "asr_numlock_unknown" -> MicPhase.Error
                         "headset_error" -> MicPhase.HeadsetError
                         else -> MicPhase.Idle
                     },
@@ -307,7 +315,12 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun localMicDetail(warm: XasrWarmModel.Snapshot, peer: Boolean,
-        text: XasrTextLink.State, progress: Int? = null): String = when {
+        text: XasrTextLink.State, progress: Int? = null,
+        lock: HidNumLockGate.Status = boundService.value?.hidLockStatus?.value ?: HidNumLockGate.Status.Unknown): String = when {
+        lock == HidNumLockGate.Status.RestoreUnconfirmed -> getString(R.string.asr_numlock_restore_unknown)
+        micStatus.value == "asr_numlock_unknown" -> getString(R.string.asr_numlock_unknown)
+        lock == HidNumLockGate.Status.Acquiring -> getString(R.string.asr_numlock_acquiring)
+        lock == HidNumLockGate.Status.Restoring -> getString(R.string.asr_numlock_restoring)
         micStatus.value == "permission" -> getString(R.string.status_mic_permission)
         micStatus.value == "headset_error" -> getString(R.string.phone_mic_headset_error)
         micStatus.value == "asr_control_busy" -> getString(R.string.asr_control_busy)
@@ -328,6 +341,7 @@ class MainActivity : ComponentActivity() {
         text == XasrTextLink.State.Blocked -> getString(if (boundService.value?.stableGreedyHidEnabled == true) R.string.asr_hid_stream_blocked else R.string.asr_hid_blocked)
         text == XasrTextLink.State.Unconfirmed -> getString(R.string.asr_hid_unconfirmed)
         !peer -> getString(R.string.asr_hid_waiting)
+        lock == HidNumLockGate.Status.Unknown -> getString(R.string.asr_numlock_unknown)
         text == XasrTextLink.State.Finished -> getString(R.string.asr_hid_finished)
         else -> getString(R.string.asr_ready)
     }
