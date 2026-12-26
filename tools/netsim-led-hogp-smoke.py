@@ -144,15 +144,13 @@ async def main():
         report_map=await only(hid.get_characteristics_by_uuid(UUID(0x2A4B)),"Report Map").read_value()
         print("STAGE actual read report map",report_map.hex())
         assert report_map == REPORT_MAP
-        refs={}
-        for c in hid.get_characteristics_by_uuid(UUID(0x2A4D)):
-            await c.discover_descriptors()
-            rr=only([d for d in c.descriptors if d.type == UUID(0x2908)],"report reference")
-            ref=await rr.read_value()
-            refs[ref]=c
-        assert set(refs)=={b"\x01\x01",b"\x01\x02",b"\x02\x01",b"\x06\x01",b"\x06\x02"},[r.hex() for r in refs]
-        print("STAGE report references", [r.hex() for r in refs])
-        led=refs[b"\x01\x02"]
+        # All report-reference descriptors are encrypted on this product,
+        # so before pairing identify only the exact pinned schema's appended
+        # fifth report; re-check its real Report Reference after encryption.
+        reports=hid.get_characteristics_by_uuid(UUID(0x2A4D))
+        assert len(reports)==5 and [c.handle for c in reports]==sorted(c.handle for c in reports)
+        led=reports[-1]
+        await led.discover_descriptors()
         assert all(d.type!=UUID(0x2902) for d in led.descriptors), "Keyboard output has unexpected CCCD"
         assert int(led.properties)&0x0e==0x0e, "LED characteristic lacks read/write/write-no-response"
         assert not conn.is_encrypted
@@ -187,6 +185,16 @@ async def main():
                 await asyncio.gather(pairing,return_exceptions=True)
         assert conn.is_encrypted, "BLE pair did not establish encryption"
         print("STAGE pairing completed (encrypted link)")
+        refs={}
+        for c in hid.get_characteristics_by_uuid(UUID(0x2A4D)):
+            await c.discover_descriptors()
+            rr=only([d for d in c.descriptors if d.type == UUID(0x2908)],"report reference")
+            ref=await rr.read_value()
+            refs[ref]=c
+        assert set(refs)=={b"\x01\x01",b"\x01\x02",b"\x02\x01",b"\x06\x01",b"\x06\x02"},[r.hex() for r in refs]
+        print("STAGE report references", [r.hex() for r in refs])
+        assert refs[b"\x01\x02"].handle==led.handle, "Pinned fifth output handle did not match actual 0102 reference"
+
         await asyncio.to_thread(adb,"shell","am","start","-W","-n",PKG+"/.MainActivity")
         await led.write_value(b"\x01",with_response=True)
         assert await led.read_value()==b"\x00","Preadmission LED read must be placeholder"
