@@ -1,6 +1,7 @@
 package com.patchself.codexmacro
 
 import android.graphics.Bitmap
+import android.os.ParcelFileDescriptor
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import androidx.activity.ComponentActivity
@@ -375,6 +376,16 @@ class ControllerGestureTest {
         // Real OS key injection requires this Activity's focused window. Observe
         // actual dispatch without bypassing or calling the production callback directly.
         fun escapeThroughFocusedWindow(label: String) {
+            fun shell(command: String): String = ParcelFileDescriptor.AutoCloseInputStream(
+                instrumentation.uiAutomation.executeShellCommand(command)).bufferedReader().use { it.readText() }
+            // On disposable hosted emulators the Google launcher occasionally
+            // displays its own ANR dialog above the test Activity. Remove only
+            // that specific external obstruction; never suppress a controller ANR.
+            val focusBefore = shell("dumpsys window").lineSequence().firstOrNull { it.contains("mCurrentFocus=") }.orEmpty()
+            if (focusBefore.contains("Application Not Responding: com.google.android.apps.nexuslauncher")) {
+                shell("am force-stop com.google.android.apps.nexuslauncher")
+                android.util.Log.i("ControllerGestureTest", "Removed external launcher ANR: $focusBefore")
+            }
             var focused = false
             var callbackPresent = false
             var original: Window.Callback? = null
@@ -456,6 +467,7 @@ class ControllerGestureTest {
             context.getString(R.string.agent_description, 6),
             context.getString(R.string.keycap_reject)
         )
+        snapshot("controller-$viewport-cross.png") // Retain actual captions even if the following measurement fails.
         val faceLabels = listOf(
             context.getString(R.string.cross_agent_face, 2),
             context.getString(R.string.cross_agent_face, 4),

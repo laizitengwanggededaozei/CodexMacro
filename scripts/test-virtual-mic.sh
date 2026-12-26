@@ -105,6 +105,13 @@ run_controller_viewport() {
     local viewport=$1
     adb shell input keyevent KEYCODE_WAKEUP
     adb shell wm dismiss-keyguard
+    # Only remove the known third-party launcher ANR; the app under test must remain subject to normal ANR failure.
+    local current_focus
+    current_focus=$(adb shell dumpsys window | grep -F "mCurrentFocus=" || true)
+    if [[ "$current_focus" == *"Application Not Responding: com.google.android.apps.nexuslauncher"* ]]; then
+        echo "::notice::Removing external launcher ANR overlay from disposable test device"
+        adb shell am force-stop com.google.android.apps.nexuslauncher
+    fi
     run_suite ControllerGestureTest '2 tests' "$viewport" || {
         failed=1
         adb shell dumpsys window > "$out/window-$viewport.txt" || true
