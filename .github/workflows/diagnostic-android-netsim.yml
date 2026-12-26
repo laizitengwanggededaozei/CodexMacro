@@ -55,6 +55,9 @@ jobs:
           test "$RUNNER_ENVIRONMENT" = github-hosted
           test -c /dev/kvm
           sudo chmod a+rw /dev/kvm
+          # Existing virtual-mic CI installs PulseAudio; this diagnostic only needs its runtime library.
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libpulse0
           image='system-images;android-35;google_apis;x86_64'
           yes | sdkmanager --licenses >/dev/null || true
           sdkmanager --install emulator "$image"
