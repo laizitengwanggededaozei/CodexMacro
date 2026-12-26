@@ -259,8 +259,8 @@ class MainActivity : ComponentActivity() {
         val selected = service.hidTextTransport
         if (!selected.available.value) { micStatus.value = "asr_pair"; return }
         if (!requestMicPermissions()) { micStatus.value = "permission"; return }
-        micPreview.reset()
         if (phoneMic.pressLocal(service, selected)) {
+            micPreview.reset() // Only an admitted new capture replaces the previous preview.
             micPress = true
             micHeld.value = true
         }

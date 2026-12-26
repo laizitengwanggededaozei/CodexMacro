@@ -59,5 +59,4 @@ adb install -g app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 pkg=com.patchself.codexmacro
 timeout 120 adb shell am instrument -w -e class "$pkg.audio.asr.StreamingAdmissionRuntimeTest" "$pkg.test/androidx.test.runner.AndroidJUnitRunner" | tr -d '\r' | tee "$out/admission.txt"
 grep -Fxq 'OK (1 test)' "$out/admission.txt"
-if grep -Eq 'INSTRUMENTATION_FAILED|FAILURES!!!|^INSTRUMENTATION_STATUS_CODE: -|^I+
- "$out/admission.txt"; then exit 1; fi
+if grep -Eq 'INSTRUMENTATION_FAILED|FAILURES!!!|^INSTRUMENTATION_STATUS_CODE: -|^I+$' "$out/admission.txt"; then exit 1; fi

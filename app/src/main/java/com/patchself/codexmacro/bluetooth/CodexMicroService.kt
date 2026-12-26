@@ -177,6 +177,7 @@ class CodexMicroService : Service(), MicTransport {
             return sendHidText(packets)
         }
         override fun cancel() {
+            if (!hidActive) return // Never relabel an already terminal delivery as cancelled.
             abortHidText()
             // A potentially transmitted prefix cannot be retracted safely.
             if (hidState.value != XasrTextLink.State.Unconfirmed) hidState.value = XasrTextLink.State.Cancelled
