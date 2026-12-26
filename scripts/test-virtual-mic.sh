@@ -47,6 +47,10 @@ trap cleanup EXIT
 timeout 300 adb wait-for-device
 timeout 300 bash -c 'until [[ "$(adb shell getprop sys.boot_completed | tr -d "\r")" == 1 ]]; do sleep 2; done'
 adb shell input keyevent 82
+# Keep this disposable emulator awake and unlocked throughout real window-key injection.
+adb shell svc power stayon true
+adb shell input keyevent KEYCODE_WAKEUP
+adb shell wm dismiss-keyguard
 for scale in window_animation_scale transition_animation_scale animator_duration_scale; do
     adb shell settings put global "$scale" 0
 done
@@ -99,7 +103,13 @@ run_suite ControllerPresentationTest '3 tests' || failed=1
 # The same app/test APK is exercised in the real tall, landscape, compact and larger-font viewports.
 run_controller_viewport() {
     local viewport=$1
-    run_suite ControllerGestureTest '2 tests' "$viewport" || failed=1
+    adb shell input keyevent KEYCODE_WAKEUP
+    adb shell wm dismiss-keyguard
+    run_suite ControllerGestureTest '2 tests' "$viewport" || {
+        failed=1
+        adb shell dumpsys window > "$out/window-$viewport.txt" || true
+        adb shell dumpsys power > "$out/power-$viewport.txt" || true
+    }
     for file in "controller-$viewport.txt" "controller-$viewport-native.png" "controller-$viewport-custom.png" "controller-$viewport-cross.png"; do
         if adb shell run-as "$pkg" test -s "files/$file"; then
             adb exec-out run-as "$pkg" cat "files/$file" > "$out/$file"
