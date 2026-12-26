@@ -1,12 +1,19 @@
 package com.patchself.codexmacro.bluetooth
 
-/** Direct UCS-2 keyboard report, verified on the paired Windows host. No Enter
- * and no host clipboard/IME or arbitrary replacement. Validate the complete input
- * before making any report so an unsupported or oversized result is never truncated. */
+import com.patchself.codexmacro.protocol.CodexProtocol
+
+/** Windows HexNumpad uses the ordinary keyboard report after the host enables
+ * EnableHexNumpad. Retain the old Page 10 descriptor for pairing compatibility,
+ * but never deliver speech on that collection. See QMK's Unicode feature. */
 internal object HidUnicodeText {
-    const val id = 2
+    const val id = 2 // Historical descriptor only, not used for speech.
     const val maxChars = 512
-    const val finalizationTimeoutMs = 90_000L
+    const val reportsPerCharacter = 12
+    const val reportGapMs = 10L
+    const val characterGapMs = 30L
+    const val finalizationTimeoutMs = 240_000L
+    private const val leftAlt = 0x04
+    private const val keypadPlus = 0x57
     private val extra = "05010906a1018502051019002affff150026ffff751095018140c0".chunked(2)
         .map { it.toInt(16).toByte() }.toByteArray()
 
@@ -14,11 +21,27 @@ internal object HidUnicodeText {
 
     fun packets(text: String): List<ByteArray>? {
         if (text.isBlank() || text.length > maxChars || text.any { it.isSurrogate() || it.isISOControl() }) return null
-        return buildList(text.length * 2) {
+        return buildList(1 + text.length * reportsPerCharacter) {
+            add(ByteArray(CodexProtocol.keyboardReportSize)) // clean initial report
             for (c in text) {
-                add(byteArrayOf(c.code.toByte(), (c.code ushr 8).toByte()))
-                add(ByteArray(2))
+                add(CodexProtocol.keyboardReport(leftAlt, 0))
+                add(CodexProtocol.keyboardReport(leftAlt, keypadPlus))
+                add(CodexProtocol.keyboardReport(leftAlt, 0))
+                for (shift in 12 downTo 0 step 4) {
+                    val digit = (c.code shr shift) and 15
+                    val usage = when (digit) {
+                        0 -> 0x62
+                        in 1..9 -> 0x59 + digit - 1
+                        else -> 0x04 + digit - 10
+                    }
+                    add(CodexProtocol.keyboardReport(leftAlt, usage))
+                    add(CodexProtocol.keyboardReport(leftAlt, 0))
+                }
+                add(ByteArray(CodexProtocol.keyboardReportSize)) // every character releases Alt
             }
         }
     }
+
+    fun delayAfter(report: ByteArray): Long =
+        if (report.all { it == 0.toByte() }) characterGapMs else reportGapMs
 }

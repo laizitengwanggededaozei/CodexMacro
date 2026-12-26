@@ -15,20 +15,20 @@ Turn an Android phone into a wireless companion for the **Codex Micro** integrat
 - **Quick actions:** approve, decline, fork and explicitly send, with the familiar four-column controller, dial, joystick and custom layers.
 - **Accept prediction:** use the independent Tab key, optionally focusing the Codex composer with Alt+L first. No automatic submission.
 - **Clear focused input:** explicitly sends Ctrl+A and Backspace to the current Windows focus. Check the focus before tapping; it is not restricted to Codex.
-- **Local voice input:** X-ASR recognizes Chinese and English on the phone. When the utterance ends, the final recognized text is typed over Bluetooth HID into the current focused input, without sending the message.
-- **One Bluetooth pairing:** no PC receiver, virtual sound card, additional Codex Macro account or remote service for local voice input.
+- **Local voice input:** X-ASR recognizes Chinese and English on the phone. The phone previews recognition while held. On release, the final recognized text is typed with Windows HexNumpad over Bluetooth keyboard HID into the current focused input, without sending the message.
+- **One-time Windows setup and pairing:** enable the built-in HexNumpad input; no PC receiver, virtual sound card, additional Codex Macro account or remote service for local voice input.
 
 ## Try it
 
 1. Download the Android APK from the [beta releases](https://github.com/laizitengwanggededaozei/CodexMacro/releases); install it on your phone.
 2. Grant Bluetooth and microphone permissions. Start Codex Macro, then pair in Windows Bluetooth settings. Open ChatGPT Desktop with Codex Micro support. Check the controller and keyboard/voice readiness indicators.
 3. On first use, download the approximately 134 MB X-ASR model when prompted and after agreeing to the download; allow around 400 MB of free storage. The model is not bundled in the APK; after installation, recognition runs on the phone without internet access.
-4. Focus an editable input on Windows. Record with the microphone control; finish the utterance to type its final text. Check the result before using the separate Send action.
+4. On Windows, enable the built-in Unicode HexNumpad setting once: run `reg add "HKCU\Control Panel\Input Method" -v EnableHexNumpad -t REG_SZ -d 1` for the signed-in user. Restart Windows if the setting is not active (QMK recommends restarting). Enable Num Lock if required. See [QMK Unicode setup](https://docs.qmk.fm/features/unicode). Focus an editable input, hold the microphone control and release to type the final text. Keep focus until complete and check the result before using Send.
 
 ## What to know
 
-- Only final text is transferred, not live incremental corrections or audio. Unicode HID accepts up to 512 non-control BMP characters per utterance. An utterance containing unsupported characters (including many emoji) or exceeding the limit is rejected as a whole, not truncated. Reports have a bounded 90-second delivery window. A disconnect can leave a typed prefix; no automatic resend, deletion or Enter occurs. Transport completion does not confirm the visible text. Keep the intended input focused.
-- The no-receiver path was tested on Redmi K70 Ultra and Windows during development. Other phones, Bluetooth adapters, Windows configurations and macOS are not verified. Native Codex Micro compatibility depends on the desktop app, and Windows may cache HID descriptors: if the controller or Unicode keyboard is not recognized after an update, forget and re-pair it manually.
+- Only final text is transferred, not live incremental corrections or audio. Windows HexNumpad accepts up to 512 non-control BMP characters per utterance. An utterance containing unsupported characters (including many emoji) or exceeding the limit is rejected as a whole, not truncated. Keyboard reports are paced and have a bounded four-minute delivery window; long text may take appreciable time. A disconnect can leave a typed prefix; no automatic resend, deletion or Enter occurs. Transport completion does not confirm the visible text. Keep the intended input focused.
+- Native keyboard transport and Windows HexNumpad require separate physical-device acceptance. Other phones, Bluetooth adapters, Windows configurations and macOS are not verified. HexNumpad compatibility varies across Windows applications. Native Codex Micro compatibility depends on the desktop app, and Windows may cache HID descriptors: if the controller or keyboard is not recognized after an update, forget and re-pair it manually.
 - The original application is persistently signed. Beta.3 and later compatible signed versions can update in place; beta.1 and beta.2 require a one-time uninstall/reinstall and can lose local settings. The separate experiment app, if installed, is not the production package.
 - This Android-only path does not expose a Windows microphone endpoint. Prior receiver and VB-CABLE builds remain historical compatibility releases, not installation requirements for the new local mode.
 

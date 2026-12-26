@@ -109,12 +109,17 @@ class CodexMicroService : Service(), MicTransport {
     private val hidState = MutableStateFlow(XasrTextLink.State.Idle)
     private var hidOutstanding = 0
     private var hidSubmitted = 0
+    private var hidNextSendAt = 0L
+    private val hidPacer = Runnable { pumpNotifications() }
     private var hidActive = false
+    private val hidSending get() = hidActive && hidState.value == XasrTextLink.State.Finishing
+    private val hidProgress = MutableStateFlow<Int?>(null)
+    val hidTextProgress = hidProgress.asStateFlow()
     private fun hidEligible() = controllerStarted &&
         connectedDevice?.bondState == BluetoothDevice.BOND_BONDED && predictionReleaseBarrier.canNotify &&
-        nativeLink.enabled(NativeControlLink.Report.Unicode)
+        keyboardNotificationsEnabled
 
-    /** Phone recognition sends only its final text as native BLE HID reports. */
+    /** Phone recognition sends only final text via configured Windows HexNumpad keyboard reports. */
     internal val hidTextTransport = object : com.patchself.codexmacro.audio.asr.XasrTransport {
         override val requiresReceiverLink = false
         override val finalizationTimeoutMs = HidUnicodeText.finalizationTimeoutMs
@@ -124,6 +129,7 @@ class CodexMicroService : Service(), MicTransport {
         override fun begin(): Boolean {
             if (!hidEligible() || hidActive || activePrediction != null || activeRadial != null || xasrText.active) return false
             hidActive = true
+            hidProgress.value = null
             hidState.value = XasrTextLink.State.Recording
             return true
         }
@@ -132,6 +138,11 @@ class CodexMicroService : Service(), MicTransport {
             if (!final) return true // No speculative write, backspace or draft replacement.
             val packets = HidUnicodeText.packets(text) ?: run {
                 // Validation occurs before any report: an overlong/unsupported result writes nothing.
+                hidActive = false
+                hidState.value = XasrTextLink.State.Blocked
+                return false
+            }
+            if (activePrediction != null || activeRadial != null || xasrText.active) {
                 hidActive = false
                 hidState.value = XasrTextLink.State.Blocked
                 return false
@@ -149,8 +160,10 @@ class CodexMicroService : Service(), MicTransport {
 
     private fun sendHidText(packets: List<ByteArray>): Boolean {
         val peer = connectedDevice ?: run { abortHidText(); return false }
-        val ch = unicodeInputReport ?: run { abortHidText(); return false }
+        val ch = keyboardInputReport ?: run { abortHidText(); return false }
         if (!hidEligible()) { abortHidText(); return false }
+        hidNextSendAt = 0L
+        hidProgress.value = 0
         hidOutstanding = packets.size
         hidSubmitted = packets.size
         traceLink("HID text reports queued count=${packets.size}")
@@ -175,8 +188,16 @@ class CodexMicroService : Service(), MicTransport {
             hidActive = false
             hidOutstanding = 0
             hidState.value = XasrTextLink.State.Finished
+            hidProgress.value = 100
             traceLink("HID text transport complete count=$hidSubmitted; host input unverified")
             hidSubmitted = 0
+            hidNextSendAt = 0L
+            handler.removeCallbacks(hidPacer)
+        } else {
+            if (n.value.all { it == 0.toByte() } && hidSubmitted > 0) {
+                hidProgress.value = ((hidSubmitted - hidOutstanding) * 100 / hidSubmitted).coerceIn(0, 99)
+            }
+            hidNextSendAt = SystemClock.elapsedRealtime() + HidUnicodeText.delayAfter(n.value)
         }
         return true
     }
@@ -188,9 +209,15 @@ class CodexMicroService : Service(), MicTransport {
         hidActive = false
         hidOutstanding = 0
         hidSubmitted = 0
+        hidNextSendAt = 0L
+        hidProgress.value = null
+        handler.removeCallbacks(hidPacer)
         controlNotifications.removeIf { it.hidText }
         hidState.value = if (mayHold) XasrTextLink.State.Unconfirmed else XasrTextLink.State.Cancelled
-        if (mayHold) connectedDevice?.let { blockPredictionTransport(it, "HID text aborted; neutralize by disconnect") }
+        if (mayHold) {
+            keyboardInputReport?.value = ByteArray(CodexProtocol.keyboardReportSize)
+            connectedDevice?.let { blockPredictionTransport(it, "HID text aborted; neutralize by disconnect") }
+        }
     }
 
     private fun refreshHidText() {
@@ -647,7 +674,7 @@ class CodexMicroService : Service(), MicTransport {
     }
 
     fun sendKey(key: String, action: Int, agent: Int? = null) {
-        if(hidActive)return
+        if(hidSending)return
         if (!_state.value.readiness.nativeControlReady) return
         val request = buildJsonObject {
             put("method", "v.oai.hid")
@@ -662,6 +689,7 @@ class CodexMicroService : Service(), MicTransport {
 
     /** sendShortcut emits a standard keyboard press or release report for a custom layer key. */
     fun sendShortcut(binding: CustomKeyBinding, pressed: Boolean) {
+        if (hidSending) return
         cancelPrediction()
         val device = connectedDevice ?: return
         val characteristic = keyboardInputReport ?: return
@@ -701,12 +729,12 @@ class CodexMicroService : Service(), MicTransport {
     }
 
     private fun predictionEligible(kind: PredictionSequence.Kind): Boolean =
-        predictionReleaseBarrier.canNotify && controllerStarted && _settings.value.activeLayer == 0 &&
+        !hidSending && predictionReleaseBarrier.canNotify && controllerStarted && _settings.value.activeLayer == 0 &&
             connectedDevice != null && keyboardNotificationsEnabled && _state.value.readiness.keyboardReady &&
             when (kind) {
                 PredictionSequence.Kind.Dot -> windowsDotShortcutSupported
                 PredictionSequence.Kind.Skydive -> true
-                PredictionSequence.Kind.Clear -> !hidActive && !xasrText.active && activeRadial == null
+                PredictionSequence.Kind.Clear -> !hidSending && !xasrText.active && activeRadial == null
                 PredictionSequence.Kind.Prediction ->
                     _settings.value.focusComposerBeforeTab && nativeLink.nativeReady && _state.value.readiness.nativeControlReady
             }
@@ -926,7 +954,7 @@ class CodexMicroService : Service(), MicTransport {
     }
 
     private fun radialEligible() =
-        predictionReleaseBarrier.canNotify && controllerStarted && _settings.value.activeLayer == 0 &&
+        !hidSending && predictionReleaseBarrier.canNotify && controllerStarted && _settings.value.activeLayer == 0 &&
             connectedDevice != null && inputNotificationsEnabled && _state.value.readiness.nativeControlReady
 
     private fun completeRadial(notification: QueuedGattNotification, success: Boolean, enqueueRejected: Boolean = false): Boolean {
@@ -956,6 +984,7 @@ class CodexMicroService : Service(), MicTransport {
     }
 
     fun sendJoystick(angle: Double, distance: Double) {
+        if (hidSending) return
         if (distance != 0.0 && !_state.value.readiness.nativeControlReady) return
         if (!codexSessionActive || !inputNotificationsEnabled || connectedDevice == null) return
         cancelPrediction()
@@ -1378,7 +1407,7 @@ class CodexMicroService : Service(), MicTransport {
         val replies = nativeLink.subscribe(device.address, report, enabled) ?: return
         descriptor.value = value
         persistNativeSubscriptions(device)
-        if(!enabled && (report == NativeControlLink.Report.Unicode || report == NativeControlLink.Report.Keyboard)) abortHidText()
+        if(!enabled && report == NativeControlLink.Report.Keyboard) abortHidText()
         if (!enabled && (report == NativeControlLink.Report.Vendor || report == NativeControlLink.Report.Keyboard)) cancelPrediction()
         if (report == NativeControlLink.Report.Vendor && !enabled) {
             clearPendingNativeReports()
@@ -1679,7 +1708,8 @@ class CodexMicroService : Service(), MicTransport {
 
     private fun resetNotifications() {
         if (hidActive) hidState.value = if (hidOutstanding > 0) XasrTextLink.State.Unconfirmed else XasrTextLink.State.Cancelled
-        hidActive=false;hidOutstanding=0;hidAvailable.value=false
+        hidActive=false;hidOutstanding=0;hidSubmitted=0;hidNextSendAt=0;hidAvailable.value=false;hidProgress.value=null
+        handler.removeCallbacks(hidPacer)
         abortXasrText()
         activeRadial = null
         activePrediction?.cancel()
@@ -1693,6 +1723,14 @@ class CodexMicroService : Service(), MicTransport {
     // Shared Android GATT server: control messages take precedence over audio.
     private fun pumpNotifications() {
         if (notificationInFlight != null || !predictionReleaseBarrier.canNotify) return
+        if (hidActive) {
+            val remaining = hidNextSendAt - SystemClock.elapsedRealtime()
+            if (remaining > 0) {
+                handler.removeCallbacks(hidPacer)
+                handler.postDelayed(hidPacer, remaining)
+                return
+            }
+        }
         while (true) {
             val next = controlNotifications.pollFirst() ?: run {
                 if (!micSubscribed || sendingReports || pendingReports.isNotEmpty() || pendingJoystickJson != null) return
@@ -1719,6 +1757,7 @@ class CodexMicroService : Service(), MicTransport {
                 continue
             }
             notificationInFlight = next
+            if (next.hidText) next.characteristic.value = next.value
             if (next.prediction != null || next.radial != null) {
                 next.characteristic.value = next.value
                 logBluetoothSend(next.value)

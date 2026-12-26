@@ -127,7 +127,11 @@ class MainActivity : ComponentActivity() {
                 LaunchedEffect(localPeer, settings.activeLayer) {
                     if (!localPeer || settings.activeLayer != 0) cancelMic()
                 }
-                val localDetail = localMicDetail(warm, localPeer, textState)
+                val textProgress = if (service != null) {
+                    val progress by service.hidTextProgress.collectAsState()
+                    progress
+                } else null
+                val localDetail = localMicDetail(warm, localPeer, textState, textProgress)
                 val presentation = MicPresentation(
                     phase = when (micStatus.value) {
                         "connecting" -> MicPhase.Connecting
@@ -288,14 +292,16 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun localMicDetail(warm: XasrWarmModel.Snapshot, peer: Boolean,
-        text: XasrTextLink.State): String = when {
+        text: XasrTextLink.State, progress: Int? = null): String = when {
         micStatus.value == "permission" -> getString(R.string.status_mic_permission)
         micStatus.value == "headset_error" -> getString(R.string.phone_mic_headset_error)
         micStatus.value == "asr_blocked" && micPreviewFinal.value && micPreview.value.isBlank() -> getString(R.string.asr_empty_result)
         micStatus.value == "asr_blocked" -> getString(R.string.asr_hid_blocked)
         micStatus.value == "asr_unconfirmed" -> getString(R.string.asr_hid_unconfirmed)
         micStatus.value == "error" -> getString(R.string.phone_mic_error)
-        micStatus.value == "draining" -> getString(if (text == XasrTextLink.State.Finishing) R.string.asr_hid_sending else R.string.asr_finishing)
+        micStatus.value == "draining" -> if (text == XasrTextLink.State.Finishing && progress != null)
+            getString(R.string.asr_hid_sending_progress, progress)
+        else getString(if (text == XasrTextLink.State.Finishing) R.string.asr_hid_sending else R.string.asr_finishing)
         micStatus.value in listOf("recording", "headset_recording") -> getString(R.string.asr_recording)
         micStatus.value == "connecting" -> getString(R.string.asr_connecting)
         warm.phase == XasrWarmModel.Phase.Downloading -> warm.percent?.let { getString(R.string.asr_progress, it) }

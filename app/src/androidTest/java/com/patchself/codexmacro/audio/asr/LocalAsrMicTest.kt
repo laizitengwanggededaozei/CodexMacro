@@ -214,7 +214,7 @@ class LocalAsrMicTest {
             assertTrue(reports.isEmpty()) // Nothing typed while recognizing.
             key.performTouchInput { advanceEventTime(1000); up() }
             ui.waitUntil(5000) { text.state.value == XasrTextLink.State.Finishing }
-            assertEquals(1024, reports.size)
+            assertEquals(6145, reports.size)
             // An old 10-second terminal wait or 11-second drain watchdog would abort here.
             Thread.sleep(11_500)
             ui.runOnIdle {
@@ -226,11 +226,8 @@ class LocalAsrMicTest {
             ui.waitUntil(5000) { !mic.isBusy }
             assertEquals(listOf("connecting", "recording", "draining", "idle"), states.toList())
             assertEquals(0, nativeEvents.get())
-            val recovered = reports.filterIndexed { index, _ -> index % 2 == 0 }.map {
-                ((it[0].toInt() and 255) or ((it[1].toInt() and 255) shl 8)).toChar()
-            }.joinToString("")
+            val recovered = decodeWindowsHexReports(reports)
             assertEquals(expected, recovered)
-            assertTrue(reports.filterIndexed { index, _ -> index % 2 == 1 }.all { it.contentEquals(ByteArray(2)) })
         } finally { ui.runOnIdle { mic.cancel() } }
     }
 }

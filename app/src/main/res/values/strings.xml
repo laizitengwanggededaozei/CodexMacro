@@ -168,7 +168,7 @@
     <string name="phone_mic_connecting_short">Starting</string>
     <string name="phone_mic_active_short">Mic active</string>
     <string name="asr_local_mode">Phone speech-to-text (offline X-ASR)</string>
-    <string name="asr_download_explanation">Download the verified Chinese and English speech model (about 134 MB, 400 MB free space for installation)? Recognition stays on this phone. Text is sent to the paired computer, never submitted automatically.</string>
+    <string name="asr_download_explanation">Download the verified Chinese and English speech model (about 134 MB, 400 MB free space for installation)? Recognition stays on this phone. Windows requires its built-in HexNumpad setting to be enabled once. Text is typed into the focused input, never submitted automatically.</string>
     <string name="asr_download_action">Download model</string>
     <string name="asr_download_required">Tap to download X-ASR model</string>
     <string name="asr_progress">Downloading model %1$d%%</string>
@@ -182,12 +182,12 @@
     <string name="asr_connecting">Starting local speech…</string>
     <string name="asr_recording">Local speech · Release to finish</string>
     <string name="asr_finishing">Finishing local text…</string>
-    <string name="asr_hid_waiting">Waiting for Bluetooth text keyboard · Check pairing</string>
+    <string name="asr_hid_waiting">Waiting for Bluetooth keyboard · Check pairing</string>
     <string name="asr_hid_blocked">Not typed · Limit 512 supported characters; no emoji or control characters</string>
     <string name="asr_hid_unconfirmed">Input interrupted · A partial prefix may remain; check the computer before retrying</string>
-    <string name="asr_hid_finished">Text reports delivered · Check the computer input box</string>
-    <string name="asr_hid_sending">Typing on computer…</string>
-    <string name="asr_model_ready_explanation">The speech model is ready. Hold to speak; release to finish. Recognition is local and the final text is typed over Bluetooth, up to 512 supported characters per recording. Focus the intended input box first. It never sends the message automatically.</string>
+    <string name="asr_hid_finished">Keyboard reports delivered · Check computer text</string>
+    <string name="asr_hid_sending">Typing on computer · Keep input focused…</string>
+    <string name="asr_model_ready_explanation">The speech model is ready. Hold to speak; release to finish. Recognition is local. Windows requires EnableHexNumpad once (see setup in README); no receiver EXE or virtual audio is needed. Up to 512 supported BMP characters per recording. Keep the target input focused while typing; check its text afterwards. Never submitted automatically.</string>
     <string name="asr_local_status">Local text</string>
     <string name="service_pair_phone_name">Pair in Windows: %1$s</string>
     <string name="service_pair_system_phone">Pair your phone in Windows Bluetooth.</string>
@@ -198,4 +198,5 @@
     <string name="phase_advertising">ADVERTISING</string>
     <string name="service_pair_name_omitted">Pair your phone in Windows: %1$s (name may be hidden)</string>
     <string name="asr_empty_result">No speech recognized. Hold and speak again.</string>
+    <string name="asr_hid_sending_progress">Sending keyboard reports %1$d%% · Keep focus</string>
 </resources>
