@@ -104,12 +104,12 @@ async def main():
             if entry["hid"] and entry["name"] and entry["connectable"]:
                 found.set()
         device.on("advertisement", on_adv)
-        await device.start_scanning(legacy=True, active=True)
+        await device.start_scanning(legacy=False, active=True)
         try:
             await asyncio.wait_for(found.wait(),30)
         finally:
             print("STAGE actual scan HID/name/connectable matches:", [{"name":e["name"],"hid":e["hid"],"connectable":e["connectable"]} for e in seen.values() if e["hid"]])
-            await device.stop_scanning(legacy=True)
+            await device.stop_scanning(legacy=False)
         candidates=[(a,e) for a,e in seen.items() if e["hid"] and e["name"] and e["connectable"]]
         addr, record = only(candidates, "connectable 1812 advertisement with name")
         print("STAGE advertising HOGP 1812, name=", record["name"])
