@@ -31,9 +31,12 @@ jobs:
           gh api repos/${GITHUB_REPOSITORY}/actions/artifacts/17931017040/zip > "$RUNNER_TEMP/payload.zip"
           printf '%s  %s\n' "$EXPECTED_ZIP" "$RUNNER_TEMP/payload.zip" | sha256sum -c - | tee evidence/payload.txt
           unzip -q "$RUNNER_TEMP/payload.zip" -d "$RUNNER_TEMP/payload"
-          apk="$(find "$RUNNER_TEMP/payload" -name app-release-unsigned.apk -print -quit)"
+          apk="$(find "$RUNNER_TEMP/payload" -name INTERNAL-NUMLOCK-LED-unsigned.apk -print -quit)"
           test -s "$apk"
           sha256sum "$apk" | tee -a evidence/payload.txt
+          expected="$(find "$RUNNER_TEMP/payload" -name sha256.txt -exec awk 'NR==1 {print $1}' {} \;)"
+          [[ "$expected" =~ ^[a-f0-9]{64}$ ]]
+          printf '%s  %s\n' "$expected" "$apk" | sha256sum -c - | tee -a evidence/payload.txt
           echo "source=$EXPECTED_SOURCE; diagnostic=$GITHUB_SHA; prior_run=51996654965; artifact=17931017040" >> evidence/payload.txt
           signer="$(find "$ANDROID_HOME/build-tools" -maxdepth 2 -type f -name apksigner | sort -V | tail -1)"
           test -x "$signer"
