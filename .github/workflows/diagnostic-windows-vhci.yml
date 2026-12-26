@@ -30,6 +30,13 @@ jobs:
           Expand-Archive $zip $dir
           $inf = @(Get-ChildItem $dir -Recurse -Filter winvhci.inf)
           if ($inf.Count -ne 1) { throw 'Unexpected official package layout' }
+          $cert = Join-Path $inf[0].DirectoryName 'winvhci-test.cer'
+          if (-not (Test-Path $cert)) {
+            Invoke-WebRequest 'https://github.com/dlech/windows-vhci-driver/releases/download/v1.3.0/winvhci-test.cer' -OutFile $cert
+          }
+          $certDigest = (Get-FileHash $cert -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($certDigest -ne '4c186ce958a69826a5db8f058d87f829bfed96546c5eb4e349c0a467be50584d') { throw 'Official test certificate digest mismatch' }
+          $certDigest | Set-Content evidence/driver-cert-sha256.txt
           "package-dir=$($inf[0].DirectoryName)" >> $env:GITHUB_OUTPUT
       # Installs only on this disposable runner; never alters test-signing,
       # Secure Boot, memory integrity, or device ACL configuration.
