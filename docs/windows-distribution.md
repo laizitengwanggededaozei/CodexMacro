@@ -1,5 +1,7 @@
 # Windows distribution, privacy and code signing / Windows 分发、隐私与代码签名
 
+> **Historical compatibility only.** The Android-only local X-ASR/HID release does not stream raw audio to Windows and does not require an EXE or VB-CABLE. This document preserves the previous audio path for maintenance, not current installation instructions.
+
 [English](#english) · [简体中文](#简体中文)
 
 ## English

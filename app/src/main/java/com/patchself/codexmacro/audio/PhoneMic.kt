@@ -55,6 +55,12 @@ class PhoneMic internal constructor(private val context: Context, private val st
         get() = VoiceBackend.restore(preferences.getString("voice_backend", null))
         set(value) { preferences.edit().putString("voice_backend", value.name).apply() }
 
+    /** Product migration: legacy disabled/native choices cannot silently select a receiver path. */
+    internal fun selectProductVoice() {
+        preferences.edit().putBoolean("enabled", true)
+            .putString("voice_backend", VoiceBackend.XasrLocal.name).apply()
+    }
+
     private data class Local(val transport: XasrTransport, val lease: LocalRecognitionLease)
 
     private companion object {
@@ -183,7 +189,7 @@ class PhoneMic internal constructor(private val context: Context, private val st
                 status(s.failureStatus) // A watchdog timeout is not a completed drain.
             }
         }
-        main.postDelayed(s.drainDeadline!!, if (s.local == null) 4000 else 11000)
+        main.postDelayed(s.drainDeadline!!, s.local?.let { it.transport.finalizationTimeoutMs + 1_000L } ?: 4_000L)
     }
 
     fun cancel(removeOwnedText: Boolean = false) {
@@ -332,8 +338,12 @@ class PhoneMic internal constructor(private val context: Context, private val st
         }
         fun deliver(text: String, final: Boolean) {
             check(current() && !failed.get() && !finalSubmitted) { "Local recognition target unavailable" }
+            // The direct keyboard is final-only. Let its atomic validator reject
+            // oversized/unsupported final text explicitly instead of throwing a generic receiver-limit error.
+            if (!local.transport.requiresReceiverLink && !final) return
             finalSubmitted = final
-            check(text.length <= XasrTextLink.MAX_BYTES) { "Local recognition result exceeded limit" }
+            if (local.transport.requiresReceiverLink)
+                check(text.length <= XasrTextLink.MAX_BYTES) { "Local recognition result exceeded limit" }
             pending.set(text to final)
             if (posted.compareAndSet(false, true) && !main.post(dispatch)) {
                 failed.set(true)
@@ -355,9 +365,9 @@ class PhoneMic internal constructor(private val context: Context, private val st
                 if (!current() || failed.get()) return false
                 decoder.finish()
             }
-            // A final is not complete until the exact receiver FINISHED receipt.
+            // Historical receiver completion uses FINISHED receipts; direct HID completion is only transport acknowledgement.
             // A stalled main handler can never cause a late write after teardown.
-            return awaitLocalTerminal(s, XasrTextLink.State.Finished, 10_000)
+            return awaitLocalTerminal(s, XasrTextLink.State.Finished, local.transport.finalizationTimeoutMs)
         } finally {
             live.set(false)
             pending.set(null)
@@ -502,8 +512,8 @@ class PhoneMic internal constructor(private val context: Context, private val st
             }, "ble-microphone-reader").apply { start() }
 
             if (s.local != null) {
-                // Start inference on the already warm model immediately. Until the PC's Ready
-                // receipt, the text link only coalesces partials; the common PCM reader never
+                // Start inference on the already warm model immediately. Direct HID ignores partials;
+                // historical receiver transport coalesces them. The common PCM reader never
                 // waits for PC readiness or opens another recorder.
                 main.post { if (active === s && s.held && !s.cancelled)
                     status(if (input == null) "recording" else "headset_recording") }

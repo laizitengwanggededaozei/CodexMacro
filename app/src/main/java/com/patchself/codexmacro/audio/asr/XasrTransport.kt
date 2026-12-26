@@ -5,8 +5,10 @@ import kotlinx.coroutines.flow.StateFlow
 
 /** Methods execute on the existing Bluetooth service's main handler. */
 internal interface XasrTransport {
-    /** Native receiver transports retain the real receiver epoch; HID experiment uses GATT state. */
+    /** Historical receiver transports retain their real receiver epoch; direct HID uses bonded GATT state. */
     val requiresReceiverLink: Boolean get() = true
+    /** A bounded terminal wait; completed transport returns immediately. */
+    val finalizationTimeoutMs: Long get() = 10_000L
     val available: StateFlow<Boolean>
     val state: StateFlow<XasrTextLink.State>
     fun begin(): Boolean

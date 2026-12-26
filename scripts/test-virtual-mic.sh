@@ -89,9 +89,9 @@ if run_suite VirtualMicTest '4 tests'; then
 else
     failed=1
 fi
-run_suite audio.asr.LocalAsrMicTest '1 test' || failed=1
+run_suite audio.asr.LocalAsrMicTest '2 tests' || failed=1
 run_suite DialControlTest '5 tests' || failed=1
-run_suite CodexMacroUiTest '5 tests' || failed=1
+run_suite CodexMacroUiTest '6 tests' || failed=1
 # Preserve the actual offline Activity viewport of the original controller board.
 for file in controller-portrait.png controller-portrait.txt; do
     if adb shell run-as "$pkg" test -s "files/$file"; then

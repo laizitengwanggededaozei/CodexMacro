@@ -104,7 +104,7 @@
     <string name="service_waiting_keyboard_subscription">Waiting for host keyboard subscription</string>
     <string name="service_waiting_handshake">Waiting for Codex handshake</string>
     <string name="service_waiting_input_subscription">Waiting for host input subscription</string>
-    <string name="phone_mic_settings">Microphone source</string>
+    <string name="phone_mic_settings">Offline speech model</string>
     <string name="phone_mic_host">Computer microphone (original)</string>
     <string name="phone_mic_phone">Phone / headset microphone (Bluetooth)</string>
     <string name="phone_mic_connecting">Starting mic · Tap to cancel</string>
@@ -182,5 +182,11 @@
     <string name="asr_connecting">Starting local speech…</string>
     <string name="asr_recording">Local speech · Tap to stop</string>
     <string name="asr_finishing">Finishing local text…</string>
+    <string name="asr_hid_waiting">Waiting for Bluetooth text keyboard · Check pairing</string>
+    <string name="asr_hid_blocked">Not typed · Limit 512 supported characters; no emoji or control characters</string>
+    <string name="asr_hid_unconfirmed">Input interrupted · A partial prefix may remain; check the computer before retrying</string>
+    <string name="asr_hid_finished">Text reports delivered · Check the computer input box</string>
+    <string name="asr_hid_sending">Typing on computer…</string>
+    <string name="asr_model_ready_explanation">The speech model is ready. Tap to start or stop; hold and release to finish. Recognition is local and the final text is typed over Bluetooth, up to 512 supported characters per recording. Focus the intended input box first. It never sends the message automatically.</string>
     <string name="asr_local_status">Local text</string>
 </resources>

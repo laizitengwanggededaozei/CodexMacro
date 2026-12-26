@@ -104,7 +104,7 @@
     <string name="service_waiting_keyboard_subscription">正在等待主机订阅键盘输入</string>
     <string name="service_waiting_handshake">正在等待 Codex 握手</string>
     <string name="service_waiting_input_subscription">正在等待主机订阅输入</string>
-    <string name="phone_mic_settings">麦克风来源</string>
+    <string name="phone_mic_settings">离线语音模型</string>
     <string name="phone_mic_host">电脑麦克风（原版）</string>
     <string name="phone_mic_phone">手机 / 耳机麦克风（蓝牙）</string>
     <string name="phone_mic_connecting">正在启动麦克风，再点取消</string>
@@ -182,5 +182,11 @@
     <string name="asr_connecting">启动本地听写…</string>
     <string name="asr_recording">本地听写，点击停止</string>
     <string name="asr_finishing">正在完成听写…</string>
+    <string name="asr_hid_waiting">等待蓝牙文字键盘，请检查配对</string>
+    <string name="asr_hid_blocked">未输入：每次最多512个支持的字符，不支持表情或控制字符</string>
+    <string name="asr_hid_unconfirmed">输入中断，电脑中可能已有部分文字；核对后再重试</string>
+    <string name="asr_hid_finished">文字报告已传输，请核对电脑输入框</string>
+    <string name="asr_hid_sending">正在向电脑输入文字…</string>
+    <string name="asr_model_ready_explanation">语音模型已就绪。点按开始或结束，也可按住说话、松手结束。手机本地识别，最终文字通过蓝牙输入电脑，每次最多512个支持的字符。请先聚焦目标输入框，不会自动发送消息。</string>
     <string name="asr_local_status">本地文字</string>
 </resources>

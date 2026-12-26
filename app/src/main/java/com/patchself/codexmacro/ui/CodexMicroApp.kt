@@ -51,7 +51,6 @@ fun CodexMicroApp(
     onJoystick: (Double, Double) -> Unit,
     onCycleLayer: () -> Unit,
     onOpenMicSettings: (() -> Unit)? = null,
-    onOpenHidExperiment: (() -> Unit)? = null,
     onAcceptPrediction: () -> Unit = {},
     onOpenDot: () -> Unit = {},
     onClearComposer: () -> Unit = {},
@@ -133,7 +132,6 @@ fun CodexMicroApp(
                     },
                     onDismiss = { showSettings = false },
                     onOpenMicSettings = onOpenMicSettings?.let { open -> { showSettings = false; open() } },
-                    onOpenHidExperiment = onOpenHidExperiment?.let { open -> { showSettings=false;open() } },
                     hapticsEnabled = hapticsEnabled,
                     onHapticsChange = onHapticsChange,
                 )

@@ -6,6 +6,8 @@ import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -106,5 +108,24 @@ class CodexMacroUiTest {
         composeRule.onNodeWithText("Settings").performClick()
         composeRule.onNodeWithText("Customize layers").performScrollTo().performClick()
         composeRule.onNodeWithText("Layer 2 · Custom").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun actualProductEntryMigratesOldVoiceSourceAndExposesOnlyLocalModel() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val prefs = context.getSharedPreferences("phone_mic", 0)
+        // Simulate a previously installed app's native audio preference.
+        org.junit.Assert.assertTrue(prefs.edit().putBoolean("enabled", false).putString("voice_backend", "NativeCodex").commit())
+        composeRule.activityRule.scenario.recreate()
+        composeRule.runOnIdle {
+            org.junit.Assert.assertTrue(prefs.getBoolean("enabled", false))
+            org.junit.Assert.assertEquals("XasrLocal", prefs.getString("voice_backend", null))
+        }
+        composeRule.onNodeWithContentDescription(context.getString(R.string.asr_local_status)).assertIsDisplayed()
+        composeRule.onNodeWithText("Settings").performClick()
+        composeRule.onNodeWithText(context.getString(R.string.phone_mic_settings)).performScrollTo().assertIsDisplayed()
+        composeRule.onAllNodesWithText("HID 实验：ASCII / Unicode").assertCountEquals(0)
+        composeRule.onAllNodesWithText("Microphone source").assertCountEquals(0)
+        composeRule.onNodeWithText("Done").performScrollTo().performClick()
     }
 }

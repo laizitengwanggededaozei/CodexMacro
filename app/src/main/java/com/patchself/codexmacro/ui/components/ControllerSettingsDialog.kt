@@ -39,7 +39,6 @@ fun ControllerSettingsDialog(
     onOpenLayerEditor: () -> Unit,
     onDismiss: () -> Unit,
     onOpenMicSettings: (() -> Unit)? = null,
-    onOpenHidExperiment: (() -> Unit)? = null,
     hapticsEnabled: Boolean = true,
     onHapticsChange: (Boolean) -> Unit = {},
 ) {
@@ -56,7 +55,6 @@ fun ControllerSettingsDialog(
                 onDismiss = onDismiss,
                 onOpenLayerEditor = onOpenLayerEditor,
                 onOpenMicSettings = onOpenMicSettings,
-                onOpenHidExperiment = onOpenHidExperiment,
                 hapticsEnabled = hapticsEnabled,
                 onHapticsChange = onHapticsChange,
             )
@@ -72,7 +70,6 @@ internal fun SettingsContent(
     onOpenLayerEditor: () -> Unit,
     modifier: Modifier = Modifier,
     onOpenMicSettings: (() -> Unit)? = null,
-    onOpenHidExperiment: (() -> Unit)? = null,
     hapticsEnabled: Boolean = true,
     onHapticsChange: (Boolean) -> Unit = {},
 ) {
@@ -128,9 +125,6 @@ internal fun SettingsContent(
             shape = RoundedCornerShape(12.dp),
         ) {
             Text(stringResource(R.string.action_customize_layers), fontWeight = FontWeight.Bold)
-        }
-        if (onOpenHidExperiment != null) {
-            OutlinedButton(onClick=onOpenHidExperiment,modifier=Modifier.fillMaxWidth()){Text("HID 实验：ASCII / Unicode")}
         }
         if (onOpenMicSettings != null) {
             OutlinedButton(onClick = onOpenMicSettings, modifier = Modifier.fillMaxWidth()) {

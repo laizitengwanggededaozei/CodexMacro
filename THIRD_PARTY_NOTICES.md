@@ -14,7 +14,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 Codex, Codex Micro, ChatGPT, Work Louder, Android, and macOS are trademarks of their respective owners. Compatibility identifiers are used solely for interoperability and do not imply endorsement.
 
-### Experimental local X-ASR backend
+### Local X-ASR backend
 
 The [full third-party license and attribution texts](app/src/main/assets/licenses/THIRD-PARTY-NOTICES.txt) are packaged in the Android APK and copied unchanged alongside release files. Source-pinned upstream and conservative dependency notices do not certify a complete stripped-binary component inventory.
 
@@ -22,6 +22,6 @@ The [full third-party license and attribution texts](app/src/main/assets/license
   with ONNX Runtime under MIT. Pinned static-ORT Android AAR; the build verifies the actual packaged native inventory and hashes.
 - [X-ASR](https://github.com/Gilgamesh-J/X-ASR), Apache-2.0, upstream
   [480 ms bilingual int8 punctuation export](https://k2-fsa.github.io/sherpa/onnx/x-asr/index.html).
-  The backend downloads only this public model after opt-in and checks the published SHA-256.
+  The local backend downloads only this public model after the user requests it and checks the published SHA-256.
   Model weights are not bundled in the APK and recordings are not downloaded or uploaded.
 - Apache Commons Compress, Apache-2.0, for extraction of the verified model archive.
