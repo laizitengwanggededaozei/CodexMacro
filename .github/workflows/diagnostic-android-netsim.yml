@@ -1,20 +1,20 @@
-name: Diagnostic - actual compatibility APK Android HOGP over netsim
+name: Diagnostic - actual baseline APK Android HOGP over netsim
 on:
   push:
-    branches: [diagnostics/netsim-android-hogp-39fee]
+    branches: [diagnostics/netsim-hogp-baseline-repeat]
 permissions:
   contents: read
   actions: read
 jobs:
   android-hogp:
-    if: github.repository == 'laizitengwanggededaozei/CodexMacro' && github.ref == 'refs/heads/diagnostics/netsim-android-hogp-39fee'
+    if: github.repository == 'laizitengwanggededaozei/CodexMacro' && github.ref == 'refs/heads/diagnostics/netsim-hogp-baseline-repeat'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
       ANDROID_SERIAL: emulator-5558
       GH_TOKEN: ${{ github.token }}
-      EXPECTED_SOURCE: 2fae99f34d9a0dad54c43399a320a6773b5c0193
-      EXPECTED_APK: ad2b2da4e08ef681ab04db4984a03e758d976e921bd4781d704d831f702b13e7
+      EXPECTED_SOURCE: 39fee1baa081f1a54e22cd3c03748ccb6bff2d08
+      EXPECTED_APK: 2895635e1befc000f5a7503af0179863680cdbe568e0667e359f20b8fe09f24e
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd
@@ -25,13 +25,13 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p evidence "$RUNNER_TEMP/payload"
-          gh api repos/${GITHUB_REPOSITORY}/actions/runs/51920184024 | jq -e --arg sha "$EXPECTED_SOURCE" '.head_sha==$sha and .conclusion=="success"' >/dev/null
-          gh api repos/${GITHUB_REPOSITORY}/actions/artifacts/17901750360 | jq -e '.workflow_run.id==51920184024 and .name=="CodexMacro-android-UNSIGNED-verification-only" and .expired==false' >/dev/null
-          gh run download 51920184024 -n CodexMacro-android-UNSIGNED-verification-only -D "$RUNNER_TEMP/payload"
+          gh api repos/${GITHUB_REPOSITORY}/actions/runs/51912951415 | jq -e --arg sha "$EXPECTED_SOURCE" '.head_sha==$sha and .conclusion=="success"' >/dev/null
+          gh api repos/${GITHUB_REPOSITORY}/actions/artifacts/17898492413 | jq -e '.workflow_run.id==51912951415 and .name=="CodexMacro-android-UNSIGNED-verification-only" and .expired==false' >/dev/null
+          gh run download 51912951415 -n CodexMacro-android-UNSIGNED-verification-only -D "$RUNNER_TEMP/payload"
           apk="$(find "$RUNNER_TEMP/payload" -name app-release-unsigned.apk -print -quit)"
           test -s "$apk"
           printf '%s  %s\n' "$EXPECTED_APK" "$apk" | sha256sum -c - | tee evidence/payload.txt
-          echo "source=$EXPECTED_SOURCE; diagnostic=$GITHUB_SHA; prior_run=51920184024; artifact=17901750360" >> evidence/payload.txt
+          echo "source=$EXPECTED_SOURCE; diagnostic=$GITHUB_SHA; prior_run=51912951415; artifact=17898492413" >> evidence/payload.txt
           signer="$(find "$ANDROID_HOME/build-tools" -maxdepth 2 -type f -name apksigner | sort -V | tail -1)"
           test -x "$signer"
           key="$RUNNER_TEMP/diagnostic-only.p12"

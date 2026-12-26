@@ -113,8 +113,8 @@ async def main():
         candidates=[(a,e) for a,e in seen.items() if e["hid"] and e["name"] and e["connectable"]]
         addr, record = only(candidates, "connectable 1812 advertisement with name")
         print("STAGE advertising HOGP 1812, name=", record["name"])
-        assert record["name"] == original, "Compatibility APK must advertise original short phone name"
-        assert await asyncio.to_thread(adapter_name)==original,"Global adapter name changed on Start"
+        assert record["name"] == "Codex Micro", "39fee baseline must advertise renamed phone name"
+        assert await asyncio.to_thread(adapter_name)=="Codex Micro","Observed old baseline global name change not reproduced"
         conn = await asyncio.wait_for(device.connect(addr),30)
         print("STAGE real LE connection established")
         client=conn.gatt_client
@@ -177,11 +177,12 @@ async def main():
             await asyncio.sleep(1)
         else:raise AssertionError("No unique enabled Stop button after real GATT session")
         await asyncio.sleep(1)
-        assert await asyncio.to_thread(adapter_name)==original,"Global adapter name changed on Stop"
+        print("STAGE old baseline adapter after Stop:",await asyncio.to_thread(adapter_name))
         await start_controller()
         await asyncio.sleep(2)
-        assert await asyncio.to_thread(adapter_name)==original,"Global adapter name changed on restart"
-        print("PASS actual Android BLE stack HOGP schema + bonded peer + CCCD + RPC; actual local name preserved through Start/Stop/Start. Windows host not exercised.")
+        print("STAGE old baseline adapter after restart:",await asyncio.to_thread(adapter_name))
+        assert await asyncio.to_thread(adapter_name)=="Codex Micro","39fee baseline restart rename not reproduced"
+        print("PASS actual Android BLE stack HOGP schema + bonded peer + CCCD + RPC; old baseline global rename reproduced. Windows host not exercised.")
 
 if __name__=="__main__":
     asyncio.run(main())
