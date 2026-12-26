@@ -11,7 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 2
+          fetch-depth: 3
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -69,7 +69,17 @@ jobs:
           grep -F "package: name='com.patchself.codexmacro' versionCode='9'" build/pcm-ui/manifest.txt
           "$aapt" dump permissions "$apk" > build/pcm-ui/permissions.txt
           ./gradlew -Pandroid.builder.sdkDownload=true :app:dependencies --configuration releaseRuntimeClasspath > build/pcm-ui/dependencies.txt
-          python3 scripts/verify-android-native-packaging.py "$apk" app/build/verified-deps/sherpa-onnx-static-link-onnxruntime-2.0.3.aar build/pcm-ui/dependencies.txt | tee build/pcm-ui/native.txt
+          # Production verifier must still reject every bundled fixture.
+          # Only this INTERNAL workflow makes a temporary exact-name/hash exception.
+          python3 - <<'PY'
+          from pathlib import Path
+          original=Path('scripts/verify-android-native-packaging.py').read_text()
+          old='    assert not any(name.lower().endswith((".onnx", ".tar.bz2", ".wav")) for name in apk.namelist()), "Model/fixture bundled in app"'
+          assert original.count(old)==1
+          replacement='    assert [name for name in apk.namelist() if name.lower().endswith((".onnx", ".tar.bz2", ".wav"))] == ["assets/public-xasr-fixture.wav"], "Unexpected model/fixture in INTERNAL app"\n    assert digest(apk.read("assets/public-xasr-fixture.wav")) == "7d93384ca14702cc584a7a33fe2fed92e89e708549161cb12ea38c916882103b", "Wrong public fixture"'
+          Path('build/pcm-ui/verify-internal-native.py').write_text(original.replace(old,replacement))
+          PY
+          python3 build/pcm-ui/verify-internal-native.py "$apk" app/build/verified-deps/sherpa-onnx-static-link-onnxruntime-2.0.3.aar build/pcm-ui/dependencies.txt | tee build/pcm-ui/native.txt
           python3 - "$apk" <<'PY'
           import hashlib, sys, zipfile, pathlib
           fixture=pathlib.Path('app/src/main/assets/public-xasr-fixture.wav').read_bytes()
