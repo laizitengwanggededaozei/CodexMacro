@@ -1,0 +1,36 @@
+name: Diagnostic - compact Hex keyboard matrix
+on:
+  push:
+    branches: [diagnostics/hex-compact-64b47bd]
+permissions:
+  contents: read
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: platform-tools
+      - name: Verify isolated matrix and build unsigned APK
+        run: ./gradlew -Pandroid.builder.sdkDownload=true :app:testDebugUnitTest :app:assembleRelease
+      - name: Record exact source and unsigned diagnostic payload
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          mkdir -p build/hex-compact
+          cp app/build/outputs/apk/release/app-release-unsigned.apk build/hex-compact/INTERNAL-HEX-AB-unsigned.apk
+          sha256sum build/hex-compact/INTERNAL-HEX-AB-unsigned.apk | tee build/hex-compact/sha256.txt
+          printf 'source=%s\nINTERNAL TEST ONLY; NOT A RELEASE\n' "$GITHUB_SHA" > build/hex-compact/source.txt
+          cp app/build/test-results/testDebugUnitTest/TEST-*CompactHexReportDiagnosticTest.xml build/hex-compact/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: INTERNAL-HEX-AB-unsigned
+          path: build/hex-compact
+          retention-days: 7
+          if-no-files-found: error

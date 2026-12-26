@@ -27,6 +27,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.core.content.ContextCompat
 import com.patchself.codexmacro.bluetooth.CodexMicroService
+import com.patchself.codexmacro.bluetooth.HexExperiment
+import com.patchself.codexmacro.bluetooth.HexExperimentMode
+import com.patchself.codexmacro.bluetooth.HexExperimentPace
 import com.patchself.codexmacro.bluetooth.ControllerSettings
 import com.patchself.codexmacro.protocol.ControllerState
 import com.patchself.codexmacro.ui.CodexMicroApp
@@ -271,6 +274,55 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun openMicSettings() {
+        if (phoneMic.isBusy) return
+        val service = boundService.value ?: return
+        AlertDialog.Builder(this).setTitle("内部 Hex 实验（不发布）")
+            .setItems(arrayOf("固定样本 A/B 发送", "选择语音实际编码", "模型设置")) { _, which ->
+                when (which) {
+                    0 -> openHexExperimentSamples(service)
+                    1 -> selectHexExperimentVoice(service)
+                    else -> openOriginalMicSettings()
+                }
+            }.show()
+    }
+
+    private fun openHexExperimentSamples(service: CodexMicroService) {
+        AlertDialog.Builder(this).setTitle("固定公开样本：选择编码")
+            .setItems(HexExperimentMode.entries.map { it.name }.toTypedArray()) { _, modeIndex ->
+                val mode = HexExperimentMode.entries[modeIndex]
+                AlertDialog.Builder(this).setTitle("选择逐报告节奏 · $mode")
+                    .setItems(HexExperimentPace.entries.map { it.name }.toTypedArray()) { _, paceIndex ->
+                        val pace = HexExperimentPace.entries[paceIndex]
+                        AlertDialog.Builder(this).setTitle("选择固定样本字数 · $mode · $pace")
+                            .setItems(HexExperiment.lengths.map { "$it 字" }.toTypedArray()) { _, index ->
+                                val n = HexExperiment.lengths[index]
+                                AlertDialog.Builder(this).setTitle("确认发送 $n 字 · $mode · $pace")
+                                    .setMessage("请确保电脑专用测试输入框已聚焦且不要操作键盘。不会自动聚焦或发送消息。")
+                                    .setPositiveButton("开始") { _, _ ->
+                                        if (!phoneMic.isBusy && service.sendHexExperimentSample(n, mode, pace)) {
+                                            micPreview.value = HexExperiment.sample(n)
+                                            micPreviewFinal.value = true
+                                        } else android.widget.Toast.makeText(this, "未发送：检查键盘连接或等待当前发送结束", android.widget.Toast.LENGTH_LONG).show()
+                                    }.setNegativeButton(android.R.string.cancel, null).show()
+                            }.show()
+                    }.show()
+            }.show()
+    }
+
+    private fun selectHexExperimentVoice(service: CodexMicroService) {
+        AlertDialog.Builder(this).setTitle("选择语音实际编码（仅本次进程）")
+            .setSingleChoiceItems(HexExperimentMode.entries.map { it.name }.toTypedArray(), service.hexExperimentMode.ordinal) { dialog, index ->
+                service.hexExperimentMode = HexExperimentMode.entries[index]
+                dialog.dismiss()
+                AlertDialog.Builder(this).setTitle("选择语音实际节奏（仅本次进程）")
+                    .setSingleChoiceItems(HexExperimentPace.entries.map { it.name }.toTypedArray(), service.hexExperimentPace.ordinal) { inner, pace ->
+                        service.hexExperimentPace = HexExperimentPace.entries[pace]
+                        inner.dismiss()
+                    }.show()
+            }.show()
+    }
+
+    private fun openOriginalMicSettings() {
         cancelMic()
         val warm = XasrWarmModel.state.value
         when (warm.phase) {
@@ -299,7 +351,7 @@ class MainActivity : ComponentActivity() {
         micStatus.value == "asr_blocked" -> getString(R.string.asr_hid_blocked)
         micStatus.value == "asr_unconfirmed" -> getString(R.string.asr_hid_unconfirmed)
         micStatus.value == "error" -> getString(R.string.phone_mic_error)
-        micStatus.value == "draining" -> if (text == XasrTextLink.State.Finishing && progress != null)
+        (micStatus.value == "draining" || text == XasrTextLink.State.Finishing) -> if (text == XasrTextLink.State.Finishing && progress != null)
             getString(R.string.asr_hid_sending_progress, progress)
         else getString(if (text == XasrTextLink.State.Finishing) R.string.asr_hid_sending else R.string.asr_finishing)
         micStatus.value in listOf("recording", "headset_recording") -> getString(R.string.asr_recording)

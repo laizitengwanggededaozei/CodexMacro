@@ -320,6 +320,7 @@ class PhoneMic internal constructor(private val context: Context, private val st
         val failed = AtomicBoolean(false)
         var finalSubmitted = false // Single decoder worker owns ordering.
         var acceptedSamples = 0L // PCM sample count only; never log content.
+        var firstPartialLogged = false
         fun current() = live.get() && !s.cancelled && (!local.transport.requiresReceiverLink || s.service.micEpoch == s.epoch) &&
             localCurrent(local) && permissionGranted()
         val dispatch = object : Runnable {
@@ -352,6 +353,10 @@ class PhoneMic internal constructor(private val context: Context, private val st
             // The direct keyboard is final-only. Let its atomic validator reject
             // oversized/unsupported final text explicitly instead of throwing a generic receiver-limit error.
             finalSubmitted = final
+            if (!final && text.isNotBlank() && !firstPartialLogged) {
+                firstPartialLogged = true
+                Log.i("PhoneMic", "ptt=${s.id} stage=first_partial samples=$acceptedSamples elapsedMs=${SystemClock.elapsedRealtime() - s.pressTime}")
+            }
             if (final) Log.i("PhoneMic", "ptt=${s.id} stage=local_final samples=$acceptedSamples chars=${text.length} blank=${text.isBlank()}")
             if (local.transport.requiresReceiverLink)
                 check(text.length <= XasrTextLink.MAX_BYTES) { "Local recognition result exceeded limit" }

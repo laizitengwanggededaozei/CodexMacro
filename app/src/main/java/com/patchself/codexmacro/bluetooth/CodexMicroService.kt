@@ -107,6 +107,10 @@ class CodexMicroService : Service(), MicTransport {
     }
     private val hidAvailable = MutableStateFlow(false)
     private val hidState = MutableStateFlow(XasrTextLink.State.Idle)
+    // Internal diagnostic branch only; remains in-memory and never persisted.
+    internal var hexExperimentMode = HexExperimentMode.Baseline
+    internal var hexExperimentPace = HexExperimentPace.Baseline10_30
+    private var hidActivePace = HexExperimentPace.Baseline10_30
     private var hidOutstanding = 0
     private var hidSubmitted = 0
     private var hidNextSendAt = 0L
@@ -129,6 +133,7 @@ class CodexMicroService : Service(), MicTransport {
         override fun begin(): Boolean {
             if (!hidEligible() || hidActive || activePrediction != null || activeRadial != null || xasrText.active) return false
             hidActive = true
+            hidActivePace = hexExperimentPace
             hidProgress.value = null
             hidState.value = XasrTextLink.State.Recording
             return true
@@ -136,7 +141,7 @@ class CodexMicroService : Service(), MicTransport {
         override fun offer(text: String, final: Boolean): Boolean {
             if (!hidActive || !hidEligible() || hidState.value != XasrTextLink.State.Recording) return false
             if (!final) return true // No speculative write, backspace or draft replacement.
-            val packets = HidUnicodeText.packets(text) ?: run {
+            val packets = HexExperiment.packets(text, hexExperimentMode) ?: run {
                 // Validation occurs before any report: an overlong/unsupported result writes nothing.
                 hidActive = false
                 hidState.value = XasrTextLink.State.Blocked
@@ -158,6 +163,19 @@ class CodexMicroService : Service(), MicTransport {
         override fun abort() = abortHidText()
     }
 
+    /** Explicit local diagnostic UI action only: same production paced queue, no automatic focus or send. */
+    internal fun sendHexExperimentSample(length: Int, mode: HexExperimentMode, pace: HexExperimentPace): Boolean {
+        if (!hidEligible() || hidActive || activePrediction != null || activeRadial != null ||
+            xasrText.active || notificationInFlight != null) return false
+        val sample = HexExperiment.sample(length)
+        val packets = HexExperiment.packets(sample, mode) ?: return false
+        hidActive = true
+        hidActivePace = pace
+        hidState.value = XasrTextLink.State.Finishing
+        traceLink("hex experiment fixed chars=$length mode=$mode pace=$pace reports=${packets.size}")
+        return sendHidText(packets)
+    }
+
     private fun sendHidText(packets: List<ByteArray>): Boolean {
         val peer = connectedDevice ?: run { abortHidText(); return false }
         val ch = keyboardInputReport ?: run { abortHidText(); return false }
@@ -166,7 +184,7 @@ class CodexMicroService : Service(), MicTransport {
         hidProgress.value = 0
         hidOutstanding = packets.size
         hidSubmitted = packets.size
-        traceLink("HID text reports queued count=${packets.size}")
+        traceLink("HID text reports queued count=${packets.size} pace=$hidActivePace")
         if (packets.isEmpty()) {
             hidActive = false
             hidState.value = XasrTextLink.State.Blocked
@@ -197,7 +215,7 @@ class CodexMicroService : Service(), MicTransport {
             if (n.value.all { it == 0.toByte() } && hidSubmitted > 0) {
                 hidProgress.value = ((hidSubmitted - hidOutstanding) * 100 / hidSubmitted).coerceIn(0, 99)
             }
-            hidNextSendAt = SystemClock.elapsedRealtime() + HidUnicodeText.delayAfter(n.value)
+            hidNextSendAt = SystemClock.elapsedRealtime() + HexExperiment.delayAfter(n.value, hidActivePace)
         }
         return true
     }
