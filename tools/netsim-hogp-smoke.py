@@ -41,8 +41,14 @@ def click_label(root, target, allowed):
     return True
 
 async def start_controller():
-    for _ in range(8):
+    for _ in range(12):
         tree = await asyncio.to_thread(ui)
+        if any(n.get("package")=="android" and n.get("text")=="Pixel Launcher isn\x27t responding" for n in tree.iter("node")):
+            if await asyncio.to_thread(click_label,tree,"Close app",{"android"}):
+                print("STAGE closed observed Pixel Launcher ANR on disposable emulator")
+                await asyncio.to_thread(adb,"shell","am","start","-W","-n",PKG+"/.MainActivity")
+                await asyncio.sleep(1)
+                continue
         if await asyncio.to_thread(click_label, tree, "Start", {PKG}):
             print("STAGE app Start actual UI tap")
             return
@@ -63,9 +69,18 @@ def only(items, label):
     assert len(items) == 1, (label, len(items))
     return items[0]
 
+def adapter_name():
+    data=adb("shell","dumpsys","bluetooth_manager")
+    matches=re.findall(r"(?m)^  name: (.+)$",data)
+    assert len(matches)==1,("expected one actual local adapter name",matches)
+    return matches[0].strip()
+
 async def main():
     assert adb("get-serialno") == "emulator-5558"
     assert adb("shell", "getprop", "ro.kernel.qemu") == "1"
+    original=await asyncio.to_thread(adapter_name)
+    print("STAGE actual adapter name before app Start:",original)
+    assert original and original!="Codex Micro","Fresh AVD must have non-Codex default Bluetooth adapter name"
     await start_controller()
     async with await open_transport("android-netsim:name=codexmacro-test-host") as transport:
         device = Device.from_config_with_hci(
@@ -98,7 +113,8 @@ async def main():
         candidates=[(a,e) for a,e in seen.items() if e["hid"] and e["name"] and e["connectable"]]
         addr, record = only(candidates, "connectable 1812 advertisement with name")
         print("STAGE advertising HOGP 1812, name=", record["name"])
-        assert record["name"] == "Codex Micro", "39fee baseline expected advertised Codex Micro name"
+        assert record["name"] == original, "Compatibility APK must advertise original short phone name"
+        assert await asyncio.to_thread(adapter_name)==original,"Global adapter name changed on Start"
         conn = await asyncio.wait_for(device.connect(addr),30)
         print("STAGE real LE connection established")
         client=conn.gatt_client
@@ -150,10 +166,22 @@ async def main():
         assert answer["id"]==731 and answer.get("result"), answer
         print("STAGE actual app vendor RPC response received",answer)
         logs=adb("logcat","-d","-s","CodexMicroService:I","*:S")
-        assert "HID host admitted" in logs and "first supported JSON RPC" in logs
+        assert re.search(r"HID host admitted subscriptions=.* bonded=true",logs),"Actual Android admitted peer not confirmed bonded"
+        assert "first supported JSON RPC" in logs
         print("STAGE Android production admission + RPC trace confirmed")
+        print("STAGE actual UI status after supported RPC",[(n.get("text"),n.get("content-desc")) for n in (await asyncio.to_thread(ui)).iter("node") if "Codex" in (n.get("text","")+n.get("content-desc",""))][:12])
         await conn.disconnect()
-        print("PASS actual Android BLE stack HOGP schema + pairing encryption + CCCD + RPC. Windows host not exercised.")
+        for _ in range(6):
+            tree=await asyncio.to_thread(ui)
+            if await asyncio.to_thread(click_label,tree,"Stop",{PKG}):break
+            await asyncio.sleep(1)
+        else:raise AssertionError("No unique enabled Stop button after real GATT session")
+        await asyncio.sleep(1)
+        assert await asyncio.to_thread(adapter_name)==original,"Global adapter name changed on Stop"
+        await start_controller()
+        await asyncio.sleep(2)
+        assert await asyncio.to_thread(adapter_name)==original,"Global adapter name changed on restart"
+        print("PASS actual Android BLE stack HOGP schema + bonded peer + CCCD + RPC; actual local name preserved through Start/Stop/Start. Windows host not exercised.")
 
 if __name__=="__main__":
     asyncio.run(main())
