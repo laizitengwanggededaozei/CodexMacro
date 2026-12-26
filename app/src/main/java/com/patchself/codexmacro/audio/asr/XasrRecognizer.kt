@@ -15,6 +15,8 @@ internal interface LocalRecognitionStream : Closeable {
 }
 
 internal interface LocalRecognitionLease : Closeable {
+    /** Only the pinned greedy X-ASR lease may commit append-only text. */
+    val supportsStableGreedyPrefix: Boolean get() = false
     fun newSession(onText: (String, Boolean) -> Unit): LocalRecognitionStream
 }
 

@@ -20,9 +20,15 @@ internal object HidUnicodeText {
     fun map(original: ByteArray) = original + extra
 
     fun packets(text: String): List<ByteArray>? {
-        if (text.isBlank() || text.length > maxChars || text.any { it.isSurrogate() || it.isISOControl() }) return null
-        return buildList(1 + text.length * reportsPerCharacter) {
-            add(ByteArray(CodexProtocol.keyboardReportSize)) // clean initial report
+        if (text.isBlank()) return null
+        return suffixPackets(text, true)
+    }
+
+    /** Queue limit, not a cumulative utterance length restriction. */
+    fun suffixPackets(text: String, initial: Boolean): List<ByteArray>? {
+        if (text.isEmpty() || text.length > maxChars || text.any { it == '\uFFFD' || it.isSurrogate() || it.isISOControl() }) return null
+        return buildList((if (initial) 1 else 0) + text.length * reportsPerCharacter) {
+            if (initial) add(ByteArray(CodexProtocol.keyboardReportSize)) // clean initial report
             for (c in text) {
                 add(CodexProtocol.keyboardReport(leftAlt, 0))
                 add(CodexProtocol.keyboardReport(leftAlt, keypadPlus))

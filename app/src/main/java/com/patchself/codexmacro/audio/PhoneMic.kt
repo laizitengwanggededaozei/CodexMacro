@@ -15,6 +15,7 @@ import android.util.Log
 import androidx.core.content.ContextCompat
 import com.patchself.codexmacro.protocol.ControllerState
 import com.patchself.codexmacro.audio.asr.LocalRecognitionLease
+import com.patchself.codexmacro.audio.asr.StableGreedyPrefix
 import com.patchself.codexmacro.audio.asr.VoiceBackend
 import com.patchself.codexmacro.audio.asr.XasrTransport
 import com.patchself.codexmacro.audio.asr.XasrWarmModel
@@ -314,12 +315,16 @@ class PhoneMic internal constructor(private val context: Context, private val st
         val local = requireNotNull(s.local)
         // A full suffix supersedes an unsent partial. Keep only one pending result
         // and one main-handler dispatch, never block capture/inference on UI scheduling.
-        val pending = AtomicReference<Pair<String, Boolean>?>(null)
+        data class LocalUpdate(val preview: String, val offered: String, val final: Boolean)
+        val stable = if (local.transport.supportsStablePrefix && local.lease.supportsStableGreedyPrefix) StableGreedyPrefix() else null
+        val pending = AtomicReference<LocalUpdate?>(null)
         val posted = AtomicBoolean(false)
         val live = AtomicBoolean(true)
         val failed = AtomicBoolean(false)
         var finalSubmitted = false // Single decoder worker owns ordering.
         var acceptedSamples = 0L // PCM sample count only; never log content.
+        var firstPartial = true
+        var firstStable = true
         fun current() = live.get() && !s.cancelled && (!local.transport.requiresReceiverLink || s.service.micEpoch == s.epoch) &&
             localCurrent(local) && permissionGranted()
         val dispatch = object : Runnable {
@@ -331,10 +336,10 @@ class PhoneMic internal constructor(private val context: Context, private val st
                             failed.set(true)
                             local.transport.abort()
                         } else {
-                            // Preview is observational only. Direct HID still sends final text exclusively.
-                            runCatching { onLocalPreview?.invoke(update.first, update.second) }
-                            if ((update.second || local.transport.requiresReceiverLink) &&
-                                !runCatching { local.transport.offer(update.first, update.second) }.getOrDefault(false)) {
+                            // Preview stays observational, even if no stable text is offered.
+                            runCatching { onLocalPreview?.invoke(update.preview, update.final) }
+                            if ((update.final || local.transport.requiresReceiverLink || stable != null) &&
+                                !runCatching { local.transport.offer(update.offered, update.final) }.getOrDefault(false)) {
                                 failed.set(true)
                                 local.transport.abort()
                             }
@@ -349,13 +354,22 @@ class PhoneMic internal constructor(private val context: Context, private val st
         }
         fun deliver(text: String, final: Boolean) {
             check(current() && !failed.get() && !finalSubmitted) { "Local recognition target unavailable" }
-            // The direct keyboard is final-only. Let its atomic validator reject
-            // oversized/unsupported final text explicitly instead of throwing a generic receiver-limit error.
+            // Never derive stable text from an arbitrary recognizer. Validate every update,
+            // even if the main handler coalesces updates into a later full prefix.
+            if (!final && text.isNotBlank() && firstPartial) {
+                firstPartial = false
+                Log.i("PhoneMic", "ptt=${s.id} stage=first_partial samples=$acceptedSamples elapsedMs=${SystemClock.elapsedRealtime()-s.pressTime}")
+            }
+            val offered = stable?.accept(text, final) ?: text
+            if (stable != null && !final && offered.isNotEmpty() && firstStable) {
+                firstStable = false
+                Log.i("PhoneMic", "ptt=${s.id} stage=first_stable_prefix samples=$acceptedSamples chars=${offered.length} elapsedMs=${SystemClock.elapsedRealtime()-s.pressTime}")
+            }
             finalSubmitted = final
             if (final) Log.i("PhoneMic", "ptt=${s.id} stage=local_final samples=$acceptedSamples chars=${text.length} blank=${text.isBlank()}")
             if (local.transport.requiresReceiverLink)
                 check(text.length <= XasrTextLink.MAX_BYTES) { "Local recognition result exceeded limit" }
-            pending.set(text to final)
+            pending.set(LocalUpdate(text, offered, final))
             if (posted.compareAndSet(false, true) && !main.post(dispatch)) {
                 failed.set(true)
                 error("Local recognition result dispatch unavailable")

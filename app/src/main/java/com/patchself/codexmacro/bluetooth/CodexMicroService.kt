@@ -112,16 +112,22 @@ class CodexMicroService : Service(), MicTransport {
     private var hidNextSendAt = 0L
     private val hidPacer = Runnable { pumpNotifications() }
     private var hidActive = false
-    private val hidSending get() = hidActive && hidState.value == XasrTextLink.State.Finishing
+    // Prototype remains opt-in until exact Windows + phone throughput has been established.
+    internal var stableGreedyHidEnabled = false
+    private var hidStreaming = false
+    private var hidAcceptedPrefix = ""
+    private var hidFinalReceived = false
+    private val hidSending get() = hidActive && (hidStreaming || hidState.value == XasrTextLink.State.Finishing)
     private val hidProgress = MutableStateFlow<Int?>(null)
     val hidTextProgress = hidProgress.asStateFlow()
     private fun hidEligible() = controllerStarted &&
         connectedDevice?.bondState == BluetoothDevice.BOND_BONDED && predictionReleaseBarrier.canNotify &&
         keyboardNotificationsEnabled
 
-    /** Phone recognition sends only final text via configured Windows HexNumpad keyboard reports. */
+    /** Ordinary final-only transport, with an internal opt-in for strict append-only greedy text. */
     internal val hidTextTransport = object : com.patchself.codexmacro.audio.asr.XasrTransport {
         override val requiresReceiverLink = false
+        override val supportsStablePrefix get() = stableGreedyHidEnabled
         override val finalizationTimeoutMs = HidUnicodeText.finalizationTimeoutMs
         override val available = hidAvailable.asStateFlow()
         override val state = hidState.asStateFlow()
@@ -129,12 +135,17 @@ class CodexMicroService : Service(), MicTransport {
         override fun begin(): Boolean {
             if (!hidEligible() || hidActive || activePrediction != null || activeRadial != null || xasrText.active) return false
             hidActive = true
+            hidStreaming = stableGreedyHidEnabled
+            hidAcceptedPrefix = ""
+            hidFinalReceived = false
+            hidNextSendAt = 0L
             hidProgress.value = null
             hidState.value = XasrTextLink.State.Recording
             return true
         }
         override fun offer(text: String, final: Boolean): Boolean {
             if (!hidActive || !hidEligible() || hidState.value != XasrTextLink.State.Recording) return false
+            if (hidStreaming) return offerStableHidPrefix(text, final)
             if (!final) return true // No speculative write, backspace or draft replacement.
             val packets = HidUnicodeText.packets(text) ?: run {
                 // Validation occurs before any report: an overlong/unsupported result writes nothing.
@@ -148,6 +159,7 @@ class CodexMicroService : Service(), MicTransport {
                 return false
             }
             hidState.value = XasrTextLink.State.Finishing
+            hidFinalReceived = true
             return sendHidText(packets)
         }
         override fun cancel() {
@@ -158,14 +170,39 @@ class CodexMicroService : Service(), MicTransport {
         override fun abort() = abortHidText()
     }
 
+    /** Main-handler ownership, bounded pending reports, no host text acknowledgement. */
+    private fun offerStableHidPrefix(text: String, final: Boolean): Boolean {
+        if (hidFinalReceived || !text.startsWith(hidAcceptedPrefix) ||
+            (final && text.isBlank()) || activePrediction != null || activeRadial != null || xasrText.active) {
+            abortHidText()
+            return false
+        }
+        val suffix = text.substring(hidAcceptedPrefix.length)
+        if (suffix.isNotEmpty()) {
+            val packets = HidUnicodeText.suffixPackets(suffix, hidSubmitted == 0)
+            if (packets == null || hidOutstanding + packets.size > 1 + HidUnicodeText.maxChars * HidUnicodeText.reportsPerCharacter) {
+                // Never silently drop a prefix or retry into potentially changed user text.
+                abortHidText()
+                return false
+            }
+            hidAcceptedPrefix = text
+            if (!sendHidText(packets)) return false
+        }
+        if (final) {
+            hidFinalReceived = true
+            hidState.value = XasrTextLink.State.Finishing
+            if (hidOutstanding == 0) finishHidText()
+        }
+        return true
+    }
+
     private fun sendHidText(packets: List<ByteArray>): Boolean {
         val peer = connectedDevice ?: run { abortHidText(); return false }
         val ch = keyboardInputReport ?: run { abortHidText(); return false }
         if (!hidEligible()) { abortHidText(); return false }
-        hidNextSendAt = 0L
-        hidProgress.value = 0
-        hidOutstanding = packets.size
-        hidSubmitted = packets.size
+        if (!hidStreaming) hidProgress.value = 0
+        hidOutstanding += packets.size
+        hidSubmitted += packets.size
         traceLink("HID text reports queued count=${packets.size}")
         if (packets.isEmpty()) {
             hidActive = false
@@ -174,7 +211,7 @@ class CodexMicroService : Service(), MicTransport {
         }
         packets.forEach { controlNotifications.addLast(QueuedGattNotification(peer, ch, it, hidText = true)) }
         pumpNotifications()
-        return true
+        return hidActive || hidState.value == XasrTextLink.State.Finished
     }
 
     private fun completeHidText(n: QueuedGattNotification, success: Boolean): Boolean {
@@ -184,27 +221,37 @@ class CodexMicroService : Service(), MicTransport {
             blockPredictionTransport(n.device, "HID text delivery failed")
             return false
         }
-        if (--hidOutstanding <= 0) {
-            hidActive = false
-            hidOutstanding = 0
-            hidState.value = XasrTextLink.State.Finished
-            hidProgress.value = 100
-            traceLink("HID text transport complete count=$hidSubmitted; host input unverified")
-            hidSubmitted = 0
-            hidNextSendAt = 0L
-            handler.removeCallbacks(hidPacer)
+        hidOutstanding = (hidOutstanding - 1).coerceAtLeast(0)
+        if (hidOutstanding == 0 && hidFinalReceived) {
+            finishHidText()
         } else {
-            if (n.value.all { it == 0.toByte() } && hidSubmitted > 0) {
+            if (hidFinalReceived && n.value.all { it == 0.toByte() } && hidSubmitted > 0) {
                 hidProgress.value = ((hidSubmitted - hidOutstanding) * 100 / hidSubmitted).coerceIn(0, 99)
             }
+            // Preserve pacing even if the streaming queue drains between recognition updates.
             hidNextSendAt = SystemClock.elapsedRealtime() + HidUnicodeText.delayAfter(n.value)
         }
         return true
     }
 
+    private fun finishHidText() {
+        hidActive = false
+        hidOutstanding = 0
+        hidState.value = XasrTextLink.State.Finished
+        hidProgress.value = 100
+        traceLink("HID text transport complete count=$hidSubmitted; host input unverified")
+        hidSubmitted = 0
+        hidNextSendAt = 0L
+        hidAcceptedPrefix = ""
+        hidFinalReceived = false
+        hidStreaming = false
+        handler.removeCallbacks(hidPacer)
+    }
+
     private fun abortHidText() {
         if (!hidActive) return
         val mayHold = hidOutstanding > 0
+        val mayHaveEnteredText = hidSubmitted > 0
         traceLink("HID text transport interrupted queued=$hidSubmitted remaining=$hidOutstanding")
         hidActive = false
         hidOutstanding = 0
@@ -213,7 +260,10 @@ class CodexMicroService : Service(), MicTransport {
         hidProgress.value = null
         handler.removeCallbacks(hidPacer)
         controlNotifications.removeIf { it.hidText }
-        hidState.value = if (mayHold) XasrTextLink.State.Unconfirmed else XasrTextLink.State.Cancelled
+        hidAcceptedPrefix = ""
+        hidFinalReceived = false
+        hidStreaming = false
+        hidState.value = if (mayHaveEnteredText) XasrTextLink.State.Unconfirmed else XasrTextLink.State.Cancelled
         if (mayHold) {
             keyboardInputReport?.value = ByteArray(CodexProtocol.keyboardReportSize)
             connectedDevice?.let { blockPredictionTransport(it, "HID text aborted; neutralize by disconnect") }
@@ -1715,8 +1765,9 @@ class CodexMicroService : Service(), MicTransport {
     }
 
     private fun resetNotifications() {
-        if (hidActive) hidState.value = if (hidOutstanding > 0) XasrTextLink.State.Unconfirmed else XasrTextLink.State.Cancelled
+        if (hidActive) hidState.value = if (hidSubmitted > 0) XasrTextLink.State.Unconfirmed else XasrTextLink.State.Cancelled
         hidActive=false;hidOutstanding=0;hidSubmitted=0;hidNextSendAt=0;hidAvailable.value=false;hidProgress.value=null
+        hidAcceptedPrefix="";hidFinalReceived=false;hidStreaming=false
         handler.removeCallbacks(hidPacer)
         abortXasrText()
         activeRadial = null

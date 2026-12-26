@@ -127,6 +127,7 @@ internal object XasrWarmModel {
     }
 
     class Lease(private val recognizer: XasrRecognizer, private val release: () -> Unit) : LocalRecognitionLease {
+        override val supportsStableGreedyPrefix = true
         override fun newSession(onText: (String, Boolean) -> Unit): LocalRecognitionStream = recognizer.newSession(onText)
         private val closed = AtomicBoolean(false)
         override fun close() { if (closed.compareAndSet(false, true)) release() }
