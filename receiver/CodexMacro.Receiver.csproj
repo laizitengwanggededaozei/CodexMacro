@@ -11,7 +11,7 @@
     <Description>Local Bluetooth audio receiver for Codex Macro</Description>
     <!-- Use the existing Android product-series version. Beta revision and source
          identity are recorded separately by the release tag, CI commit and SHA256. -->
-    <Version>$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(MSBuildProjectDirectory)/../app/build.gradle.kts')), '(?&lt;=versionName = &quot;)[0-9]+\.[0-9]+\.[0-9]+(?=&quot;)').Value)</Version>
+    <Version>$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(MSBuildProjectDirectory)/../app/build.gradle.kts')), '(?&lt;=versionName = &quot;)[0-9]+\.[0-9]+\.[0-9]+(?=(?:-beta\.[0-9]+)?&quot;)').Value)</Version>
     <InformationalVersion>$(Version)</InformationalVersion>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
   </PropertyGroup>
