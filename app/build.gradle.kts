@@ -1,4 +1,14 @@
 import java.util.Properties
+import java.security.MessageDigest
+import java.net.URI
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import org.gradle.api.DefaultTask
+import org.gradle.api.file.RegularFileProperty
+import org.gradle.api.provider.Property
+import org.gradle.api.tasks.Input
+import org.gradle.api.tasks.OutputFile
+import org.gradle.api.tasks.TaskAction
 
 plugins {
     alias(libs.plugins.android.application)
@@ -30,8 +40,8 @@ android {
         minSdk = 28
         targetSdk = 37
         // 4 was shipped in beta.1 and beta.2. Never reuse a published code.
-        versionCode = providers.gradleProperty("codexMacroFixtureVersionCode").orNull?.toInt() ?: 5
-        versionName = "0.3.0"
+        versionCode = providers.gradleProperty("codexMacroFixtureVersionCode").orNull?.toInt() ?: 8
+        versionName = "0.3.0-beta.5"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -63,10 +73,68 @@ android {
     }
     buildFeatures {
         compose = true
+        resValues = true
     }
+    // Keep a single universal APK smaller; Android extracts the native libraries on install.
+    // The CI check verifies the original native bytes and ELF segment alignment.
+    packaging { jniLibs { useLegacyPackaging = true } }
+}
+
+// Public, fixed Sherpa runtime; model weights are downloaded only after selection.
+// Keep the AAR as a build artifact, not a committed binary or mutable JitPack ref.
+abstract class FetchSherpaRuntime : DefaultTask() {
+    @get:Input abstract val expectedSha256: Property<String>
+    @get:Input abstract val sourceUrl: Property<String>
+    @get:OutputFile abstract val targetFile: RegularFileProperty
+
+    @TaskAction fun fetch() {
+        val target = targetFile.get().asFile
+        val hash = expectedSha256.get()
+        fun digest(file: File): String = file.inputStream().buffered().use { input ->
+            val md = MessageDigest.getInstance("SHA-256")
+            val buf = ByteArray(65536)
+            while (true) {
+                val n = input.read(buf)
+                if (n < 0) break
+                md.update(buf, 0, n)
+            }
+            md.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
+        }
+        if (target.isFile && digest(target) == hash) return
+        target.parentFile.mkdirs()
+        val temporary = File(target.parentFile, target.name + ".part")
+        try {
+            val connection = URI(sourceUrl.get()).toURL().openConnection()
+            connection.connectTimeout = 15000
+            connection.readTimeout = 60000
+            connection.getInputStream().buffered().use { input ->
+                temporary.outputStream().buffered().use { output ->
+                    val buffer = ByteArray(65536)
+                    var count = 0L
+                    while (true) {
+                        val n = input.read(buffer)
+                        if (n < 0) break
+                        count += n
+                        check(count <= 45L * 1024 * 1024) { "Sherpa AAR exceeds allowed size" }
+                        output.write(buffer, 0, n)
+                    }
+                }
+            }
+            check(digest(temporary) == hash) { "Sherpa AAR SHA-256 mismatch" }
+            Files.move(temporary.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        } finally { temporary.delete() }
+    }
+}
+val sherpaAar = layout.buildDirectory.file("verified-deps/sherpa-onnx-static-link-onnxruntime-2.0.3.aar")
+val fetchSherpaRuntime = tasks.register<FetchSherpaRuntime>("fetchSherpaRuntime") {
+    expectedSha256.set("7744a3a8f08f017d59c2d8ed8d9b700345561f5abe9f4e06dc6eaef3a0b977b4")
+    sourceUrl.set("https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.3/sherpa-onnx-static-link-onnxruntime-2.0.3.aar")
+    targetFile.set(sherpaAar)
 }
 
 dependencies {
+    implementation(files(sherpaAar).builtBy(fetchSherpaRuntime))
+    implementation("org.apache.commons:commons-compress:1.27.1")
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.compose.material3)

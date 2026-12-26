@@ -3,6 +3,7 @@ package com.patchself.codexmacro.ui.components
 import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.annotation.DrawableRes
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -16,21 +17,25 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.material3.Surface
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -45,19 +50,25 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.onClick as semanticClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -67,6 +78,9 @@ import com.patchself.codexmacro.bluetooth.CustomKeyBinding
 import com.patchself.codexmacro.protocol.CodexProtocol
 import com.patchself.codexmacro.protocol.ThreadLight
 import com.patchself.codexmacro.ui.theme.CodexMacroTheme
+import com.patchself.codexmacro.ui.MicPresentation
+import com.patchself.codexmacro.ui.MicPhase
+import com.patchself.codexmacro.ui.MicTouch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -104,6 +118,7 @@ fun AgentKey(
     HardwareKey(
         symbol = "+",
         description = stringResource(R.string.agent_description, index + 1),
+        compactLabel = (index + 1).toString(),
         showLabel = showLabel,
         enabled = enabled,
         glow = statusColor.copy(alpha = lightAlpha),
@@ -124,20 +139,39 @@ fun CommandKey(
     modifier: Modifier = Modifier,
     description: String? = null,
     onClick: (() -> Unit)? = null,
+    mic: MicPresentation? = null,
+    micTouch: ((MicTouch) -> Unit)? = null,
+    micDetail: String? = null,
+    receiverLinked: Boolean = false,
     onKey: (String, Int, Int?) -> Unit,
 ) {
     val label = localizedKeycapLabel(keycap)
+    val recording = id == "ACT10" && mic?.recording == true
+    val micActive = id == "ACT10" && (recording || mic?.keyHeld == true)
+    val visibleLabel = when {
+        recording -> stringResource(if (mic?.phase == MicPhase.RecordingHeadset)
+            R.string.phone_mic_headset_recording_short else R.string.phone_mic_recording_short)
+        micActive && mic?.phase == MicPhase.Connecting -> stringResource(R.string.phone_mic_connecting_short)
+        micActive -> stringResource(R.string.phone_mic_active_short)
+        else -> label
+    }
     HardwareKey(
         symbol = if (keycap.iconRes() == null) keycap.glyph else null,
         iconRes = keycap.iconRes(),
         description = description ?: label,
-        label = label,
+        label = visibleLabel,
         largeIcon = keycap == CommandKeycap.Mic,
-        showLabel = showLabel,
+        micLamp = if (mic != null && id == "ACT10") receiverLinked else null,
+        recording = recording || (micActive && mic?.phoneInput == false),
+        statusDetail = micDetail,
+        hapticOnPress = id != "ACT10",
+
+        showLabel = showLabel || micActive,
         enabled = enabled,
         glow = glow,
         modifier = modifier,
         onClick = onClick,
+        micTouch = micTouch,
         onPress = { onKey(id, 1, null) },
         onRelease = { onKey(id, 0, null) },
     )
@@ -244,12 +278,18 @@ private fun HardwareKey(
     customIconUri: String? = null,
     description: String,
     label: String = description,
+    compactLabel: String? = null,
     largeIcon: Boolean = false,
+    micLamp: Boolean? = null,
+    recording: Boolean = false,
+    statusDetail: String? = null,
+    hapticOnPress: Boolean = true,
     showLabel: Boolean,
     enabled: Boolean,
     glow: Color,
     modifier: Modifier,
     onClick: (() -> Unit)? = null,
+    micTouch: ((MicTouch) -> Unit)? = null,
     onPress: () -> Unit,
     onRelease: () -> Unit,
 ) {
@@ -257,17 +297,61 @@ private fun HardwareKey(
     val clickInteraction = remember { MutableInteractionSource() }
     val clickedPressed by clickInteraction.collectIsPressedAsState()
     val isPressed = pressed || clickedPressed
-    val haptics = LocalHapticFeedback.current
-    val face = if (isPressed) Color(0xFFE6E4DE) else Color(0xFFF9F8F4)
+    val haptics = LocalControllerHaptics.current
+    val lampColor by animateColorAsState(if (micLamp == true) Color(0xFF86C8A4) else Color.Transparent,
+        animationSpec = tween(200), label = "receiver-lamp")
+    val face = when {
+        recording -> Color(0xFFFAE8E2)
+        isPressed -> Color(0xFFE6E4DE)
+        else -> Color(0xFFF9F8F4)
+    }
     val content = if (glow.luminance() > 0.65f) Color(0xFF33302B) else Color(0xFF242320)
     val visibleGlow = if (enabled) glow else Color.Transparent
-    val inputModifier = if (onClick == null) {
+    val currentMicTouch by rememberUpdatedState(micTouch)
+    val currentEnabled by rememberUpdatedState(enabled)
+    val inputModifier = if (micTouch != null) {
+        // The threshold classifies release only; capture is requested immediately on down.
+        // Stable pointerInput keys prevent a recording-state recomposition from canceling the gesture.
+        Modifier.pointerInput(description, micTouch != null) {
+            awaitEachGesture {
+                val down = awaitFirstDown()
+                if (!currentEnabled) return@awaitEachGesture
+                down.consume()
+                pressed = true
+                var released = false
+                try {
+                    currentMicTouch?.invoke(MicTouch.Down)
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Main)
+                        if (event.changes.any { it.id != down.id && it.pressed }) break
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        val position = change.position
+                        if (change.isConsumed || position.x < 0 || position.y < 0 ||
+                            position.x >= size.width || position.y >= size.height) break
+                        if (!change.pressed) {
+                            change.consume()
+                            released = true
+                            currentMicTouch?.invoke(if (change.uptimeMillis - down.uptimeMillis >= viewConfiguration.longPressTimeoutMillis)
+                                MicTouch.LongUp else MicTouch.ShortUp)
+                            break
+                        }
+                        // An ancestor may have consumed movement later in the same event.
+                        val finalEvent = awaitPointerEvent(PointerEventPass.Final)
+                        if (finalEvent.changes.any { it.id == down.id && it.isConsumed }) break
+                    }
+                } finally {
+                    pressed = false
+                    if (!released) currentMicTouch?.invoke(MicTouch.Cancel)
+                }
+            }
+        }
+    } else if (onClick == null) {
         Modifier.pointerInput(enabled, description) {
             if (!enabled) return@pointerInput
             awaitEachGesture {
-                awaitFirstDown(requireUnconsumed = false)
+                awaitFirstDown()
                 pressed = true
-                haptics.performHapticFeedback(HapticFeedbackType.KeyboardTap)
+                if (hapticOnPress) haptics.play(HapticCue.Key)
                 onPress()
                 try {
                     waitForUpOrCancellation()
@@ -288,10 +372,12 @@ private fun HardwareKey(
         modifier = modifier
             .alpha(if (enabled) 1f else 0.68f)
             .shadow(if (!enabled) 0.dp else if (isPressed) 2.dp else 7.dp, keyShape)
-            .border(1.dp, if (enabled) glow else Color(0xFFB8BFBB), keyShape)
+            .border(1.dp, if (recording) Color(0xFFC57B6A) else if (enabled) glow else Color(0xFFB8BFBB), keyShape)
             .semantics {
                 role = Role.Button
                 contentDescription = description
+                if (statusDetail != null) stateDescription = statusDetail
+                if (micTouch != null && enabled && onClick != null) semanticClick { onClick.invoke(); true }
                 if (!enabled) disabled()
             }
             .then(inputModifier),
@@ -299,7 +385,7 @@ private fun HardwareKey(
         color = face,
         contentColor = content,
     ) {
-        Box(
+        BoxWithConstraints(
             Modifier.fillMaxSize().background(Brush.radialGradient(listOf(visibleGlow, Color.Transparent))),
             contentAlignment = Alignment.Center,
         ) {
@@ -310,29 +396,58 @@ private fun HardwareKey(
                     .clip(CircleShape)
                     .hardwareKeyFingerDivot(isPressed, enabled),
             )
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            if (micLamp != null) {
+                // Receiver-link lamp is independent from active recording, which changes the key face and label.
+                Box(Modifier.align(Alignment.TopEnd).padding(7.dp).size(7.dp).background(lampColor, CircleShape))
+            }
+            val iconSize = minOf(if (largeIcon) 28.dp else 25.dp, minOf(maxWidth, maxHeight) * 0.42f)
+            val labelLineHeight = if (minOf(maxWidth, maxHeight) < 60.dp) 10.sp else androidx.compose.ui.unit.TextUnit.Unspecified
+            // The number must survive in every font/locale. Measure the full cap
+            // in exactly the label's style and compare to its available width.
+            // Only an Agent key has a numeric fallback; no font reduction.
+            val shownLabel = if (compactLabel != null && showLabel) {
+                val measurer = rememberTextMeasurer()
+                val style = LocalTextStyle.current.merge(TextStyle(fontSize = 8.sp,
+                    fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, lineHeight = labelLineHeight))
+                val fullWidth = measurer.measure(AnnotatedString(label), style = style,
+                    maxLines = 1, softWrap = false).size.width
+                val available = with(LocalDensity.current) { maxWidth.roundToPx() - 2 * 2.dp.roundToPx() }
+                if (fullWidth > available) compactLabel else label
+            } else label
+            val singleLatinWord = shownLabel.isNotEmpty() && shownLabel.all { it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' }
+            // Agent captions are measured to fit on one line above; do not let
+            // the centered paragraph soft-wrap or relocate their slot number.
+            val singleLineLabel = compactLabel != null || singleLatinWord
+            Column(Modifier.padding(horizontal = 2.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 val customIcon = rememberUploadedIcon(customIconUri)
                 if (customIcon != null) {
                     Image(
                         bitmap = customIcon,
                         contentDescription = null,
-                        modifier = Modifier.size(25.dp),
+                        modifier = Modifier.size(iconSize),
                     )
                 } else if (iconRes != null) {
                     Image(
                         painter = painterResource(iconRes),
                         contentDescription = null,
-                        modifier = Modifier.size(if (largeIcon) 28.dp else 25.dp),
+                        modifier = Modifier.size(iconSize),
                     )
                 } else {
                     Text(
                         text = symbol.orEmpty(),
                         fontSize = if (symbol.orEmpty().length > 3) 11.sp else 20.sp,
                         fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
                 if (showLabel) {
-                    Text(label, fontSize = 8.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+                    // A single Latin word should not break in the middle on a
+                    // compact large-text key (e.g. Approv/e). Keep its full semantic
+                    // description, user font scale and the native key target.
+                    Text(shownLabel, fontSize = 8.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
+                        lineHeight = labelLineHeight, softWrap = !singleLineLabel,
+                        maxLines = if (singleLineLabel) 1 else 2, overflow = TextOverflow.Ellipsis)
                 }
             }
         }

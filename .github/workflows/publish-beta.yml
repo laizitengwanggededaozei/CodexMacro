@@ -15,11 +15,6 @@ on:
         required: false
         default: false
         type: boolean
-      allow_unsigned_windows:
-        description: Explicitly allow unsigned Windows executable in this public beta (not a trusted release)
-        required: false
-        default: false
-        type: boolean
 permissions:
   actions: read
   contents: write
@@ -38,9 +33,7 @@ jobs:
       BUILD_RUN: ${{ inputs.build_run }}
       RELEASE_TAG: ${{ inputs.release_tag }}
       EXPECTED_ANDROID_CERT: ${{ vars.ANDROID_RELEASE_CERT_SHA256 }}
-      EXPECTED_WINDOWS_CERT: ${{ vars.WINDOWS_RELEASE_CERT_THUMBPRINT }}
       LEGACY_REINSTALL: ${{ inputs.allow_legacy_android_reinstall }}
-      ALLOW_UNSIGNED_WINDOWS: ${{ inputs.allow_unsigned_windows }}
     steps:
       - uses: actions/checkout@v4
       - name: Validate exact successful main build and new beta tag
@@ -52,7 +45,7 @@ jobs:
           notes="docs/release-notes/$RELEASE_TAG.md"
           test -s "$notes"
           test -s LICENSE
-          test -s docs/release-notes/THIRD-PARTY-NOTICES.txt
+          test -s app/src/main/assets/licenses/THIRD-PARTY-NOTICES.txt
           gh api "repos/$GH_REPO/actions/runs/$BUILD_RUN" > run.json
           jq -e --arg sha "$SOURCE_COMMIT" --arg repo "$GH_REPO" '
             .head_sha == $sha and .head_branch == "main" and
@@ -79,10 +72,9 @@ jobs:
         run: |
           set -euo pipefail
           version="${RELEASE_TAG#v}"
-          mkdir -p /tmp/beta/android /tmp/beta/windows dist
+          mkdir -p /tmp/beta/android dist
           [[ "$EXPECTED_ANDROID_CERT" =~ ^[[:xdigit:]]{64}$ ]] || { echo "Configure persistent Android release signing first" >&2; exit 1; }
           gh run download "$BUILD_RUN" -n CodexMacro-android-release -D /tmp/beta/android
-          gh run download "$BUILD_RUN" -n CodexMacro-receiver-win-x64 -D /tmp/beta/windows
           # The previous *published* beta is the real compatibility baseline, not a
           # manually entered version. Never compare only APK filename or source.
           gh release list --limit 100 --repo "$GH_REPO" --json tagName,isDraft,isPrerelease > /tmp/beta/releases.json
@@ -108,16 +100,13 @@ jobs:
           actual_android_sha="$(sha256sum /tmp/beta/android/app-release.apk | cut -d' ' -f1)"
           receipt_android_sha="$(tail -1 /tmp/beta/android/android-release-receipt.txt | cut -d' ' -f1)"
           [[ "$actual_android_sha" == "$receipt_android_sha" ]]
-          windows=/tmp/beta/windows/CodexMacro.Receiver.exe
-          receipt=/tmp/beta/windows/windows-signature.json
-          windows_note="$(bash scripts/verify-release-policy.sh windows-receipt "$windows" "$receipt" "$EXPECTED_WINDOWS_CERT" "$ALLOW_UNSIGNED_WINDOWS")"
           cp /tmp/beta/android/app-release.apk "dist/CodexMacro-$version-Android.apk"
-          cp "$windows" "dist/CodexMacro-$version-Windows.exe"
           cp LICENSE dist/LICENSE.txt
-          cp docs/release-notes/THIRD-PARTY-NOTICES.txt dist/THIRD-PARTY-NOTICES.txt
-          (cd dist; sha256sum *.apk *.exe > SHA256SUMS.txt)
+          cp app/src/main/assets/licenses/THIRD-PARTY-NOTICES.txt dist/THIRD-PARTY-NOTICES.txt
+          unzip -p "dist/CodexMacro-$version-Android.apk" assets/licenses/THIRD-PARTY-NOTICES.txt | cmp -s dist/THIRD-PARTY-NOTICES.txt -
+          (cd dist; sha256sum *.apk > SHA256SUMS.txt)
           cp "docs/release-notes/$RELEASE_TAG.md" /tmp/beta/notes.md
-          printf '\n\nBuild provenance: [source %s](https://github.com/%s/tree/%s) · [successful CI run %s](https://github.com/%s/actions/runs/%s)\n\nAndroid signer SHA-256: %s. %s\n\n%s\n\nReal-device acceptance is separate from CI.\n' "$SOURCE_COMMIT" "$GH_REPO" "$SOURCE_COMMIT" "$BUILD_RUN" "$GH_REPO" "$BUILD_RUN" "$EXPECTED_ANDROID_CERT" "$migration_note" "$windows_note" >> /tmp/beta/notes.md
+          printf '\n\nBuild provenance: [source %s](https://github.com/%s/tree/%s) · [successful CI run %s](https://github.com/%s/actions/runs/%s)\n\nAndroid signer SHA-256: %s. %s\n\nAndroid-only beta: no Windows receiver asset.\n\nReal-device acceptance is separate from CI.\n' "$SOURCE_COMMIT" "$GH_REPO" "$SOURCE_COMMIT" "$BUILD_RUN" "$GH_REPO" "$BUILD_RUN" "$EXPECTED_ANDROID_CERT" "$migration_note" >> /tmp/beta/notes.md
       - name: Create an unpublished draft for human review
         shell: bash
         run: |

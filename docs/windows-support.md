@@ -10,7 +10,7 @@ Use a test chat, not a real pending approval or a production coding session.
 
 1. On Android grant Nearby devices. Start the controller and confirm it advertises as Codex Micro.
 2. On Windows use Settings > Bluetooth & devices > Add device > Bluetooth. If previously paired with this controller, forget only that stale pairing first; do not reset other devices.
-3. Open a current ChatGPT Desktop build with Micro support. Look for Settings > Codex Micro. Verify it detects the device and the Android controller reaches CONNECTED on layer 1.
+3. Open a current ChatGPT Desktop build with Micro support. Look for Settings > Codex Micro. Verify it detects the device and the Android controller reaches CONTROLS READY (called CONNECTED in older builds) on layer 1.
 4. Verify two-way task status for two test chats and manual task switching. Use an explicitly reviewed harmless approval prompt to test Approve and Decline separately. Test Send only with a harmless draft, and verify one press does not submit twice.
 5. Disconnect/reconnect and restart the desktop app once. Verify the status and commands recover without re-pairing. If the test fails, stop at the first failed stage and collect the metadata below.
 

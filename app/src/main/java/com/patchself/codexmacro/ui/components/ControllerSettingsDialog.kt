@@ -39,6 +39,8 @@ fun ControllerSettingsDialog(
     onOpenLayerEditor: () -> Unit,
     onDismiss: () -> Unit,
     onOpenMicSettings: (() -> Unit)? = null,
+    hapticsEnabled: Boolean = true,
+    onHapticsChange: (Boolean) -> Unit = {},
 ) {
     Dialog(onDismissRequest = onDismiss) {
         Surface(
@@ -53,6 +55,8 @@ fun ControllerSettingsDialog(
                 onDismiss = onDismiss,
                 onOpenLayerEditor = onOpenLayerEditor,
                 onOpenMicSettings = onOpenMicSettings,
+                hapticsEnabled = hapticsEnabled,
+                onHapticsChange = onHapticsChange,
             )
         }
     }
@@ -66,6 +70,8 @@ internal fun SettingsContent(
     onOpenLayerEditor: () -> Unit,
     modifier: Modifier = Modifier,
     onOpenMicSettings: (() -> Unit)? = null,
+    hapticsEnabled: Boolean = true,
+    onHapticsChange: (Boolean) -> Unit = {},
 ) {
     Column(
         modifier = modifier.padding(22.dp).verticalScroll(rememberScrollState()),
@@ -94,6 +100,18 @@ internal fun SettingsContent(
             description = stringResource(R.string.settings_show_key_labels_description),
             checked = settings.showKeyLabels,
             onCheckedChange = { onSettingsChange(settings.copy(showKeyLabels = it)) },
+        )
+        SettingToggle(
+            title = stringResource(R.string.settings_focus_composer),
+            description = stringResource(R.string.settings_focus_composer_description),
+            checked = settings.focusComposerBeforeTab,
+            onCheckedChange = { onSettingsChange(settings.copy(focusComposerBeforeTab = it)) },
+        )
+        SettingToggle(
+            title = stringResource(R.string.settings_haptics),
+            description = stringResource(R.string.settings_haptics_description),
+            checked = hapticsEnabled,
+            onCheckedChange = onHapticsChange,
         )
         SettingToggle(
             title = stringResource(R.string.settings_bluetooth_logging),
