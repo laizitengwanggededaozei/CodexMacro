@@ -33,8 +33,11 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.patchself.codexmacro.R
@@ -173,6 +176,15 @@ internal fun CrossKey(
     val selected = cross.selected == target
     val shape = RoundedCornerShape(12.dp)
     val description = stringResource(target.label)
+    // The borrowed slots mirror their layer-one native function. The direction
+    // protocol and location remain unchanged; no inferred mapping on other layers.
+    val functionLabel = when (target) {
+        CrossTarget.Up -> stringResource(R.string.agent_description, 2)
+        CrossTarget.Left -> stringResource(R.string.agent_description, 4)
+        CrossTarget.Right -> stringResource(R.string.agent_description, 6)
+        CrossTarget.Down -> stringResource(R.string.keycap_reject)
+        CrossTarget.Center, CrossTarget.Stick -> null
+    }
     Box(
         modifier.crossSlot(cross, target)
             .shadow(if (selected) 1.dp else 3.dp, shape)
@@ -180,6 +192,7 @@ internal fun CrossKey(
             .border(if (selected) 2.dp else 1.dp, if (selected) Color(0xFF478C68) else Color(0xFFC5D1C8), shape)
             .semantics {
                 contentDescription = description
+                if (functionLabel != null) stateDescription = functionLabel
                 role = Role.Button
                 this.selected = selected
                 onClick {
@@ -188,7 +201,12 @@ internal fun CrossKey(
             },
         contentAlignment = Alignment.Center,
     ) {
-        Text(target.icon, fontSize = 29.sp, fontWeight = FontWeight.Medium, color = Color(0xFF313B34))
+        if (functionLabel == null) {
+            Text(target.icon, fontSize = 29.sp, fontWeight = FontWeight.Medium, color = Color(0xFF313B34))
+        } else {
+            Text(functionLabel, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFF313B34),
+                textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
     }
 }
 

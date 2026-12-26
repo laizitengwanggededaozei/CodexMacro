@@ -29,6 +29,7 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.test.platform.app.InstrumentationRegistry
 import com.patchself.codexmacro.bluetooth.ControllerSettings
@@ -445,6 +446,25 @@ class ControllerGestureTest {
         directions.forEach { (label, slot, _) ->
             assertEquals(slot, bounds(label))
             composeRule.onNodeWithContentDescription(label).assertIsEnabled()
+        }
+        // Actual visible captions, not just semantics: the same four directional
+        // reports now explain their native function in every viewport.
+        val functionLabels = listOf(
+            context.getString(R.string.agent_description, 2),
+            context.getString(R.string.agent_description, 4),
+            context.getString(R.string.agent_description, 6),
+            context.getString(R.string.keycap_reject)
+        )
+        for ((index, label) in functionLabels.withIndex()) {
+            val key = composeRule.onNodeWithContentDescription(directions[index].first)
+            assertEquals(label, key.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
+            val caption = composeRule.onNodeWithText(label, useUnmergedTree = true).assertIsDisplayed()
+            val layouts = mutableListOf<TextLayoutResult>()
+            caption.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { get -> assertTrue(get(layouts)) }
+            val layout = layouts.first { it.layoutInput.text.text == label }
+            assertTrue("Function caption clipped: $label", layout.lineCount in 1..2 &&
+                layout.getLineEnd(layout.lineCount - 1, visibleEnd = true) == label.length &&
+                (0 until layout.lineCount).none { layout.isLineEllipsized(it) })
         }
         assertEquals(row2[2], bounds("Cancel direction"))
         composeRule.onNodeWithContentDescription("Agent 1").assertIsNotEnabled()
