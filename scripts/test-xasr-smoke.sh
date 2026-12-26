@@ -62,17 +62,9 @@ wav_sha=$(sha256sum "$work/xasr-smoke.wav" | cut -d' ' -f1)
 device_wav_sha=$(adb shell run-as "$pkg" sha256sum no_backup/xasr-smoke.wav | tr -d '\r' | cut -d' ' -f1)
 test "$wav_sha" = "$device_wav_sha"
 printf 'source=%s\nmodel_archive_sha256=%s\nfixture_wav_sha256=%s\n' "$GITHUB_SHA" "$sha" "$wav_sha" > "$out/xasr-smoke-receipt.txt"
-timeout 180 adb shell am instrument -w -e xasrSmoke true -e class "$pkg.audio.asr.XasrSmokeTest" \
-    "$pkg.test/androidx.test.runner.AndroidJUnitRunner" | tr -d '\r' | tee "$out/xasr-smoke-test.txt"
-grep -Fxq 'OK (1 test)' "$out/xasr-smoke-test.txt"
-if grep -Eq 'INSTRUMENTATION_FAILED|FAILURES!!!|^INSTRUMENTATION_STATUS_CODE: -|^I+$' "$out/xasr-smoke-test.txt"; then exit 1; fi
-# Only this tag emits timing metadata. No transcript, private draft or user audio.
-adb logcat -d -s XasrSmoke:I '*:S' | grep 'fixture_verified_ms=' | tee "$out/xasr-smoke-timing.txt"
-echo '- X-ASR real Android JNI: verified public WAV, streaming partials and bilingual final (offline decoding only; not physical microphone/host latency).' >> "$GITHUB_STEP_SUMMARY"
-cat "$out/xasr-smoke-timing.txt" >> "$GITHUB_STEP_SUMMARY"
-
-timeout 180 adb shell am instrument -w -e xasrSmoke true -e class "$pkg.audio.asr.HoldRuntimeTest" \
-    "$pkg.test/androidx.test.runner.AndroidJUnitRunner" | tr -d '\r' | tee "$out/hold-runtime-test.txt"
-grep -Fxq 'OK (1 test)' "$out/hold-runtime-test.txt"
-if grep -Eq 'INSTRUMENTATION_FAILED|FAILURES!!!|^INSTRUMENTATION_STATUS_CODE: -|^I+$' "$out/hold-runtime-test.txt"; then exit 1; fi
-adb logcat -d -s HoldRuntime:I '*:S' | grep 'gesture=hold' | tee "$out/hold-runtime-timing.txt"
+timeout 240 adb shell am instrument -w -e xasrSmoke true -e class "$pkg.audio.asr.EndpointDiagnosticTest" \
+    "$pkg.test/androidx.test.runner.AndroidJUnitRunner" | tr -d '\r' | tee "$out/endpoint-diagnostic.txt"
+adb logcat -d -s EndpointDiagnostic:I '*:S' | tee "$out/endpoint-diagnostic-timing.txt"
+grep -Fxq 'OK (1 test)' "$out/endpoint-diagnostic.txt"
+if grep -Eq 'INSTRUMENTATION_FAILED|FAILURES!!!|^INSTRUMENTATION_STATUS_CODE: -|^I+$' "$out/endpoint-diagnostic.txt"; then exit 1; fi
+grep -F 'comparison_chars_unsegmented=' "$out/endpoint-diagnostic-timing.txt"
