@@ -1,0 +1,99 @@
+name: Diagnostic only — exact beta.5 release runtime
+on:
+  push:
+    branches: [diagnostic/release-runtime-39fee1ba-20261226]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  release-runtime:
+    if: github.repository == 'laizitengwanggededaozei/CodexMacro'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      BASE_SOURCE: 39fee1baa081f1a54e22cd3c03748ccb6bff2d08
+      BASE_BUILD_RUN: "51912951415"
+      BASE_RELEASE_SHA: 2895635e1befc000f5a7503af0179863680cdbe568e0667e359f20b8fe09f24e
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: platform-tools
+      - name: Verify exact base and only diagnostic changes
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "$BASE_SOURCE"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git diff --name-only "$BASE_SOURCE" HEAD | tee "$RUNNER_TEMP/diagnostic-diff.txt"
+          if grep -Ev '^(\.github/workflows/release-runtime-diagnostic\.yml|\.github/diagnostics/release-runtime\.sh|app/src/androidTest/java/com/patchself/codexmacro/audio/asr/ReleaseRuntimeDiagnosticTest\.kt)$' "$RUNNER_TEMP/diagnostic-diff.txt"; then
+            echo 'Unexpected application or release source change' >&2
+            exit 1
+          fi
+      - name: Build instrumented tests with disposable debug signer
+        run: ./gradlew -Pandroid.builder.sdkDownload=true :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Retrieve and verify the exact historical unsigned release payload
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BASE_BUILD_RUN" |
+            jq -e --arg sha "$BASE_SOURCE" '.head_sha == $sha and .conclusion == "success"' >/dev/null
+          work="$RUNNER_TEMP/release-runtime"
+          mkdir -p "$work" build/virtual
+          gh run download "$BASE_BUILD_RUN" -n CodexMacro-android-UNSIGNED-verification-only -D "$work"
+          src="$work/app/build/outputs/apk/release/app-release-unsigned.apk"
+          test -f "$src"
+          printf '%s  %s\n' "$BASE_RELEASE_SHA" "$src" | sha256sum -c -
+          signer="$(find "$ANDROID_HOME/build-tools" -maxdepth 2 -type f -name apksigner | sort -V | tail -1)"
+          test -n "$signer"
+          test -f "$HOME/.android/debug.keystore"
+          signed="$work/release-runtime-test.apk"
+          "$signer" sign --ks "$HOME/.android/debug.keystore" --ks-key-alias androiddebugkey \
+            --ks-pass pass:android --key-pass pass:android --out "$signed" "$src"
+          testapk=app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          cert() { "$signer" verify --print-certs "$1" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p'; }
+          release_cert="$(cert "$signed")"
+          test_cert="$(cert "$testapk")"
+          test -n "$release_cert"
+          test "$release_cert" = "$test_cert" || { echo 'BLOCKED: instrumentation signer mismatch'; exit 2; }
+          python3 - "$src" "$signed" <<'PY'
+          import sys, zipfile, hashlib
+          def payload(p):
+              with zipfile.ZipFile(p) as z:
+                  entries = [n for n in z.namelist() if not n.endswith('/') and not n.startswith('META-INF/')]
+                  assert len(entries) == len(set(entries)), 'Duplicate ZIP payload paths'
+                  return {n:(len(z.read(n)), hashlib.sha256(z.read(n)).hexdigest()) for n in entries}
+          a,b = map(payload,sys.argv[1:])
+          assert a == b, 'Release payload changed during test signing'
+          print('identical_non_META_INF_entries=' + str(len(a)))
+          PY
+          signed_sha="$(sha256sum "$signed" | cut -d' ' -f1)"
+          {
+            printf 'base_source=%s\nbase_run=%s\nbase_unsigned_sha256=%s\n' "$BASE_SOURCE" "$BASE_BUILD_RUN" "$BASE_RELEASE_SHA"
+            printf 'test_source=%s\nresigned_payload_sha256=%s\ninstrumentation_signer_sha256=%s\n' "$GITHUB_SHA" "$signed_sha" "$test_cert"
+            sha256sum "$testapk"
+          } > build/virtual/release-runtime-receipt.txt
+          printf 'RELEASE_TEST_APK=%s\nRELEASE_TEST_SHA=%s\n' "$signed" "$signed_sha" >> "$GITHUB_ENV"
+      - name: Cache pinned public X-ASR model archive
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/codexmacro-xasr-smoke/model.tar.bz2
+          key: codexmacro-xasr-smoke-v1-fa5f63d618e5a01526e275a358bb7772e403f84808a4769fba52cffd8160bf74
+      - name: Exercise installed non-debuggable release with actual JNI and capture
+        run: bash .github/diagnostics/release-runtime.sh
+      - name: Retain diagnostic receipts and logs only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-runtime-diagnostic-evidence
+          path: build/virtual
+          retention-days: 7
+          if-no-files-found: error
