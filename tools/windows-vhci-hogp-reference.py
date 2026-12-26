@@ -10,6 +10,8 @@ from bumble.device import Device
 from bumble.gatt import Characteristic, Descriptor, Service
 from bumble.pairing import PairingConfig, PairingDelegate
 from bleak import BleakClient
+from winrt.windows.devices.bluetooth import BluetoothLEDevice
+from winrt.windows.devices.enumeration import DeviceInformation
 from tests.integration.conftest import configure_and_power_on_bumble_peripheral, find_ble_device
 
 OUT=pathlib.Path("../evidence")
@@ -81,16 +83,24 @@ async def test_reference_hogp_real_windows(bumble_peripheral:Device):
     client=BleakClient(target,pair=True,timeout=35)
     error=None
     try:
-        await client.pair()
-        print("STAGE Windows pairing API returned success")
-        # HID services may be reserved by the OS even if a WinRT GATT client
-        # cannot access them; PnP enumeration is the distinct acceptance gate.
+        # Bleak WinRT only creates its requester during connect; pair=True
+        # performs actual WinRT pairing before GATT service discovery.
+        # HID services may be reserved by the OS, so PnP remains independent.
         try:
             await client.connect()
             print("STAGE WinRT GATT services", [s.uuid for s in client.services])
         except Exception as exc:
             print("WinRT GATT connection not established:",repr(exc))
             error=repr(exc)
+        requester = await BluetoothLEDevice.from_bluetooth_address_async(int(target.address.replace(":",""),16))
+        paired = False
+        if requester is not None:
+            try:
+                info=await DeviceInformation.create_from_id_async(requester.device_information.id)
+                paired=bool(info.pairing.is_paired)
+            finally:
+                requester.close()
+        print("STAGE actual Windows DeviceInformation paired=",paired)
         old={r["id"] for r in before}
         addr=target.address.replace(":","").upper()
         matched=[]
@@ -104,7 +114,8 @@ async def test_reference_hogp_real_windows(bumble_peripheral:Device):
             await asyncio.sleep(2)
         (OUT/"pnp-after.json").write_text(json.dumps(after,indent=2),encoding="utf-8")
         print("STAGE PnP reference-peer matched collections:",matched)
-        (OUT/"reference-receipt.json").write_text(json.dumps({"source":"39fee1baa081f1a54e22cd3c03748ccb6bff2d08","peer":"Bumble reference, not Android","pnp":PNP.hex(),"reportMap":MAP.hex(),"subscriptions":subscriptions,"matchedCollections":matched,"winrtConnectionError":error,"rawInputTested":False},indent=2),encoding="utf-8")
+        (OUT/"reference-receipt.json").write_text(json.dumps({"source":"39fee1baa081f1a54e22cd3c03748ccb6bff2d08","peer":"Bumble reference, not Android","pnp":PNP.hex(),"reportMap":MAP.hex(),"paired":paired,"subscriptions":subscriptions,"matchedCollections":matched,"winrtConnectionError":error,"rawInputTested":False},indent=2),encoding="utf-8")
+        assert paired,"BLOCKED/FAIL: actual Windows bond not confirmed"
         assert matched,"BLOCKED/FAIL: actual Windows HIDClass/Keyboard peer collection not proved"
         # Do not confuse an ordinary keyboard node with proof of the vendor
         # identity or Unicode input; actual HID usage and input remain distinct.
