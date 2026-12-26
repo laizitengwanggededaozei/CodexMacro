@@ -7,6 +7,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.platform.app.InstrumentationRegistry
+import com.patchself.codexmacro.MicPreviewState
 import com.patchself.codexmacro.audio.MicTransport
 import com.patchself.codexmacro.audio.PhoneMic
 import com.patchself.codexmacro.bluetooth.ControllerSettings
@@ -187,6 +188,9 @@ class LocalAsrMicTest {
             bytes.fill(0, offset, offset + count)
             count
         })
+        val preview = MicPreviewState()
+        mic.onLocalPreview = preview::update
+        var clearRequests = 0
         fun stop() { active.value = false; mic.release() }
         ui.setContent {
             CodexMacroTheme {
@@ -219,6 +223,11 @@ class LocalAsrMicTest {
             Thread.sleep(11_500)
             ui.runOnIdle {
                 assertTrue(mic.isBusy)
+                assertEquals(expected, preview.text)
+                assertTrue(preview.final)
+                assertFalse(preview.clearIfAccepted(mic.isBusy) { clearRequests++; true })
+                assertEquals(0, clearRequests)
+                assertEquals(expected, preview.text)
                 assertEquals(0, aborts.get())
                 assertTrue("draining" in states)
                 text.state.value = XasrTextLink.State.Finished
@@ -228,6 +237,47 @@ class LocalAsrMicTest {
             assertEquals(0, nativeEvents.get())
             val recovered = decodeWindowsHexReports(reports)
             assertEquals(expected, recovered)
+            ui.runOnIdle {
+                assertTrue(preview.clearIfAccepted(mic.isBusy) { clearRequests++; true })
+                assertEquals(1, clearRequests)
+                assertEquals("", preview.text)
+                assertFalse(preview.final)
+            }
+            // Real PhoneMic capture/decoder owner is reusable, with no stale
+            // callback or report from the finished session after clear.
+            val next = "New speech"
+            val nextFrames = AtomicInteger()
+            val nextLease = object : LocalRecognitionLease {
+                override fun newSession(onText: (String, Boolean) -> Unit): LocalRecognitionStream =
+                    object : LocalRecognitionStream {
+                        override fun acceptPcm16(samples: ShortArray, count: Int, sampleRate: Int) {
+                            if (nextFrames.getAndIncrement() == 0) onText(next, false)
+                        }
+                        override fun finish() { onText(next, true) }
+                        override fun close() = Unit
+                    }
+                override fun close() = Unit
+            }
+            val sentCount = reports.size
+            ui.runOnIdle {
+                assertEquals("", preview.text)
+                assertTrue(mic.pressLocal(link, text, nextLease))
+            }
+            ui.waitUntil(5000) { preview.text == next && nextFrames.get() > 0 }
+            ui.runOnIdle {
+                assertEquals(sentCount, reports.size)
+                mic.release()
+            }
+            ui.waitUntil(5000) { text.state.value == XasrTextLink.State.Finishing }
+            ui.runOnIdle {
+                assertEquals(next, preview.text)
+                assertTrue(preview.final)
+                assertEquals(next, decodeWindowsHexReports(reports.drop(sentCount)))
+                text.state.value = XasrTextLink.State.Finished
+            }
+            ui.waitUntil(5000) { !mic.isBusy }
+            assertEquals(0, aborts.get())
+            assertEquals(0, nativeEvents.get())
         } finally { ui.runOnIdle { mic.cancel() } }
     }
 }

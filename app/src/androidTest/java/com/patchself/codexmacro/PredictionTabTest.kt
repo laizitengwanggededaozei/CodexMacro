@@ -22,6 +22,7 @@ import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.platform.app.InstrumentationRegistry
@@ -242,7 +243,10 @@ class PredictionTabTest {
         val state = mutableStateOf(ControllerState(phase = ControllerPhase.CONNECTED,
             readiness = ControllerReadiness(bluetoothLinked = true, keyboardReady = true)))
         val mic = mutableStateOf(MicPresentation(localMode = true))
+        val preview = MicPreviewState().apply { update("Previous dictation", true) }
         var clears = 0
+        var accepted = true
+        var captureBusy = false
         val events = mutableListOf<String>()
         composeRule.setContent {
             CodexMacroTheme {
@@ -250,12 +254,31 @@ class PredictionTabTest {
                     onSettingsChange = {}, onStart = {}, onStop = {}, onOpenBluetoothSettings = {},
                     onKey = { id, action, _ -> events += "$id:$action" },
                     onShortcut = { _, _ -> events += "shortcut" }, onJoystick = { _, _ -> }, onCycleLayer = {},
-                    micPresentation = mic.value, hidClear = true, onClearComposer = { clears++ })
+                    micPresentation = mic.value.copy(previewText = preview.text), hidClear = true,
+                    onClearComposer = { preview.clearIfAccepted(captureBusy) { clears++; accepted } })
             }
         }
         val key = composeRule.onNodeWithContentDescription(context.getString(R.string.composer_clear_label))
+        composeRule.onAllNodesWithTag("speech-preview").assertCountEquals(1)
         key.assertIsEnabled().performTouchInput { click() }
-        composeRule.runOnIdle { assertEquals(1, clears); assertTrue(events.isEmpty()) }
+        composeRule.onAllNodesWithTag("speech-preview").assertCountEquals(0)
+        composeRule.runOnIdle {
+            assertEquals(1, clears); assertTrue(events.isEmpty())
+            assertEquals("", preview.text); assertTrue(!preview.final)
+            preview.update("Next dictation", true)
+            captureBusy = true // real activity guard also covers teardown after idle UI
+        }
+        key.assertIsEnabled().performTouchInput { click() }
+        composeRule.runOnIdle {
+            assertEquals(1, clears); assertEquals("Next dictation", preview.text)
+            captureBusy = false
+            accepted = false
+        }
+        key.performTouchInput { click() }
+        composeRule.runOnIdle {
+            assertEquals(2, clears); assertEquals("Next dictation", preview.text)
+            accepted = true
+        }
         for (phase in listOf(MicPhase.Connecting, MicPhase.RecordingPhone, MicPhase.RecordingHeadset, MicPhase.Draining)) {
             composeRule.runOnIdle { mic.value = MicPresentation(phase = phase, localMode = true) }
             key.assertIsNotEnabled().performTouchInput { click() }
@@ -265,7 +288,14 @@ class PredictionTabTest {
             state.value = state.value.copy(readiness = state.value.readiness.copy(keyboardReady = false))
         }
         key.assertIsNotEnabled().performTouchInput { click() }
-        composeRule.runOnIdle { assertEquals(1, clears); assertTrue(events.isEmpty()) }
+        composeRule.runOnIdle {
+            assertEquals(2, clears); assertTrue(events.isEmpty())
+            assertEquals("Next dictation", preview.text)
+            state.value = state.value.copy(readiness = state.value.readiness.copy(keyboardReady = true))
+        }
+        key.assertIsEnabled().performTouchInput { click() }
+        composeRule.onAllNodesWithTag("speech-preview").assertCountEquals(0)
+        composeRule.runOnIdle { assertEquals(3, clears); assertEquals("", preview.text); assertTrue(!preview.final) }
     }
 }
 

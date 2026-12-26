@@ -701,31 +701,39 @@ class CodexMicroService : Service(), MicTransport {
     }
 
     /** Explicit opt-in Alt+L then Tab; ordinary custom keys still use sendShortcut. */
-    fun acceptPrediction() = startAuxiliaryKeyboard(PredictionSequence.Kind.Prediction)
+    fun acceptPrediction() { startAuxiliaryKeyboard(PredictionSequence.Kind.Prediction) }
 
     /** One Windows Ctrl+period tap, using the same completion-driven neutral barrier. */
     fun openDot() { if (windowsDotShortcutSupported) startAuxiliaryKeyboard(PredictionSequence.Kind.Dot) }
 
     /** Only the verified Windows host chord; never starts phone capture or sends a prompt. */
-    fun openSkydive() = startAuxiliaryKeyboard(PredictionSequence.Kind.Skydive)
+    fun openSkydive() { startAuxiliaryKeyboard(PredictionSequence.Kind.Skydive) }
 
     /** Explicit user tap: select all and backspace in the already focused Windows control. */
-    fun clearFocusedByHid() = startAuxiliaryKeyboard(PredictionSequence.Kind.Clear)
+    fun clearFocusedByHid(): Boolean {
+        if (!startAuxiliaryKeyboard(PredictionSequence.Kind.Clear)) return false
+        // The user's clear intent supersedes the previous dictation's completion
+        // indicator. This is not confirmation that the host actually cleared.
+        hidState.value = XasrTextLink.State.Idle
+        hidProgress.value = null
+        return true
+    }
 
-    private fun startAuxiliaryKeyboard(kind: PredictionSequence.Kind) {
-        if (Looper.myLooper() != handler.looper || !predictionEligible(kind)) return
+    private fun startAuxiliaryKeyboard(kind: PredictionSequence.Kind): Boolean {
+        if (Looper.myLooper() != handler.looper || !predictionEligible(kind)) return false
         abortXasrText()
         cancelComposerClear()
         // A new auxiliary intent supersedes a different pending gesture.
         // Never start a new press while the earlier one still needs its neutral.
         if (activePrediction?.kind?.let { it != kind } == true) cancelPrediction()
-        if (activePrediction != null) return
-        val device = connectedDevice ?: return
-        val characteristic = keyboardInputReport ?: return
+        if (activePrediction != null) return false
+        val device = connectedDevice ?: return false
+        val characteristic = keyboardInputReport ?: return false
         val sequence = PredictionSequence(kind, SystemClock::elapsedRealtime)
         activePrediction = sequence
         controlNotifications.addLast(predictionNotification(device, characteristic, sequence, sequence.firstStep))
         pumpNotifications()
+        return true
     }
 
     private fun predictionEligible(kind: PredictionSequence.Kind): Boolean =
@@ -734,7 +742,7 @@ class CodexMicroService : Service(), MicTransport {
             when (kind) {
                 PredictionSequence.Kind.Dot -> windowsDotShortcutSupported
                 PredictionSequence.Kind.Skydive -> true
-                PredictionSequence.Kind.Clear -> !hidSending && !xasrText.active && activeRadial == null
+                PredictionSequence.Kind.Clear -> !hidActive && !xasrText.active && activeRadial == null
                 PredictionSequence.Kind.Prediction ->
                     _settings.value.focusComposerBeforeTab && nativeLink.nativeReady && _state.value.readiness.nativeControlReady
             }

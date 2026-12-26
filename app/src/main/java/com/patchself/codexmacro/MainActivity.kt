@@ -25,6 +25,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import com.patchself.codexmacro.bluetooth.CodexMicroService
 import com.patchself.codexmacro.bluetooth.ControllerSettings
@@ -36,14 +37,30 @@ import com.patchself.codexmacro.ui.MicTouch
 import com.patchself.codexmacro.ui.MicGesture
 import com.patchself.codexmacro.ui.theme.CodexMacroTheme
 
+/** UI-only speech preview; clear is admitted only when capture/transport are idle. */
+internal class MicPreviewState {
+    private data class Result(val text: String, val final: Boolean)
+    private var result by mutableStateOf(Result("", false))
+    val text get() = result.text
+    val final get() = result.final
+
+    fun update(text: String, final: Boolean) { result = Result(text, final) }
+    fun reset() = update("", false)
+
+    fun clearIfAccepted(busy: Boolean, request: () -> Boolean): Boolean {
+        if (busy || !request()) return false
+        reset()
+        return true
+    }
+}
+
 class MainActivity : ComponentActivity() {
     private val boundService = mutableStateOf<CodexMicroService?>(null)
     private var isBound = false
     private var pendingStart = false
     private lateinit var phoneMic: PhoneMic
     private val micStatus = mutableStateOf("idle")
-    private val micPreview = mutableStateOf("")
-    private val micPreviewFinal = mutableStateOf(false)
+    private val micPreview = MicPreviewState()
     private val micGesture = MicGesture()
     private var micPress = false
     private val micHeld = mutableStateOf(false)
@@ -87,10 +104,7 @@ class MainActivity : ComponentActivity() {
                 micHeld.value = false
             }
         }
-        phoneMic.onLocalPreview = { text, final ->
-            micPreview.value = text
-            micPreviewFinal.value = final
-        }
+        phoneMic.onLocalPreview = micPreview::update
         phoneMic.selectProductVoice()
         // Warm an already-installed model; no download occurs without an explicit user action.
         XasrWarmModel.select(this)
@@ -149,7 +163,7 @@ class MainActivity : ComponentActivity() {
                     localMode = true,
                     localReady = localPeer,
                     localDetail = localDetail,
-                    previewText = micPreview.value,
+                    previewText = micPreview.text,
                 )
                 CodexMicroApp(
                     state = state,
@@ -187,9 +201,12 @@ class MainActivity : ComponentActivity() {
                     onAcceptPrediction = { service?.acceptPrediction() },
                     hidClear = true,
                     onClearComposer = {
-                        if (!phoneMic.isBusy && !micHeld.value && micStatus.value !in
-                            listOf("connecting", "recording", "headset_recording", "draining")) {
-                            service?.clearFocusedByHid()
+                        // PhoneMic retains its process-wide lease until the decoder's
+                        // mailbox and transport are torn down, not merely until release.
+                        val busy = phoneMic.isBusy || micHeld.value || micStatus.value in
+                            listOf("connecting", "recording", "headset_recording", "draining")
+                        if (micPreview.clearIfAccepted(busy) { service?.clearFocusedByHid() == true }) {
+                            if (micStatus.value in listOf("asr_blocked", "asr_unconfirmed")) micStatus.value = "idle"
                         }
                     },
                     onCancelPrediction = { service?.cancelPrediction() },
@@ -242,8 +259,7 @@ class MainActivity : ComponentActivity() {
         val selected = service.hidTextTransport
         if (!selected.available.value) { micStatus.value = "asr_pair"; return }
         if (!requestMicPermissions()) { micStatus.value = "permission"; return }
-        micPreview.value = ""
-        micPreviewFinal.value = false
+        micPreview.reset()
         if (phoneMic.pressLocal(service, selected)) {
             micPress = true
             micHeld.value = true
@@ -257,8 +273,7 @@ class MainActivity : ComponentActivity() {
 
     private fun cancelMic(removeOwnedText: Boolean = false) {
         micGesture.reset()
-        micPreview.value = ""
-        micPreviewFinal.value = false
+        micPreview.reset()
         micPress = false
         micHeld.value = false
         if (::phoneMic.isInitialized) phoneMic.cancel(removeOwnedText)
@@ -295,7 +310,7 @@ class MainActivity : ComponentActivity() {
         text: XasrTextLink.State, progress: Int? = null): String = when {
         micStatus.value == "permission" -> getString(R.string.status_mic_permission)
         micStatus.value == "headset_error" -> getString(R.string.phone_mic_headset_error)
-        micStatus.value == "asr_blocked" && micPreviewFinal.value && micPreview.value.isBlank() -> getString(R.string.asr_empty_result)
+        micStatus.value == "asr_blocked" && micPreview.final && micPreview.text.isBlank() -> getString(R.string.asr_empty_result)
         micStatus.value == "asr_blocked" -> getString(R.string.asr_hid_blocked)
         micStatus.value == "asr_unconfirmed" -> getString(R.string.asr_hid_unconfirmed)
         micStatus.value == "error" -> getString(R.string.phone_mic_error)
