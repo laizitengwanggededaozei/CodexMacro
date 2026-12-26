@@ -29,6 +29,7 @@ internal static class ReceiverSelfTest
         await CheckComposerTextSupersession();
         await CheckTextOnlyLeaseInterop();
         await CheckTextOnlyReceiverRouting();
+        await CheckMatchedUnicodeTextOnlySample();
     }
 
     private static async Task CheckComposerProtocol() {
@@ -403,6 +404,100 @@ internal static class ReceiverSelfTest
             while (receiver.ComposerWorkerRunning) await Task.Delay(10, deadline.Token);
         }
         Console.WriteLine("PASS text-only receiver routes/cancels text without a virtual audio sink; rejects native START");
+    }
+
+
+    // Identical fixed transcript for the transport comparison. This exercises the
+    // production ProcessAudio dispatch and ComposerTextSession, not the actual
+    // Bluetooth link, ASR, or Windows UIA provider. An in-memory editor is used.
+    private static async Task CheckMatchedUnicodeTextOnlySample() {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        const int epoch = 45, rounds = 30;
+        const string basis = "protected draft: ";
+        const string sample = "你好，Codex Macro, Git 123。";
+        string draft = basis;
+        int writes = 0, audioAttempts = 0;
+        var latencies = new List<double>();
+        var text = new ComposerTextSession<string>(epoch, 120, () => draft, s => s,
+            (_, expected, replacement, active, until) => {
+                if (!active() || Environment.TickCount64 >= until || draft != expected)
+                    return ComposerMutationResult.Blocked;
+                if (draft != replacement) { draft = replacement; writes++; }
+                return ComposerMutationResult.Verified;
+            }, () => Environment.TickCount64);
+        var clear = new ComposerClearSession<string>(epoch, () => draft, string.IsNullOrEmpty,
+            (_, _, _) => throw new Exception("Unexpected clear"), () => Environment.TickCount64);
+        var input = Channel.CreateUnbounded<byte[]>();
+        var replies = Channel.CreateUnbounded<byte[]>();
+        var receiver = new BleReceiver(_ => {});
+        var running = receiver.ProcessAudio(input.Reader, () => true, () => { audioAttempts++; return null; },
+            _ => throw new Exception("Unexpected audio acknowledgement"), deadline.Token, epoch,
+            new ComposerActionSession(epoch, clear, text),
+            p => { replies.Writer.TryWrite(p); return Task.CompletedTask; });
+        byte[] Packet(byte op, int serial, int rev = 0, byte[]? payload = null, int index = 0, int count = 1) =>
+            ComposerTextWire.Packet(epoch, serial, rev, op, index, count, payload);
+        async Task Expect(byte op, int serial) {
+            var p = await replies.Reader.ReadAsync(deadline.Token);
+            if (ComposerTextSessionSelfTest.Reply(p) != op ||
+                BinaryPrimitives.ReadInt32LittleEndian(p.AsSpan(7)) != serial)
+                throw new Exception("Matched sample: unexpected acknowledgement");
+        }
+        void Need(bool ok, string what) { if (!ok) throw new Exception("Matched sample: " + what); }
+        async Task Update(int serial, int rev, string suffix, bool fragmented = false) {
+            var bytes = System.Text.Encoding.UTF8.GetBytes(suffix);
+            var started = System.Diagnostics.Stopwatch.GetTimestamp();
+            if (fragmented) {
+                input.Writer.TryWrite(Packet(ComposerTextWire.Update, serial, rev, bytes[..2], 0, 2));
+                input.Writer.TryWrite(Packet(ComposerTextWire.Update, serial, rev, bytes[2..], 1, 2));
+            } else input.Writer.TryWrite(Packet(ComposerTextWire.Update, serial, rev, bytes));
+            await Expect(ComposerTextWire.Applied, serial);
+            latencies.Add(System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+            Need(draft == basis + suffix, "exact Unicode suffix");
+        }
+
+        try {
+            for (int i = 1; i <= rounds; ++i) {
+                draft = basis; // explicit fixture reset between independent sessions
+                int before = writes;
+                input.Writer.TryWrite(Packet(ComposerTextWire.Begin, i));
+                await Expect(ComposerTextWire.Ready, i);
+                await Update(i, 1, "你好，Codex", true);
+                await Update(i, 2, "你好，Codex Maker, Git 12");
+                await Update(i, 3, sample);
+                await Update(i, 4, sample); // duplicate content, new revision, no provider write
+                Need(writes == before + 3, "identical revision mutated editor");
+                if (i % 3 == 0) {
+                    draft += " user edit";
+                    input.Writer.TryWrite(Packet(ComposerTextWire.Cancel, i, 4));
+                    await Expect(ComposerTextWire.Blocked, i);
+                    Need(draft == basis + sample + " user edit" && writes == before + 3, "user edit preservation");
+                } else if (i % 3 == 1) {
+                    input.Writer.TryWrite(Packet(ComposerTextWire.Finish, i, 4));
+                    await Expect(ComposerTextWire.Finished, i);
+                    Need(draft == basis + sample && writes == before + 3, "Finish must not mutate");
+                } else {
+                    input.Writer.TryWrite(Packet(ComposerTextWire.Cancel, i, 4));
+                    await Expect(ComposerTextWire.Cancelled, i);
+                    Need(draft == basis && writes == before + 4, "Cancel must restore protected draft");
+                }
+                input.Writer.TryWrite(Packet(ComposerTextWire.Update, i, 5, [65]));
+                // Late updates must not acquire authority after session termination;
+                // the next explicit BEGIN is the synchronization point.
+            }
+            input.Writer.TryWrite(Packet(ComposerTextWire.Begin, rounds + 1));
+            await Expect(ComposerTextWire.Ready, rounds + 1);
+            Need(draft == basis + sample + " user edit", "stale update after termination");
+            input.Writer.TryWrite(Packet(ComposerTextWire.Finish, rounds + 1));
+            await Expect(ComposerTextWire.Finished, rounds + 1);
+            Need(audioAttempts == 0 && writes == 100, "no virtual audio or unexpected writes");
+        } finally {
+            input.Writer.TryComplete();
+            await running.WaitAsync(deadline.Token);
+            while (receiver.ComposerWorkerRunning) await Task.Delay(10, deadline.Token);
+        }
+        latencies.Sort();
+        double P(double fraction) => latencies[(int)Math.Ceiling(latencies.Count * fraction) - 1];
+        Console.WriteLine(FormattableString.Invariant($"PASS matched Unicode text-only receiver: rounds={rounds} updates={latencies.Count} verified_writes={writes} finish=10 cancel=10 protected_edit=10 audio_attempts={audioAttempts} in_process_ack_p50_ms={P(.50):F3} p95_ms={P(.95):F3} max_ms={latencies[^1]:F3}; synthetic transport/editor only"));
     }
 
     private sealed class SelfTestSink : IAudioSink {
