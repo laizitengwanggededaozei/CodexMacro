@@ -27,7 +27,7 @@ jobs:
           mkdir -p evidence "$RUNNER_TEMP/payload"
           gh api repos/${GITHUB_REPOSITORY}/actions/runs/51996654965 | jq -e --arg sha "$EXPECTED_SOURCE" '.head_sha==$sha and .event=="push"' >/dev/null
           gh api repos/${GITHUB_REPOSITORY}/actions/artifacts/17931017040 | jq -e '.workflow_run.id==51996654965 and .name=="INTERNAL-NUMLOCK-LED-unsigned" and .expired==false' >/dev/null
-          gh api repos/${GITHUB_REPOSITORY}/actions/runs/51996654965/jobs | jq -e 'any(.jobs[].steps[]; .name=="Build app and instrumentation" and .conclusion=="success")' >/dev/null
+          gh api repos/${GITHUB_REPOSITORY}/actions/runs/51996654965/attempts/1/jobs | jq -e 'any(.jobs[].steps[]; .name=="Build app and instrumentation" and .conclusion=="success")' >/dev/null
           gh api repos/${GITHUB_REPOSITORY}/actions/artifacts/17931017040/zip > "$RUNNER_TEMP/payload.zip"
           printf '%s  %s\n' "$EXPECTED_ZIP" "$RUNNER_TEMP/payload.zip" | sha256sum -c - | tee evidence/payload.txt
           unzip -q "$RUNNER_TEMP/payload.zip" -d "$RUNNER_TEMP/payload"
