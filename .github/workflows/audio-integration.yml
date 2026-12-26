@@ -34,6 +34,16 @@ jobs:
           packages: platform-tools
       - name: Unit tests, debug APK and unsigned release candidate
         run: ./gradlew -Pandroid.builder.sdkDownload=true :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease
+      - name: Build isolated Unicode HID probe (experiment only)
+        if: github.event_name == 'pull_request' && github.head_ref == 'experiment/text-receiver-comparison-20261226'
+        run: bash tools/hid-unicode-probe/build.sh
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'pull_request' && github.head_ref == 'experiment/text-receiver-comparison-20261226'
+        with:
+          name: CodexMacro-isolated-HID-Unicode-probe
+          path: tools/hid-unicode-probe/out/hid-probe.apk
+          retention-days: 7
+          if-no-files-found: error
       - name: Verify pinned Sherpa runtime cache reuse
         run: |
           set -o pipefail
