@@ -160,7 +160,6 @@ private fun ControllerBoard(
             onShortcut = callbacks.onShortcut,
             onJoystick = callbacks.onJoystick,
             cross = cross,
-            onJoystickPulse = callbacks.onJoystickPulse,
             onCycleLayer = callbacks.onCycleLayer,
             predictionOnSide = predictionOnSide,
             prediction = { target ->

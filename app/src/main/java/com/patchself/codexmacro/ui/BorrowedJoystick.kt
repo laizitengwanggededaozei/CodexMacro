@@ -30,7 +30,6 @@ import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.stateDescription
@@ -81,7 +80,6 @@ internal class BorrowedJoystick(private val onOpen: () -> Unit = {}) {
         previous = null
     }
     fun hit(point: Offset): CrossTarget? = slots.entries.firstOrNull { it.value.contains(point) }?.key
-    fun clearMotion() { selected = null; trail = null; previous = null }
     fun move(point: Offset, onEntry: () -> Unit) {
         val target = hit(point)?.takeIf { it.angle != null }
         if (target != null && target != selected) onEntry()
@@ -100,7 +98,7 @@ internal class BorrowedJoystick(private val onOpen: () -> Unit = {}) {
 internal fun Modifier.crossSlot(cross: BorrowedJoystick?, target: CrossTarget): Modifier =
     if (cross == null) this else onGloballyPositioned { cross.slots[target] = it.boundsInRoot() }
 
-/** Intercept only a stick gesture or an already-open cross. All other normal touches
+/** Intercept only a stick press. All other normal touches
  * pass to their original controls. The parent owns the whole absolute gesture,
  * including pointer cancellation and releases over a different existing key. */
 internal fun Modifier.crossGestures(
@@ -116,14 +114,12 @@ internal fun Modifier.crossGestures(
                 val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                 val coordinates = cross.coordinates ?: return@awaitEachGesture
                 val start = coordinates.localToRoot(down.position)
-                val wasOpen = cross.open
                 val origin = cross.hit(start)
-                if (!wasOpen && origin != CrossTarget.Stick) return@awaitEachGesture
+                if (origin != CrossTarget.Stick) return@awaitEachGesture
                 down.consume()
                 cross.show()
                 val epoch = cross.epoch
                 cross.move(start, onEntry)
-                var leaveOpen = false
                 try {
                     while (true) {
                         val event = awaitPointerEvent(PointerEventPass.Initial)
@@ -142,22 +138,14 @@ internal fun Modifier.crossGestures(
                         change.consume()
                         if (!change.pressed) {
                             val target = cross.hit(point)
-                            if (!wasOpen && target == CrossTarget.Stick &&
-                                (point - start).getDistance() <= viewConfiguration.touchSlop) {
-                                leaveOpen = true
-                            } else {
-                                if (target?.angle != null && target != cross.selected) onEntry()
-                                cross.choose(target, dispatch)
-                            }
+                            if (target?.angle != null && target != cross.selected) onEntry()
+                            cross.choose(target, dispatch)
                             break
                         }
                         cross.move(point, onEntry)
                     }
                 } finally {
-                    if (cross.epoch == epoch) {
-                        if (!leaveOpen) cross.close()
-                        else cross.clearMotion()
-                    }
+                    if (cross.epoch == epoch) cross.close()
                 }
             }
         } finally {
@@ -170,8 +158,6 @@ internal fun CrossKey(
     cross: BorrowedJoystick,
     target: CrossTarget,
     modifier: Modifier,
-    dispatch: (Double) -> Unit,
-    onEntry: () -> Unit,
 ) {
     val selected = cross.selected == target
     val shape = RoundedCornerShape(12.dp)
@@ -195,9 +181,6 @@ internal fun CrossKey(
                 if (functionLabel != null) stateDescription = functionLabel
                 role = Role.Button
                 this.selected = selected
-                onClick {
-                    if (cross.open) { if (target.angle != null) onEntry(); cross.choose(target, dispatch); true } else false
-                }
             },
         contentAlignment = Alignment.Center,
     ) {

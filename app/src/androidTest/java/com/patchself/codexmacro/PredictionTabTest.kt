@@ -155,7 +155,8 @@ class PredictionTabTest {
             assertTrue(pending != null)
             assertEquals(0, cancellations)
         }
-        composeRule.onNodeWithContentDescription("Analog stick").performTouchInput { click() }
+        val stick = composeRule.onNodeWithContentDescription("Analog stick")
+        stick.performTouchInput { down(center) }
         composeRule.onNodeWithContentDescription("Down").assertIsDisplayed()
         composeRule.runOnIdle {
             now += PredictionSequence.focusSettleMs
@@ -164,6 +165,8 @@ class PredictionTabTest {
             assertTrue(!pending!!.maySend(PredictionSequence.Step.TabDown, eligible = true))
             assertTrue(native.isEmpty() && keyboard.isEmpty() && pulses.isEmpty())
         }
+        stick.performTouchInput { up() }
+        composeRule.onAllNodesWithContentDescription("Down").assertCountEquals(0)
     }
 
     @Test

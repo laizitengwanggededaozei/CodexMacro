@@ -430,8 +430,9 @@ class ControllerGestureTest {
                 android.util.Log.i("ControllerGestureTest", evidence)
             }
         }
-        fun openCross() = stick.performTouchInput { click() }
-        fun tapAt(point: Offset) = composeRule.onRoot().performTouchInput { click(point - root.topLeft) }
+        fun holdCross() = composeRule.onRoot().performTouchInput { down(row1[3].center - root.topLeft) }
+        fun releaseCross() = composeRule.onRoot().performTouchInput { up() }
+        fun moveWhileHeld(point: Offset) = composeRule.onRoot().performTouchInput { moveTo(point - root.topLeft, 120) }
         fun dragTo(point: Offset, cancelGesture: Boolean = false) = composeRule.onRoot().performTouchInput {
             down(row1[3].center - root.topLeft)
             moveTo(point - root.topLeft, 120)
@@ -442,7 +443,7 @@ class ControllerGestureTest {
             assertTrue(analog.isEmpty() && native.isEmpty() && keyboard.isEmpty())
             pulses.clear()
         }
-        openCross()
+        holdCross()
         directions.forEach { (label, slot, _) ->
             assertEquals(slot, bounds(label))
             composeRule.onNodeWithContentDescription(label).assertIsEnabled()
@@ -476,27 +477,33 @@ class ControllerGestureTest {
         composeRule.onNodeWithContentDescription(clearLabel).assertIsNotEnabled()
         snapshot("controller-$viewport-cross.png")
         composeRule.runOnIdle { assertTrue(pulses.isEmpty() && analog.isEmpty() && native.isEmpty()) }
-        tapAt(row2[2].center)
+        // Release at the origin and a tap without movement both restore the board.
+        releaseCross()
         assertClosed()
-        composeRule.onRoot().performTouchInput {
-            click(row1[3].center - root.topLeft)
-            click(row3[2].center - root.topLeft) // Same injection batch, before waiting for recomposition.
+        stick.performTouchInput { click() }
+        assertClosed()
+        composeRule.runOnIdle { assertTrue(pulses.isEmpty() && analog.isEmpty() && native.isEmpty()) }
+        // A subsequent unrelated key is no longer intercepted by a latched overlay.
+        composeRule.onNodeWithContentDescription("Reject").performTouchInput { click() }
+        composeRule.runOnIdle {
+            assertEquals(listOf(Triple("ACT08", 1, null), Triple("ACT08", 0, null)), native)
+            native.clear()
         }
-        assertClosed()
-        expectPulse(.25)
         for ((label, slot, angle) in directions) {
-            openCross()
-            composeRule.onNodeWithContentDescription(label).performTouchInput { click() }
+            holdCross()
+            moveWhileHeld(slot.center)
+            composeRule.onNodeWithContentDescription(label).assertIsDisplayed()
+            composeRule.runOnIdle { assertTrue(pulses.isEmpty() && analog.isEmpty() && native.isEmpty()) }
+            releaseCross()
             assertClosed()
             expectPulse(angle)
+            // The complete down/move/up gesture also works in one injection batch.
             dragTo(slot.center)
             assertClosed()
             expectPulse(angle)
         }
-        composeRule.onRoot().performTouchInput {
-            down(row1[3].center - root.topLeft)
-            moveTo(row3[2].center - root.topLeft, 120)
-        }
+        holdCross()
+        moveWhileHeld(row3[2].center)
         composeRule.onNodeWithContentDescription("Down").assertIsDisplayed()
         composeRule.runOnIdle { assertTrue(pulses.isEmpty() && analog.isEmpty() && native.isEmpty()) }
         if (viewport == "tall") snapshot("controller-tall-cross-drag.png")
@@ -504,41 +511,40 @@ class ControllerGestureTest {
         assertClosed()
         dragTo(row2[2].center)
         assertClosed()
-        openCross()
-        tapAt(row3[1].center) // An ordinary Approve key cannot fire while borrowed.
+        dragTo(row3[1].center) // Releasing on ordinary Approve while borrowed must not dispatch.
         assertClosed()
-        openCross()
-        stick.performTouchInput { click() }
+        dragTo(row1[3].center)
         assertClosed()
-        composeRule.onRoot().performTouchInput {
-            down(row1[3].center - root.topLeft)
-            moveTo(row3[2].center - root.topLeft, 120)
-        }
+        holdCross()
+        moveWhileHeld(row3[2].center)
         composeRule.onNodeWithContentDescription("Down").assertIsDisplayed()
         escapeThroughFocusedWindow("held")
         assertClosed()
-        composeRule.onRoot().performTouchInput { up() }
+        releaseCross()
         assertClosed()
-        composeRule.runOnIdle { assertTrue(pulses.isEmpty() && analog.isEmpty()) }
-        // The actual activity window handles the key independently of Compose focus.
-        // Also test Escape after a tap opens the cross, without a held pointer.
-        openCross()
+        composeRule.runOnIdle { assertTrue(pulses.isEmpty() && analog.isEmpty() && native.isEmpty()) }
+        // The actual Activity window also handles Escape before any movement.
+        holdCross()
         composeRule.onNodeWithContentDescription("Down").assertIsDisplayed()
         escapeThroughFocusedWindow("open")
         assertClosed()
-        composeRule.runOnIdle { assertTrue(pulses.isEmpty() && analog.isEmpty()) }
-        openCross()
+        releaseCross()
+        assertClosed()
+        composeRule.runOnIdle { assertTrue(pulses.isEmpty() && analog.isEmpty() && native.isEmpty()) }
+        holdCross()
         composeRule.runOnIdle { state.value = state.value.copy(readiness = state.value.readiness.copy(nativeControlReady = false)) }
         assertClosed()
+        releaseCross()
         composeRule.runOnIdle { state.value = state.value.copy(readiness = state.value.readiness.copy(nativeControlReady = true)) }
-        openCross()
+        holdCross()
         composeRule.runOnIdle { settings.value = settings.value.copy(activeLayer = 1) }
         composeRule.onNodeWithContentDescription("Analog stick").assertIsNotEnabled()
+        releaseCross()
         composeRule.runOnIdle { settings.value = settings.value.copy(activeLayer = 0) }
         assertClosed()
-        composeRule.runOnIdle { assertTrue(pulses.isEmpty() && analog.isEmpty()) }
+        composeRule.runOnIdle { assertTrue(pulses.isEmpty() && analog.isEmpty() && native.isEmpty()) }
         context.openFileOutput("controller-$viewport.txt", android.content.Context.MODE_APPEND).bufferedWriter().use {
-            it.appendLine("centerSwipeDetents=$swipeCount quarterArcDetents=$arcCount crossCardinalTapAndDrag=9 cancellation=8 windowEscapeHeldAndOpen=2")
+            it.appendLine("centerSwipeDetents=$swipeCount quarterArcDetents=$arcCount crossCardinalReleased=8 cancelOrNoTargetRestores=8 windowEscapeHeldAndOpen=2")
         }
 
         // Cycle every real layer, keeping the same physical slots and actual stored mappings.

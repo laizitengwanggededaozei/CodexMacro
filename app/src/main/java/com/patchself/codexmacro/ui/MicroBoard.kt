@@ -55,8 +55,6 @@ import com.patchself.codexmacro.protocol.ControllerState
 import com.patchself.codexmacro.protocol.ControllerReadiness
 import com.patchself.codexmacro.protocol.LightingSide
 import com.patchself.codexmacro.protocol.ThreadLight
-import com.patchself.codexmacro.ui.components.LocalControllerHaptics
-import com.patchself.codexmacro.ui.components.HapticCue
 import com.patchself.codexmacro.ui.components.AgentKey
 import com.patchself.codexmacro.ui.components.CommandKey
 import com.patchself.codexmacro.ui.components.CustomKey
@@ -86,7 +84,6 @@ internal fun MicroBoard(
     predictionOnSide: Boolean = false,
     prediction: (@Composable (Modifier) -> Unit)? = null,
     cross: BorrowedJoystick? = null,
-    onJoystickPulse: (Double) -> Unit = {},
     onMicToggle: (() -> Unit)? = null,
     onMicTouch: ((MicTouch) -> Unit)? = null,
 ) {
@@ -94,7 +91,6 @@ internal fun MicroBoard(
     val isCodexLayer = activeLayer == 0
     val controlsReady = onEditSlot != null || state.readiness.layerReady(activeLayer)
     val nativeEnabled = controlsReady && cross?.open != true
-    val haptics = LocalControllerHaptics.current
     val commandKeycaps = CommandKeycap.normalizeLayout(settings.codexKeycaps)
     val customKeys = if (isCodexLayer) null else CustomKeyBinding.normalizeLayers(settings.customLayers)[activeLayer - 1]
     val ambientNeedsAnimation = state.ambient.effect == CodexProtocol.effectSnake ||
@@ -172,7 +168,7 @@ internal fun MicroBoard(
                                     DialControl(nativeEnabled && isCodexLayer, Modifier.weight(1f).fillMaxSize(), onKey)
                                     repeat(2) { index ->
                                         if (cross?.open == true && index == 1) {
-                                            CrossKey(cross, CrossTarget.Up, Modifier.weight(1f).fillMaxSize(), onJoystickPulse) { haptics.play(HapticCue.StickEntry) }
+                                            CrossKey(cross, CrossTarget.Up, Modifier.weight(1f).fillMaxSize())
                                         } else if (isCodexLayer) {
                                             AgentKey(
                                                 index,
@@ -209,7 +205,7 @@ internal fun MicroBoard(
                                         val index = offset + 2
                                         val target = when (index) { 3 -> CrossTarget.Left; 4 -> CrossTarget.Center; 5 -> CrossTarget.Right; else -> null }
                                         if (cross?.open == true && target != null) {
-                                            CrossKey(cross, target, Modifier.weight(1f).fillMaxSize(), onJoystickPulse) { haptics.play(HapticCue.StickEntry) }
+                                            CrossKey(cross, target, Modifier.weight(1f).fillMaxSize())
                                         } else if (isCodexLayer) {
                                             AgentKey(
                                                 index,
@@ -242,7 +238,7 @@ internal fun MicroBoard(
                                 Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(keyGap)) {
                                     repeat(4) { index ->
                                         if (cross?.open == true && index == 2) {
-                                            CrossKey(cross, CrossTarget.Down, Modifier.weight(1f).fillMaxSize(), onJoystickPulse) { haptics.play(HapticCue.StickEntry) }
+                                            CrossKey(cross, CrossTarget.Down, Modifier.weight(1f).fillMaxSize())
                                         } else if (isCodexLayer) {
                                             CommandKey(
                                                 commandKeycaps[index],
