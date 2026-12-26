@@ -32,18 +32,27 @@ jobs:
       - uses: android-actions/setup-android@v4
         with:
           packages: platform-tools
-      - name: Unit tests, debug APK and unsigned release candidate
-        run: ./gradlew -Pandroid.builder.sdkDownload=true :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease
-      - name: Build isolated Unicode HID probe (experiment only)
+      - name: Build full CodexMacro HID experiment (no receiver)
         if: github.event_name == 'pull_request' && github.head_ref == 'experiment/text-receiver-comparison-20261226'
-        run: bash tools/hid-unicode-probe/build.sh
+        run: |
+          set -euo pipefail
+          ./gradlew -Pandroid.builder.sdkDownload=true -PunicodeProbe=true :app:testDebugUnitTest :app:assembleDebug
+          apk=app/build/outputs/apk/debug/app-debug.apk
+          apksigner="$(find "$ANDROID_HOME/build-tools" -maxdepth 2 -type f -name apksigner | sort -V | tail -1)"
+          "$apksigner" verify --print-certs "$apk"
+          mkdir -p "$RUNNER_TEMP/hidtest"
+          cp "$apk" "$RUNNER_TEMP/hidtest/CodexMacro-full-HID-experiment.apk"
+          (cd "$RUNNER_TEMP/hidtest" && sha256sum CodexMacro-full-HID-experiment.apk > SHA256SUMS.txt)
+          cat "$RUNNER_TEMP/hidtest/SHA256SUMS.txt" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: github.event_name == 'pull_request' && github.head_ref == 'experiment/text-receiver-comparison-20261226'
         with:
-          name: CodexMacro-isolated-HID-Unicode-probe
-          path: tools/hid-unicode-probe/out/hid-probe.apk
+          name: CodexMacro-full-HID-experiment
+          path: ${{ runner.temp }}/hidtest/
           retention-days: 7
           if-no-files-found: error
+      - name: Unit tests, debug APK and unsigned release candidate
+        run: ./gradlew -Pandroid.builder.sdkDownload=true :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease
       - name: Verify pinned Sherpa runtime cache reuse
         run: |
           set -o pipefail

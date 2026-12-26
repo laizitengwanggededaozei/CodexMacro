@@ -42,6 +42,8 @@ android {
         // 4 was shipped in beta.1 and beta.2. Never reuse a published code.
         versionCode = providers.gradleProperty("codexMacroFixtureVersionCode").orNull?.toInt() ?: 6
         versionName = "0.3.0"
+        resValue("bool", "hid_unicode_experiment", "false")
+        manifestPlaceholders["probeLabel"] = "@string/app_name"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -58,6 +60,14 @@ android {
     }
 
     buildTypes {
+        debug {
+            if(providers.gradleProperty("unicodeProbe").orNull == "true") {
+                applicationIdSuffix = ".hidtest"
+                versionNameSuffix = "-hidtest"
+                resValue("bool", "hid_unicode_experiment", "true")
+                manifestPlaceholders["probeLabel"] = "CodexMacro HID实验"
+            }
+        }
         release {
             if (hasReleaseSigning) {
                 signingConfig = signingConfigs.getByName("release")
@@ -73,6 +83,7 @@ android {
     }
     buildFeatures {
         compose = true
+        resValues = true
     }
     // Keep a single universal APK smaller; Android extracts the native libraries on install.
     // The CI check verifies the original native bytes and ELF segment alignment.

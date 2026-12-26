@@ -18,12 +18,12 @@ internal class NativeHostAdmission(private val link: NativeControlLink) {
         }
     }
     private val peers = mutableMapOf<String, Peer>()
-    private val hidBits = NativeControlLink.Report.Keyboard.bit or NativeControlLink.Report.Vendor.bit
+    private val hidBits = NativeControlLink.Report.Keyboard.bit or NativeControlLink.Report.Vendor.bit or NativeControlLink.Report.Unicode.bit
 
     /** Only subscriptions actually persisted from a bonded previous HID peer qualify. */
     fun connected(address: String, bonded: Boolean, storedBits: Int): Boolean {
         if (peers.containsKey(address)) return false
-        val bits = if (bonded) storedBits and 7 else 0
+        val bits = if (bonded) storedBits and 15 else 0
         peers[address] = Peer(bits)
         return bonded && bits and hidBits != 0 && claim(address)
     }

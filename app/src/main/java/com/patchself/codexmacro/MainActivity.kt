@@ -43,6 +43,7 @@ class MainActivity : ComponentActivity() {
     private val boundService = mutableStateOf<CodexMicroService?>(null)
     private var isBound = false
     private var pendingStart = false
+    private val hidExperimentEnabled get() = resources.getBoolean(R.bool.hid_unicode_experiment)
     private lateinit var phoneMic: PhoneMic
     private val micStatus = mutableStateOf("idle")
     private val usePhoneMic = mutableStateOf(true)
@@ -122,15 +123,18 @@ class MainActivity : ComponentActivity() {
                 LaunchedEffect(audioPayload >= 120) {
                     if (audioPayload >= 120 && micStatus.value in listOf("pair", "error")) micStatus.value = "idle"
                 }
-                LaunchedEffect(state.readiness.nativeControlReady, settings.activeLayer) {
-                    if (!state.readiness.nativeControlReady || settings.activeLayer != 0) cancelMic()
+                val recordingLink = if(hidExperimentEnabled && localMode.value) state.readiness.bluetoothLinked else state.readiness.nativeControlReady
+                LaunchedEffect(recordingLink, settings.activeLayer) {
+                    if (!recordingLink || settings.activeLayer != 0) cancelMic()
                 }
                 val warm by XasrWarmModel.state.collectAsState()
                 val localPeer = if (service != null) {
-                    val available by service.xasrTextAvailable.collectAsState(); available
+                    val selected=if(hidExperimentEnabled) service.hidExperimentTransport else service.xasrTransport
+                    val available by selected.available.collectAsState(); available
                 } else false
                 val textState = if (service != null) {
-                    val stage by service.xasrTextState.collectAsState(); stage
+                    val selected=if(hidExperimentEnabled) service.hidExperimentTransport else service.xasrTransport
+                    val stage by selected.state.collectAsState(); stage
                 } else XasrTextLink.State.Idle
                 val localDetail = if (localMode.value) localMicDetail(warm, localPeer, textState) else null
                 val presentation = MicPresentation(
@@ -177,6 +181,7 @@ class MainActivity : ComponentActivity() {
                     onMicToggle = { toggleMic(service) },
                     onMicCancel = { cancelMic() },
                     onOpenMicSettings = { openMicSettings() },
+                    onOpenHidExperiment = if(hidExperimentEnabled) ({ openHidExperiment(service) }) else null,
                     onShortcut = { binding, pressed -> service?.sendShortcut(binding, pressed) },
                     onAcceptPrediction = { service?.acceptPrediction() },
                     onOpenDot = { service?.openDot() },
@@ -225,7 +230,7 @@ class MainActivity : ComponentActivity() {
             return
         }
         service?.cancelPrediction()
-        if (service == null || !service.state.value.readiness.nativeControlReady ||
+        if (service == null || (!(hidExperimentEnabled && localMode.value) && !service.state.value.readiness.nativeControlReady) ||
             service.settings.value.activeLayer != 0 || micStatus.value == "draining") return
         if (phoneMic.isBusy) { micStatus.value = "error"; return }
         if (localMode.value) {
@@ -236,9 +241,10 @@ class MainActivity : ComponentActivity() {
                 }
                 return
             }
-            if (!service.xasrTextAvailable.value) { micStatus.value = "asr_pair"; return }
+            val selected=if(hidExperimentEnabled) service.hidExperimentTransport else service.xasrTransport
+            if (!selected.available.value) { micStatus.value = "asr_pair"; return }
             if (!requestMicPermissions()) { micStatus.value = "permission"; return }
-            if (phoneMic.pressLocal(service, service.xasrTransport)) {
+            if (phoneMic.pressLocal(service, selected)) {
                 micPress = true
                 micHeld.value = true
             }
@@ -283,7 +289,7 @@ class MainActivity : ComponentActivity() {
     private fun openMicSettings() {
         cancelMic()
         val choices = arrayOf(getString(R.string.phone_mic_host), getString(R.string.phone_mic_phone),
-            getString(R.string.asr_local_mode))
+            if(hidExperimentEnabled) "X-ASR｜免 EXE HID 实验（停止后传最终文字）" else getString(R.string.asr_local_mode))
         AlertDialog.Builder(this).setTitle(R.string.phone_mic_settings)
             .setSingleChoiceItems(choices, if (localMode.value) 2 else if (phoneMic.enabled) 1 else 0) { dialog, which ->
                 dialog.dismiss()
@@ -303,6 +309,15 @@ class MainActivity : ComponentActivity() {
                 }
             }
             .setNegativeButton(android.R.string.cancel, null).show()
+    }
+
+    private fun openHidExperiment(service:CodexMicroService?) {
+        cancelMic()
+        AlertDialog.Builder(this).setTitle("HID 实验：仅空白测试窗口")
+            .setMessage((service?.hidStatus() ?: "无连接")+"\n先在电脑打开空白记事本并停止 EXE；只有 ASCII 成功才比较 Unicode。不会自动发送。")
+            .setNeutralButton("ASCII") { _,_-> android.widget.Toast.makeText(this,if(service?.hidFixedSample(false)==true) "开始发送 ASCII；查看电脑" else "Keyboard 未订阅或忙",android.widget.Toast.LENGTH_LONG).show() }
+            .setPositiveButton("Unicode") { _,_-> android.widget.Toast.makeText(this,if(service?.hidFixedSample(true)==true) "开始发送 Unicode；查看电脑" else "Unicode 未订阅或忙",android.widget.Toast.LENGTH_LONG).show() }
+            .setNegativeButton("关闭",null).show()
     }
 
     private fun offerLocalDownload() {
@@ -329,7 +344,9 @@ class MainActivity : ComponentActivity() {
         warm.phase in setOf(XasrWarmModel.Phase.Checking, XasrWarmModel.Phase.Warming) -> getString(R.string.asr_warming)
         warm.phase == XasrWarmModel.Phase.Error -> getString(R.string.asr_setup_error)
         warm.phase != XasrWarmModel.Phase.Ready -> getString(R.string.asr_download_required)
-        !peer -> getString(R.string.asr_receiver_waiting)
+        !peer -> if(hidExperimentEnabled) "等待 Windows Unicode HID 订阅（不是 EXE 握手）" else getString(R.string.asr_receiver_waiting)
+        hidExperimentEnabled && text == XasrTextLink.State.Finished -> "HID 报告传输完成；请检查电脑实际文字"
+        hidExperimentEnabled -> "免 EXE HID 实验：停止后传最终文字"
         text == XasrTextLink.State.Blocked -> getString(R.string.asr_target_blocked)
         text == XasrTextLink.State.Unconfirmed -> getString(R.string.asr_unconfirmed)
         else -> getString(R.string.asr_ready)

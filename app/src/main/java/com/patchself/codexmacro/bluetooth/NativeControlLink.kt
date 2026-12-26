@@ -4,7 +4,7 @@ import java.util.ArrayDeque
 
 /** Native HID subscription and RPC state. All transitions are owned by the service's main handler. */
 internal class NativeControlLink {
-    enum class Report(val bit: Int) { Keyboard(1), Vendor(2), Battery(4) }
+    enum class Report(val bit: Int) { Keyboard(1), Vendor(2), Battery(4), Unicode(8) }
 
     private var host: String? = null
     private var subscriptions = 0
@@ -21,7 +21,7 @@ internal class NativeControlLink {
     fun connect(address: String, restoredBits: Int): Boolean {
         if (host != null) return false
         host = address
-        subscriptions = restoredBits and 7
+        subscriptions = restoredBits and 15
         rpcSeen = false
         deferredReplies.clear()
         return true

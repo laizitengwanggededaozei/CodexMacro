@@ -110,7 +110,7 @@ class PhoneMic internal constructor(private val context: Context, private val st
         fun reject(reason: String): Boolean { local?.lease?.close(); status(reason); return false }
         if (active != null) { local?.lease?.close(); return false }
         if (captureOwner.get() != null) return reject("error")
-        if (!service.state.value.readiness.nativeControlReady || service.micEpoch <= 0 ||
+        if (((local == null || local.transport.requiresReceiverLink) && (!service.state.value.readiness.nativeControlReady || service.micEpoch <= 0)) ||
             (local == null && service.micPayloadLimit < MicPackets.MIN_LINK_PAYLOAD) ||
             (local != null && !local.transport.available.value))
             return reject(if (local == null) "pair" else "asr_pair")
@@ -311,7 +311,7 @@ class PhoneMic internal constructor(private val context: Context, private val st
         val live = AtomicBoolean(true)
         val failed = AtomicBoolean(false)
         var finalSubmitted = false // Single decoder worker owns ordering.
-        fun current() = live.get() && !s.cancelled && s.service.micEpoch == s.epoch &&
+        fun current() = live.get() && !s.cancelled && (!local.transport.requiresReceiverLink || s.service.micEpoch == s.epoch) &&
             localCurrent(local) && permissionGranted()
         val dispatch = object : Runnable {
             override fun run() {
@@ -443,7 +443,8 @@ class PhoneMic internal constructor(private val context: Context, private val st
                 return false
             }
             fun permissionGranted() = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-            fun linkCurrent() = s.service.state.value.readiness.nativeControlReady && s.service.micEpoch == s.epoch &&
+            fun linkCurrent() = (if(s.local != null && !s.local.transport.requiresReceiverLink) true
+                else s.service.state.value.readiness.nativeControlReady && s.service.micEpoch == s.epoch) &&
                 (s.local == null || localCurrent(s.local))
             fun canCapture() = s.held && !s.cancelled && linkCurrent()
             // Pull PCM continuously from the first verified sample. AudioRecord's

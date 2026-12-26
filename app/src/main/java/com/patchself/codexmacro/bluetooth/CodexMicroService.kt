@@ -83,6 +83,8 @@ class CodexMicroService : Service(), MicTransport {
     private var gattServer: BluetoothGattServer? = null
     private var connectedDevice: BluetoothDevice? = null
     private var keyboardInputReport: BluetoothGattCharacteristic? = null
+    private var unicodeInputReport: BluetoothGattCharacteristic? = null
+    private val hidExperimentEnabled get() = resources.getBoolean(R.bool.hid_unicode_experiment)
     private var inputReport: BluetoothGattCharacteristic? = null
     private var outputReport: BluetoothGattCharacteristic? = null
     private var batteryLevel: BluetoothGattCharacteristic? = null
@@ -102,6 +104,68 @@ class CodexMicroService : Service(), MicTransport {
         override fun offer(text: String, final: Boolean) = offerXasrText(text, final)
         override fun cancel() = cancelXasrText()
         override fun abort() = abortXasrText()
+    }
+    private val hidAvailable=MutableStateFlow(false)
+    private val hidState=MutableStateFlow(XasrTextLink.State.Idle)
+    private var hidOutstanding=0
+    private var hidActive=false
+    private var hidVoice=false
+    private fun hidEligible(unicode:Boolean=true) = hidExperimentEnabled && controllerStarted &&
+        connectedDevice?.bondState==BluetoothDevice.BOND_BONDED && predictionReleaseBarrier.canNotify &&
+        if(unicode) nativeLink.enabled(NativeControlLink.Report.Unicode) else keyboardNotificationsEnabled
+
+    internal val hidExperimentTransport = object : com.patchself.codexmacro.audio.asr.XasrTransport {
+        override val requiresReceiverLink=false
+        override val available=hidAvailable.asStateFlow()
+        override val state=hidState.asStateFlow()
+        override fun begin():Boolean {
+            if(!hidEligible() || hidActive || activePrediction!=null || activeRadial!=null || xasrText.active) return false
+            hidActive=true;hidVoice=true;hidState.value=XasrTextLink.State.Recording;return true
+        }
+        override fun offer(text:String, final:Boolean):Boolean {
+            if(!hidActive || !hidVoice || !hidEligible() || hidState.value!=XasrTextLink.State.Recording) return false
+            if(!final)return true // Final-only diagnostic. Never backspace/overwrite user drafts.
+            val packets=HidUnicodeExperiment.packets(text,true) ?: run { abortHidExperiment();return false }
+            hidState.value=XasrTextLink.State.Finishing
+            return sendHidExperiment(packets,true)
+        }
+        override fun cancel(){ abortHidExperiment();hidState.value=XasrTextLink.State.Cancelled }
+        override fun abort()=abortHidExperiment()
+    }
+    internal fun hidStatus():String = "GATT host="+(connectedDevice!=null)+" / Keyboard="+keyboardNotificationsEnabled+
+        " / Unicode="+nativeLink.enabled(NativeControlLink.Report.Unicode)+" / "+hidState.value
+    internal fun hidFixedSample(unicode:Boolean):Boolean {
+        if(!hidEligible(unicode) || hidActive || activePrediction!=null || activeRadial!=null || xasrText.active)return false
+        hidActive=true;hidVoice=false;hidState.value=XasrTextLink.State.Finishing
+        return sendHidExperiment(requireNotNull(HidUnicodeExperiment.packets(if(unicode) HidUnicodeExperiment.sample else HidUnicodeExperiment.asciiSample,unicode)),unicode)
+    }
+    private fun sendHidExperiment(packets:List<ByteArray>,unicode:Boolean):Boolean {
+        val peer=connectedDevice ?: run {abortHidExperiment();return false}
+        val ch=(if(unicode) unicodeInputReport else keyboardInputReport) ?: run {abortHidExperiment();return false}
+        if(!hidEligible(unicode)){abortHidExperiment();return false}
+        hidOutstanding=packets.size
+        if(packets.isEmpty()){hidActive=false;hidState.value=XasrTextLink.State.Finished;return true}
+        packets.forEach { controlNotifications.addLast(QueuedGattNotification(peer,ch,it,hidExperiment=true)) }
+        pumpNotifications();return true
+    }
+    private fun completeHidExperiment(n:QueuedGattNotification,success:Boolean):Boolean {
+        if(!n.hidExperiment)return true
+        if(!hidActive)return true
+        if(!success){abortHidExperiment();blockPredictionTransport(n.device,"HID experiment delivery failed");return false}
+        if(--hidOutstanding<=0){hidActive=false;hidOutstanding=0;hidState.value=XasrTextLink.State.Finished;traceLink("HID experiment transport complete; Windows text unverified")}
+        return true
+    }
+    private fun abortHidExperiment() {
+        if(!hidActive)return
+        val mayHold=hidOutstanding>0
+        hidActive=false;hidOutstanding=0
+        controlNotifications.removeIf { it.hidExperiment }
+        hidState.value=XasrTextLink.State.Unconfirmed
+        if(mayHold)connectedDevice?.let { blockPredictionTransport(it,"HID experiment aborted; neutralize by disconnect") }
+    }
+    private fun refreshHidExperiment() {
+        hidAvailable.value=hidEligible()
+        if(hidActive && hidVoice && !hidAvailable.value)abortHidExperiment()
     }
     private val xasrTextTimeout = object : Runnable {
         override fun run() {
@@ -133,6 +197,7 @@ class CodexMicroService : Service(), MicTransport {
         val radial: RadialDispatch? = null,
         val composer: ComposerClearLink.Packet? = null,
         val xasrFrame: XasrTextLink.Frame? = null,
+        val hidExperiment:Boolean = false,
     )
     private data class RadialDispatch(val pulse: RadialPulse, val step: RadialPulse.Step)
     private var activeRadial: RadialPulse? = null
@@ -233,6 +298,7 @@ class CodexMicroService : Service(), MicTransport {
                     syncXasrText()
                     queueNextXasrFrame()
                 }
+                if (!completeHidExperiment(current, status == BluetoothGatt.GATT_SUCCESS)) return@post
                 if (!completePrediction(current, status == BluetoothGatt.GATT_SUCCESS)) return@post
                 if (!completeRadial(current, status == BluetoothGatt.GATT_SUCCESS)) return@post
                 pumpNotifications()
@@ -249,13 +315,13 @@ class CodexMicroService : Service(), MicTransport {
             if (characteristic.uuid == reportMapUuid || characteristic.uuid == pnpIdUuid) {
                 traceLink("discovery read uuid=${characteristic.uuid} offset=$offset")
             }
-            if (characteristic === keyboardInputReport || characteristic === inputReport || characteristic === outputReport) {
+            if (characteristic === unicodeInputReport || characteristic === keyboardInputReport || characteristic === inputReport || characteristic === outputReport) {
                 handler.post {
                     if (epoch != transportEpoch) return@post
                     // Permit pre-admission report discovery without exposing the
                     // active host's live key/vendor report to another client.
                     val bytes = if (nativeLink.isCurrent(device.address)) characteristicValue(characteristic)
-                        else ByteArray(if (characteristic === keyboardInputReport) CodexProtocol.keyboardReportSize else CodexProtocol.reportBodySize)
+                        else ByteArray(if(characteristic===unicodeInputReport) 2 else if (characteristic === keyboardInputReport) CodexProtocol.keyboardReportSize else CodexProtocol.reportBodySize)
                     sendReadResponse(device, requestId, offset, bytes)
                 }
             } else sendReadResponse(device, requestId, offset, characteristicValue(characteristic))
@@ -490,7 +556,7 @@ class CodexMicroService : Service(), MicTransport {
                         gattServer?.cancelConnection(device)
                     }
                 }
-                BluetoothDevice.BOND_BONDED -> if (nativeLink.isCurrent(device.address)) persistNativeSubscriptions(device)
+                BluetoothDevice.BOND_BONDED -> if (nativeLink.isCurrent(device.address)) { persistNativeSubscriptions(device); refreshHidExperiment() }
             }
         }
     }
@@ -540,6 +606,7 @@ class CodexMicroService : Service(), MicTransport {
     }
 
     fun sendKey(key: String, action: Int, agent: Int? = null) {
+        if(hidActive)return
         if (!_state.value.readiness.nativeControlReady) return
         val request = buildJsonObject {
             put("method", "v.oai.hid")
@@ -605,6 +672,7 @@ class CodexMicroService : Service(), MicTransport {
     ) = QueuedGattNotification(device, characteristic, step.report(), prediction = PredictionDispatch(sequence, step))
 
     internal fun cancelPrediction() {
+        abortHidExperiment()
         abortXasrText()
         cancelComposerClear()
         val sequence = activePrediction ?: return
@@ -1001,13 +1069,13 @@ class CodexMicroService : Service(), MicTransport {
         deviceInfo.addCharacteristic(
             readCharacteristic(
                 pnpIdUuid,
-                byteArrayOf(0x02, 0x3A, 0x30, 0x60, 0x83.toByte(), 0x01, 0x01),
+                byteArrayOf(0x02, 0x3A, 0x30, 0x60, 0x83.toByte(), if(hidExperimentEnabled) 0x04 else 0x01, 0x01),
             ),
         )
 
         val hid = BluetoothGattService(hidServiceUuid, BluetoothGattService.SERVICE_TYPE_PRIMARY)
         hid.addCharacteristic(readCharacteristic(hidInformationUuid, byteArrayOf(0x11, 0x01, 0x00, 0x01)))
-        hid.addCharacteristic(readCharacteristic(reportMapUuid, CodexProtocol.reportMap))
+        hid.addCharacteristic(readCharacteristic(reportMapUuid, if(hidExperimentEnabled) HidUnicodeExperiment.map(CodexProtocol.reportMap) else CodexProtocol.reportMap))
         hid.addCharacteristic(
             BluetoothGattCharacteristic(
                 hidControlPointUuid,
@@ -1063,6 +1131,17 @@ class CodexMicroService : Service(), MicTransport {
         hid.addCharacteristic(keyboardInputReport)
         hid.addCharacteristic(inputReport)
         hid.addCharacteristic(outputReport)
+        if(hidExperimentEnabled){
+            unicodeInputReport=BluetoothGattCharacteristic(reportUuid,
+                BluetoothGattCharacteristic.PROPERTY_READ or BluetoothGattCharacteristic.PROPERTY_NOTIFY,
+                BluetoothGattCharacteristic.PERMISSION_READ_ENCRYPTED).apply {
+                    value=ByteArray(2)
+                    addDescriptor(BluetoothGattDescriptor(clientConfigUuid,
+                        BluetoothGattDescriptor.PERMISSION_READ_ENCRYPTED or BluetoothGattDescriptor.PERMISSION_WRITE_ENCRYPTED))
+                    addDescriptor(reportReferenceDescriptor(HidUnicodeExperiment.id,0x01))
+                }
+            hid.addCharacteristic(unicodeInputReport)
+        }
 
         val battery = BluetoothGattService(batteryServiceUuid, BluetoothGattService.SERVICE_TYPE_PRIMARY)
         batteryLevel = BluetoothGattCharacteristic(
@@ -1192,6 +1271,7 @@ class CodexMicroService : Service(), MicTransport {
 
     private fun nativeReport(characteristic: BluetoothGattCharacteristic?): NativeControlLink.Report? = when {
         characteristic == null -> null
+        characteristic === unicodeInputReport -> NativeControlLink.Report.Unicode
         characteristic === keyboardInputReport -> NativeControlLink.Report.Keyboard
         characteristic === inputReport -> NativeControlLink.Report.Vendor
         characteristic === batteryLevel -> NativeControlLink.Report.Battery
@@ -1257,6 +1337,7 @@ class CodexMicroService : Service(), MicTransport {
         val replies = nativeLink.subscribe(device.address, report, enabled) ?: return
         descriptor.value = value
         persistNativeSubscriptions(device)
+        if(!enabled && (report == NativeControlLink.Report.Unicode || report == NativeControlLink.Report.Keyboard)) abortHidExperiment()
         if (!enabled && (report == NativeControlLink.Report.Vendor || report == NativeControlLink.Report.Keyboard)) cancelPrediction()
         if (report == NativeControlLink.Report.Vendor && !enabled) {
             clearPendingNativeReports()
@@ -1529,6 +1610,8 @@ class CodexMicroService : Service(), MicTransport {
     }
 
     private fun resetNotifications() {
+        if(hidActive)hidState.value=XasrTextLink.State.Unconfirmed
+        hidActive=false;hidOutstanding=0;hidAvailable.value=false
         abortXasrText()
         activeRadial = null
         activePrediction?.cancel()
@@ -1548,6 +1631,7 @@ class CodexMicroService : Service(), MicTransport {
                 audioNotifications.pollFirst() ?: return
             }
             if (next.device.address != connectedDevice?.address) continue
+            if(next.hidExperiment && (!hidActive || !hidEligible(next.characteristic===unicodeInputReport))){abortHidExperiment();return}
             if (next.audioGeneration != null && next.audioGeneration != micGeneration) continue
             next.prediction?.let { dispatch ->
                 if (activePrediction !== dispatch.sequence) return@let
@@ -1577,7 +1661,8 @@ class CodexMicroService : Service(), MicTransport {
                         traceLink("notification completion timeout")
                         resetMicLink()
                         next.radial?.let { next.characteristic.value = it.pulse.report(RadialPulse.Step.Neutral) }
-                        if (next.prediction != null || next.radial != null) blockPredictionTransport(next.device, "controlled notification completion timed out")
+                        if(next.hidExperiment){abortHidExperiment();blockPredictionTransport(next.device,"HID experiment timeout")}
+                        else if (next.prediction != null || next.radial != null) blockPredictionTransport(next.device, "controlled notification completion timed out")
                         else gattServer?.cancelConnection(next.device)
                     }
                 }, 2000L)
@@ -1590,6 +1675,7 @@ class CodexMicroService : Service(), MicTransport {
                 xasrText.completed(next.xasrFrame, false)
                 syncXasrText()
             }
+            if (!completeHidExperiment(next,false)) return
             if (!completePrediction(next, false, enqueueRejected = true)) return
             if (!completeRadial(next, false, enqueueRejected = true)) return
         }
@@ -1670,6 +1756,7 @@ class CodexMicroService : Service(), MicTransport {
     }
 
     private fun characteristicValue(characteristic: BluetoothGattCharacteristic): ByteArray = when (characteristic) {
+        unicodeInputReport -> characteristic.value ?: ByteArray(2)
         keyboardInputReport -> characteristic.value ?: ByteArray(CodexProtocol.keyboardReportSize)
         inputReport -> characteristic.value ?: ByteArray(CodexProtocol.reportBodySize)
         outputReport -> characteristic.value ?: ByteArray(CodexProtocol.reportBodySize)
@@ -1720,6 +1807,7 @@ class CodexMicroService : Service(), MicTransport {
         gattServer?.close()
         gattServer = null
         keyboardInputReport = null
+        unicodeInputReport = null
         inputReport = null
         outputReport = null
         batteryLevel = null
@@ -1748,6 +1836,7 @@ class CodexMicroService : Service(), MicTransport {
     private fun refreshReadiness() {
         _state.value = _state.value.copy(readiness = currentReadiness())
         _xasrTextAvailable.value = xasrTransportEligible()
+        refreshHidExperiment()
     }
 
     private fun setPhase(
@@ -1759,6 +1848,7 @@ class CodexMicroService : Service(), MicTransport {
         _state.value = _state.value.copy(phase = phase, hostName = hostName, message = message,
             readiness = currentReadiness(), advertisingRecovering = advertisingRecovering)
         _xasrTextAvailable.value = xasrTransportEligible()
+        refreshHidExperiment()
         updateNotification()
     }
 

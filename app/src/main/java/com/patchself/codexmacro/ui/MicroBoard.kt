@@ -292,7 +292,7 @@ internal fun MicroBoard(
                                             CommandKey(
                                                 commandKeycaps[index],
                                                 if (index == 4) "ACT10" else "ACT12",
-                                                nativeEnabled && (index != 4 || mic.phase != MicPhase.Draining),
+                                                (nativeEnabled || (index == 4 && mic.localMode && (mic.localReady || mic.keyHeld))) && (index != 4 || mic.phase != MicPhase.Draining),
                                                 settings.showKeyLabels,
                                                 lightingColor(state.keys, lightingPhase - index * 60f, lightingPulse, true),
                                                 Modifier.weight(weight).fillMaxSize(),
