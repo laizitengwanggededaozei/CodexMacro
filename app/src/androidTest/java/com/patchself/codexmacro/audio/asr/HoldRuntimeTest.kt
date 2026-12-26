@@ -54,8 +54,8 @@ class HoldRuntimeTest {
         assertEquals("com.patchself.codexmacro", context.packageName)
         val info = context.packageManager.getPackageInfo(context.packageName, 0)
         @Suppress("DEPRECATION")
-        assertEquals(9, info.versionCode)
-        assertEquals("0.3.0-beta.5", info.versionName)
+        assertEquals(10, info.versionCode)
+        assertEquals("0.3.0-beta.6", info.versionName)
         val fixture = readWavAs48k(File(context.noBackupFilesDir, "xasr-smoke.wav"))
         XasrWarmModel.select(context)
         eventually(30_000, "Actual installed X-ASR model is not ready") {

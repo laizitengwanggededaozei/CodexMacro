@@ -55,8 +55,8 @@ class StablePrefixRuntimeTest {
         assertEquals("com.patchself.codexmacro", context.packageName)
         val info = context.packageManager.getPackageInfo(context.packageName, 0)
         @Suppress("DEPRECATION")
-        assertEquals(9, info.versionCode)
-        assertEquals("0.3.0-beta.5", info.versionName)
+        assertEquals(10, info.versionCode)
+        assertEquals("0.3.0-beta.6", info.versionName)
         val source = readWavAs48k(File(context.noBackupFilesDir, "xasr-smoke.wav"))
         val fixture = source + source // continuous stream; no endpoint reset or artificial pause
         XasrWarmModel.select(context)
