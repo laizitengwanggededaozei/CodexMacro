@@ -4,6 +4,16 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AdvertisingLifecycleTest {
+    @Test fun oversizedLocalNameRetriesOnlyOnceWithoutName() {
+        val life = AdvertisingLifecycle()
+        val first = life.begin()!!
+        assertEquals(AdvertisingLifecycle.Failure.Retry, life.failure(first, alreadyStarted = false, nameTooLarge = true))
+        assertTrue(life.canRetry(first))
+        val retry = life.begin(retry = true)!!
+        assertEquals(AdvertisingLifecycle.Failure.Ignore, life.failure(first, alreadyStarted = false, nameTooLarge = true))
+        assertEquals(AdvertisingLifecycle.Failure.Fail, life.failure(retry, alreadyStarted = false, nameTooLarge = true))
+    }
+
     @Test fun pendingAndActiveStartsAreIdempotent() {
         val life = AdvertisingLifecycle()
         val first = life.begin()!!

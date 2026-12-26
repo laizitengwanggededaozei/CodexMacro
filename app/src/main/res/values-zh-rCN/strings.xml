@@ -27,7 +27,7 @@
     <string name="settings_title">控制器设置</string>
     <string name="settings_description">设置连接兼容性与控制器行为。</string>
     <string name="settings_stable_connection">稳定连接模式</string>
-    <string name="settings_stable_connection_description">停止后仍保留 Codex Micro 名称、GATT 服务和主机连接。</string>
+    <string name="settings_stable_connection_description">停止后仍保留 GATT 服务和主机连接，手机蓝牙名称不变。</string>
     <string name="settings_auto_resume">自动恢复</string>
     <string name="settings_auto_resume_description">进程恢复或设备重启后，恢复运行中的控制器。</string>
     <string name="settings_show_key_labels">显示按键标签</string>
@@ -196,4 +196,5 @@
     <string name="service_keyboard_waiting_vendor">键盘就绪，等待 Codex 控制订阅</string>
     <string name="service_keyboard_waiting_codex">键盘就绪，等待 Codex 握手</string>
     <string name="phase_advertising">正在广播</string>
+    <string name="service_pair_name_omitted">在电脑蓝牙中配对手机：%1$s（名称或不显示）</string>
 </resources>

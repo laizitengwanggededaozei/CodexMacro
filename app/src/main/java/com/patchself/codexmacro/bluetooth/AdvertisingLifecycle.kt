@@ -19,12 +19,12 @@ internal class AdvertisingLifecycle {
         return true
     }
 
-    fun failure(value: Attempt, alreadyStarted: Boolean): Failure {
+    fun failure(value: Attempt, alreadyStarted: Boolean, nameTooLarge: Boolean = false): Failure {
         if (attempt != value) return Failure.Ignore
         if (alreadyStarted && started) return Failure.Ignore
         attempt = null
         started = false
-        return if (alreadyStarted && !value.retry) Failure.Retry else Failure.Fail
+        return if ((alreadyStarted || nameTooLarge) && !value.retry) Failure.Retry else Failure.Fail
     }
 
     fun canRetry(value: Attempt): Boolean = attempt == null && generation == value.generation

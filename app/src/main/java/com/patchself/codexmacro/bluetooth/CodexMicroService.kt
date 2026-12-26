@@ -245,6 +245,7 @@ class CodexMicroService : Service(), MicTransport {
     private var controllerStarted = false
     private val advertising = AdvertisingLifecycle()
     private var advertiseCallback: AdvertiseCallback? = null
+    private var advertisedNameIncluded = false
     private var gattReady = false
     private var controllerGeneration = 0L
     private var nameRestoreRequested = false
@@ -1224,7 +1225,7 @@ class CodexMicroService : Service(), MicTransport {
         }
     }
 
-    private fun startAdvertising(retry: Boolean = false) {
+    private fun startAdvertising(retry: Boolean = false, omitName: Boolean = false) {
         if (!controllerStarted || !gattReady || connectedDevice != null) return
         val bluetoothAdapter = adapter ?: return fail(getString(R.string.service_adapter_unavailable))
         val advertiser = bluetoothAdapter.bluetoothLeAdvertiser
@@ -1239,8 +1240,9 @@ class CodexMicroService : Service(), MicTransport {
             .addServiceUuid(ParcelUuid(hidServiceUuid))
             .setIncludeTxPowerLevel(false)
             .build()
+        val includeName = !omitName && BluetoothAdvertisingName.canInclude(runCatching { bluetoothAdapter.name }.getOrNull())
         val scanResponse = AdvertiseData.Builder()
-            .setIncludeDeviceName(true)
+            .setIncludeDeviceName(includeName)
             .build()
         val attempt = advertising.begin(retry) ?: return
         val callback = object : AdvertiseCallback() {
@@ -1252,7 +1254,8 @@ class CodexMicroService : Service(), MicTransport {
                         runCatching { advertiser.stopAdvertising(this) }
                         return@post
                     }
-                    traceLink("advertising started")
+                    advertisedNameIncluded = includeName
+                    traceLink("advertising started localNameIncluded=$includeName")
                     if (connectedDevice != null || !controllerStarted) {
                         stopAdvertising()
                         if (controllerStarted) updateHostPhase()
@@ -1262,17 +1265,22 @@ class CodexMicroService : Service(), MicTransport {
 
             override fun onStartFailure(errorCode: Int) {
                 handler.post {
-                    when (advertising.failure(attempt, errorCode == AdvertiseCallback.ADVERTISE_FAILED_ALREADY_STARTED)) {
+                    val nameTooLarge = includeName && errorCode == AdvertiseCallback.ADVERTISE_FAILED_DATA_TOO_LARGE
+                    when (advertising.failure(attempt,
+                        alreadyStarted = errorCode == AdvertiseCallback.ADVERTISE_FAILED_ALREADY_STARTED,
+                        nameTooLarge = nameTooLarge)) {
                         AdvertisingLifecycle.Failure.Ignore -> return@post
                         AdvertisingLifecycle.Failure.Retry -> {
-                            traceLink("advertising already started without confirmed active attempt; restarting once")
+                            traceLink(if (nameTooLarge) "advertising name exceeded stack limit; retry without local name once"
+                                else "advertising already started without confirmed active attempt; restarting once")
                             if (advertiseCallback === this) advertiseCallback = null
                             runCatching { advertiser.stopAdvertising(this) }
                             setPhase(ControllerPhase.ADVERTISING, hostName = null,
                                 message = getString(R.string.service_advertising_retry), advertisingRecovering = true)
                             val generation = controllerGeneration
                             handler.postDelayed({
-                                if (generation == controllerGeneration && advertising.canRetry(attempt)) startAdvertising(retry = true)
+                                if (generation == controllerGeneration && advertising.canRetry(attempt))
+                                    startAdvertising(retry = true, omitName = omitName || nameTooLarge)
                             }, 200L)
                         }
                         AdvertisingLifecycle.Failure.Fail -> {
@@ -1458,10 +1466,13 @@ class CodexMicroService : Service(), MicTransport {
     }
 
     private fun setPairingPrompt() {
-        val name = adapter?.name?.takeIf { it.isNotBlank() }
+        val name = runCatching { adapter?.name }.getOrNull()?.takeIf { it.isNotBlank() }
         setPhase(ControllerPhase.ADVERTISING, hostName = null,
-            message = if (name != null) getString(R.string.service_pair_phone_name, name)
-                else getString(R.string.service_pair_system_phone),
+            message = when {
+                name == null -> getString(R.string.service_pair_system_phone)
+                advertisedNameIncluded -> getString(R.string.service_pair_phone_name, name)
+                else -> getString(R.string.service_pair_name_omitted, name)
+            },
             connectionStage = ControllerConnectionStage.Advertising)
     }
 
@@ -1476,11 +1487,18 @@ class CodexMicroService : Service(), MicTransport {
         val device = connectedDevice ?: return
         val customLayer = _settings.value.activeLayer > 0
         val readiness = currentReadiness()
+        val stage = ControllerConnectionStage.admitted(
+            keyboardSubscribed = readiness.keyboardReady,
+            vendorSubscribed = inputNotificationsEnabled,
+            nativeReady = readiness.nativeControlReady,
+        )
         val messageId = when {
             customLayer && readiness.keyboardReady -> R.string.service_custom_layer_connected
             customLayer -> R.string.service_waiting_keyboard_subscription
-            readiness.nativeControlReady -> R.string.service_connected
-            inputNotificationsEnabled -> R.string.service_waiting_handshake
+            stage == ControllerConnectionStage.ControlsReady -> R.string.service_connected
+            stage == ControllerConnectionStage.KeyboardReady -> R.string.service_keyboard_waiting_vendor
+            stage == ControllerConnectionStage.AwaitingCodex && readiness.keyboardReady -> R.string.service_keyboard_waiting_codex
+            stage == ControllerConnectionStage.AwaitingCodex -> R.string.service_waiting_handshake
             else -> R.string.service_waiting_input_subscription
         }
         // Preserve native RPC replies while a custom keyboard layer waits for its own subscription.
@@ -1492,11 +1510,7 @@ class CodexMicroService : Service(), MicTransport {
             },
             hostName = device.name ?: getString(R.string.default_host_name),
             message = getString(messageId),
-            connectionStage = ControllerConnectionStage.admitted(
-                keyboardSubscribed = readiness.keyboardReady,
-                vendorSubscribed = inputNotificationsEnabled,
-                nativeReady = readiness.nativeControlReady,
-            ),
+            connectionStage = stage,
         )
     }
 
@@ -1950,11 +1964,11 @@ class CodexMicroService : Service(), MicTransport {
     private fun recoverLegacyBluetoothName(request: Boolean = true) {
         if (!hasBluetoothPermissions()) return
         val bluetoothAdapter = adapter ?: return
-        if (!bluetoothAdapter.isEnabled) return
+        if (!runCatching { bluetoothAdapter.isEnabled }.getOrDefault(false)) return
         val decision = LegacyBluetoothNameRecovery.decide(
             preferences.getBoolean(renameActiveKey, false),
             preferences.getString(originalNameKey, null),
-            bluetoothAdapter.name,
+            runCatching { bluetoothAdapter.name }.getOrNull(),
         )
         when (decision) {
             LegacyBluetoothNameRecovery.Decision.NoRecord -> Unit
