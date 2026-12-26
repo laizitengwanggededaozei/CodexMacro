@@ -70,3 +70,9 @@ if grep -Eq 'INSTRUMENTATION_FAILED|FAILURES!!!|^INSTRUMENTATION_STATUS_CODE: -|
 adb logcat -d -s XasrSmoke:I '*:S' | grep 'fixture_verified_ms=' | tee "$out/xasr-smoke-timing.txt"
 echo '- X-ASR real Android JNI: verified public WAV, streaming partials and bilingual final (offline decoding only; not physical microphone/host latency).' >> "$GITHUB_STEP_SUMMARY"
 cat "$out/xasr-smoke-timing.txt" >> "$GITHUB_STEP_SUMMARY"
+
+timeout 180 adb shell am instrument -w -e xasrSmoke true -e class "$pkg.audio.asr.HoldRuntimeTest" \
+    "$pkg.test/androidx.test.runner.AndroidJUnitRunner" | tr -d '\r' | tee "$out/hold-runtime-test.txt"
+grep -Fxq 'OK (1 test)' "$out/hold-runtime-test.txt"
+if grep -Eq 'INSTRUMENTATION_FAILED|FAILURES!!!|^INSTRUMENTATION_STATUS_CODE: -|^I+$' "$out/hold-runtime-test.txt"; then exit 1; fi
+adb logcat -d -s HoldRuntime:I '*:S' | grep 'gesture=hold' | tee "$out/hold-runtime-timing.txt"

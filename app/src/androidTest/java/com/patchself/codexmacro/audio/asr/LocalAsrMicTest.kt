@@ -194,15 +194,13 @@ class LocalAsrMicTest {
                     mic = MicPresentation(localMode = true, localReady = true, keyHeld = active.value,
                         phase = if (active.value) MicPhase.RecordingPhone else MicPhase.Idle),
                     onKey = { _, _, _ -> nativeEvents.incrementAndGet() },
-                    onMicToggle = {},
                     onMicTouch = { event ->
                         when (event) {
-                            MicTouch.Down -> gesture.down(active.value, {
+                            MicTouch.Down -> gesture.down(active.value) {
                                 active.value = mic.pressLocal(link, text, lease)
                                 active.value
-                            }, ::stop)
-                            MicTouch.ShortUp -> gesture.up(false, ::stop)
-                            MicTouch.LongUp -> gesture.up(true, ::stop)
+                            }
+                            MicTouch.Up -> gesture.up(::stop)
                             MicTouch.Cancel -> gesture.cancel { active.value = false; mic.cancel() }
                         }
                     },
@@ -211,10 +209,10 @@ class LocalAsrMicTest {
         }
         val key = ui.onNodeWithContentDescription("Mic")
         try {
-            key.performTouchInput { click() }
+            key.performTouchInput { down(center) }
             ui.waitUntil(5000) { frames.get() > 0 && "recording" in states }
             assertTrue(reports.isEmpty()) // Nothing typed while recognizing.
-            key.performTouchInput { click() }
+            key.performTouchInput { advanceEventTime(1000); up() }
             ui.waitUntil(5000) { text.state.value == XasrTextLink.State.Finishing }
             assertEquals(1024, reports.size)
             // An old 10-second terminal wait or 11-second drain watchdog would abort here.

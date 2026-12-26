@@ -13,7 +13,7 @@ internal object HidUnicodeText {
     fun map(original: ByteArray) = original + extra
 
     fun packets(text: String): List<ByteArray>? {
-        if (text.length > maxChars || text.any { it.isSurrogate() || it.isISOControl() }) return null
+        if (text.isBlank() || text.length > maxChars || text.any { it.isSurrogate() || it.isISOControl() }) return null
         return buildList(text.length * 2) {
             for (c in text) {
                 add(byteArrayOf(c.code.toByte(), (c.code ushr 8).toByte()))

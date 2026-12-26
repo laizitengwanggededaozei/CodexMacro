@@ -45,6 +45,8 @@ class PhoneMic internal constructor(private val context: Context, private val st
     private val testRead: ((ByteArray, Int, Int) -> Int)?,
 ) {
     constructor(context: Context, status: (String) -> Unit) : this(context, status, null)
+    /** Ephemeral UI-only recognition text, always delivered on the main thread. */
+    internal var onLocalPreview: ((String, Boolean) -> Unit)? = null
     private val main = Handler(Looper.getMainLooper())
     private val preferences = context.getSharedPreferences("phone_mic", Context.MODE_PRIVATE)
     var enabled: Boolean
@@ -317,6 +319,7 @@ class PhoneMic internal constructor(private val context: Context, private val st
         val live = AtomicBoolean(true)
         val failed = AtomicBoolean(false)
         var finalSubmitted = false // Single decoder worker owns ordering.
+        var acceptedSamples = 0L // PCM sample count only; never log content.
         fun current() = live.get() && !s.cancelled && (!local.transport.requiresReceiverLink || s.service.micEpoch == s.epoch) &&
             localCurrent(local) && permissionGranted()
         val dispatch = object : Runnable {
@@ -324,9 +327,17 @@ class PhoneMic internal constructor(private val context: Context, private val st
                 try {
                     val update = pending.getAndSet(null)
                     if (update != null && live.get() && active === s && !s.cancelled) {
-                        if (!current() || !runCatching { local.transport.offer(update.first, update.second) }.getOrDefault(false)) {
+                        if (!current()) {
                             failed.set(true)
                             local.transport.abort()
+                        } else {
+                            // Preview is observational only. Direct HID still sends final text exclusively.
+                            runCatching { onLocalPreview?.invoke(update.first, update.second) }
+                            if ((update.second || local.transport.requiresReceiverLink) &&
+                                !runCatching { local.transport.offer(update.first, update.second) }.getOrDefault(false)) {
+                                failed.set(true)
+                                local.transport.abort()
+                            }
                         }
                     }
                 } finally {
@@ -340,8 +351,8 @@ class PhoneMic internal constructor(private val context: Context, private val st
             check(current() && !failed.get() && !finalSubmitted) { "Local recognition target unavailable" }
             // The direct keyboard is final-only. Let its atomic validator reject
             // oversized/unsupported final text explicitly instead of throwing a generic receiver-limit error.
-            if (!local.transport.requiresReceiverLink && !final) return
             finalSubmitted = final
+            if (final) Log.i("PhoneMic", "ptt=${s.id} stage=local_final samples=$acceptedSamples chars=${text.length} blank=${text.isBlank()}")
             if (local.transport.requiresReceiverLink)
                 check(text.length <= XasrTextLink.MAX_BYTES) { "Local recognition result exceeded limit" }
             pending.set(text to final)
@@ -358,6 +369,7 @@ class PhoneMic internal constructor(private val context: Context, private val st
                     if (pcm != null) {
                         val samples = ShortArray(pcm.size / 2)
                         ByteBuffer.wrap(pcm).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(samples)
+                        acceptedSamples += samples.size
                         decoder.acceptPcm16(samples, samples.size, 48000)
                     } else if (prebuffer.drained) break
                 }

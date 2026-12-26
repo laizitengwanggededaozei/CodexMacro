@@ -137,19 +137,28 @@ fun ControllerStatus(
         // rather than assuming a 26sp font has the same height as two lines.
         val slotHeight = with(LocalDensity.current) { 13.sp.toDp() * 2f } + 4.dp
         Box(Modifier.fillMaxWidth().height(slotHeight).padding(vertical = 2.dp), contentAlignment = Alignment.CenterStart) {
-            message?.let {
-                val accessibleMessage = if (mic.phase == MicPhase.HeadsetError) mic.detail(state) else it
-                Text(
-                    text = it,
-                    color = if (problem) errorColor else Color(0xFF656159),
-                    fontSize = 11.sp, lineHeight = 13.sp,
-                    modifier = Modifier.fillMaxWidth().semantics {
-                        liveRegion = LiveRegionMode.Polite
-                        contentDescription = accessibleMessage
-                    },
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
+            val preview = mic.previewText.takeIf { mic.localMode && it.isNotBlank() }
+            Column(Modifier.fillMaxWidth()) {
+                message?.let {
+                    val accessibleMessage = if (mic.phase == MicPhase.HeadsetError) mic.detail(state) else it
+                    Text(
+                        text = it,
+                        color = if (problem) errorColor else Color(0xFF656159),
+                        fontSize = 11.sp, lineHeight = 13.sp,
+                        modifier = Modifier.fillMaxWidth().semantics {
+                            liveRegion = LiveRegionMode.Polite
+                            contentDescription = accessibleMessage
+                        },
+                        maxLines = if (preview != null) 1 else 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                preview?.let {
+                    Text(text = it, color = Color(0xFF181714), fontSize = 11.sp,
+                        lineHeight = 13.sp, maxLines = if (message == null) 2 else 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.fillMaxWidth())
+                }
             }
         }
     }

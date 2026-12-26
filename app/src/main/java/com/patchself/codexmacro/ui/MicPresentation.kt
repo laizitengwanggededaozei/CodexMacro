@@ -15,6 +15,7 @@ data class MicPresentation(
     val localMode: Boolean = false,
     val localReady: Boolean = false,
     val localDetail: String? = null,
+    val previewText: String = "",
 ) {
     val recording: Boolean get() = phase == MicPhase.RecordingPhone || phase == MicPhase.RecordingHeadset
     val suppressHaptics: Boolean get() = keyHeld || phase in setOf(

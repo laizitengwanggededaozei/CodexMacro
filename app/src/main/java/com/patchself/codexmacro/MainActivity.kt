@@ -42,6 +42,8 @@ class MainActivity : ComponentActivity() {
     private var pendingStart = false
     private lateinit var phoneMic: PhoneMic
     private val micStatus = mutableStateOf("idle")
+    private val micPreview = mutableStateOf("")
+    private val micPreviewFinal = mutableStateOf(false)
     private val micGesture = MicGesture()
     private var micPress = false
     private val micHeld = mutableStateOf(false)
@@ -84,6 +86,10 @@ class MainActivity : ComponentActivity() {
                 micPress = false
                 micHeld.value = false
             }
+        }
+        phoneMic.onLocalPreview = { text, final ->
+            micPreview.value = text
+            micPreviewFinal.value = final
         }
         phoneMic.selectProductVoice()
         // Warm an already-installed model; no download occurs without an explicit user action.
@@ -139,6 +145,7 @@ class MainActivity : ComponentActivity() {
                     localMode = true,
                     localReady = localPeer,
                     localDetail = localDetail,
+                    previewText = micPreview.value,
                 )
                 CodexMicroApp(
                     state = state,
@@ -163,12 +170,10 @@ class MainActivity : ComponentActivity() {
                         startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
                     },
                     onKey = { key, action, agent -> service?.sendKey(key, action, agent) },
-                    onMicToggle = { micGesture.reset(); toggleMic(service) },
                     onMicTouch = { touch ->
                         when (touch) {
-                            MicTouch.Down -> micGesture.down(micHeld.value, { toggleMic(service); micHeld.value }, { toggleMic(service) })
-                            MicTouch.ShortUp -> micGesture.up(false, ::stopMic)
-                            MicTouch.LongUp -> micGesture.up(true, ::stopMic)
+                            MicTouch.Down -> micGesture.down(micHeld.value) { startMic(service); micHeld.value }
+                            MicTouch.Up -> micGesture.up(::stopMic)
                             MicTouch.Cancel -> micGesture.cancel { cancelMic() }
                         }
                     },
@@ -218,11 +223,8 @@ class MainActivity : ComponentActivity() {
         super.onStop()
     }
 
-    private fun toggleMic(service: CodexMicroService?) {
-        if (micHeld.value) {
-            stopMic()
-            return
-        }
+    private fun startMic(service: CodexMicroService?) {
+        if (micHeld.value) return
         service?.cancelPrediction()
         if (service == null || service.settings.value.activeLayer != 0 || micStatus.value == "draining") return
         if (phoneMic.isBusy) { micStatus.value = "error"; return }
@@ -236,6 +238,8 @@ class MainActivity : ComponentActivity() {
         val selected = service.hidTextTransport
         if (!selected.available.value) { micStatus.value = "asr_pair"; return }
         if (!requestMicPermissions()) { micStatus.value = "permission"; return }
+        micPreview.value = ""
+        micPreviewFinal.value = false
         if (phoneMic.pressLocal(service, selected)) {
             micPress = true
             micHeld.value = true
@@ -249,6 +253,8 @@ class MainActivity : ComponentActivity() {
 
     private fun cancelMic(removeOwnedText: Boolean = false) {
         micGesture.reset()
+        micPreview.value = ""
+        micPreviewFinal.value = false
         micPress = false
         micHeld.value = false
         if (::phoneMic.isInitialized) phoneMic.cancel(removeOwnedText)
@@ -285,6 +291,7 @@ class MainActivity : ComponentActivity() {
         text: XasrTextLink.State): String = when {
         micStatus.value == "permission" -> getString(R.string.status_mic_permission)
         micStatus.value == "headset_error" -> getString(R.string.phone_mic_headset_error)
+        micStatus.value == "asr_blocked" && micPreviewFinal.value && micPreview.value.isBlank() -> getString(R.string.asr_empty_result)
         micStatus.value == "asr_blocked" -> getString(R.string.asr_hid_blocked)
         micStatus.value == "asr_unconfirmed" -> getString(R.string.asr_hid_unconfirmed)
         micStatus.value == "error" -> getString(R.string.phone_mic_error)

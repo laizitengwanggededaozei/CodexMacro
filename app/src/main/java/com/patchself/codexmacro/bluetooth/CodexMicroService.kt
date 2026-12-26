@@ -108,6 +108,7 @@ class CodexMicroService : Service(), MicTransport {
     private val hidAvailable = MutableStateFlow(false)
     private val hidState = MutableStateFlow(XasrTextLink.State.Idle)
     private var hidOutstanding = 0
+    private var hidSubmitted = 0
     private var hidActive = false
     private fun hidEligible() = controllerStarted &&
         connectedDevice?.bondState == BluetoothDevice.BOND_BONDED && predictionReleaseBarrier.canNotify &&
@@ -151,10 +152,12 @@ class CodexMicroService : Service(), MicTransport {
         val ch = unicodeInputReport ?: run { abortHidText(); return false }
         if (!hidEligible()) { abortHidText(); return false }
         hidOutstanding = packets.size
+        hidSubmitted = packets.size
+        traceLink("HID text reports queued count=${packets.size}")
         if (packets.isEmpty()) {
             hidActive = false
-            hidState.value = XasrTextLink.State.Finished
-            return true
+            hidState.value = XasrTextLink.State.Blocked
+            return false
         }
         packets.forEach { controlNotifications.addLast(QueuedGattNotification(peer, ch, it, hidText = true)) }
         pumpNotifications()
@@ -172,7 +175,8 @@ class CodexMicroService : Service(), MicTransport {
             hidActive = false
             hidOutstanding = 0
             hidState.value = XasrTextLink.State.Finished
-            traceLink("HID text transport complete; host input unverified")
+            traceLink("HID text transport complete count=$hidSubmitted; host input unverified")
+            hidSubmitted = 0
         }
         return true
     }
@@ -180,8 +184,10 @@ class CodexMicroService : Service(), MicTransport {
     private fun abortHidText() {
         if (!hidActive) return
         val mayHold = hidOutstanding > 0
+        traceLink("HID text transport interrupted queued=$hidSubmitted remaining=$hidOutstanding")
         hidActive = false
         hidOutstanding = 0
+        hidSubmitted = 0
         controlNotifications.removeIf { it.hidText }
         hidState.value = if (mayHold) XasrTextLink.State.Unconfirmed else XasrTextLink.State.Cancelled
         if (mayHold) connectedDevice?.let { blockPredictionTransport(it, "HID text aborted; neutralize by disconnect") }

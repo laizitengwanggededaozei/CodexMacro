@@ -23,7 +23,7 @@ class HidUnicodeTextTest {
         assertTrue(reports.filterIndexed { i,_ -> i % 2 == 1 }.all { it.contentEquals(ByteArray(2)) })
         assertEquals(sample, decode(reports))
         assertEquals("(", decode(HidUnicodeText.packets("(")!!)) // Unicode 0x28 is "("; not the keyboard Enter usage.
-        assertTrue(HidUnicodeText.packets("")!!.isEmpty())
+        for (blank in listOf("", " ", "\u3000")) assertNull(HidUnicodeText.packets(blank))
     }
 
     @Test fun productLimitIsAtomicAndBounded() {

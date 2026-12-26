@@ -310,7 +310,7 @@ private fun HardwareKey(
     val currentMicTouch by rememberUpdatedState(micTouch)
     val currentEnabled by rememberUpdatedState(enabled)
     val inputModifier = if (micTouch != null) {
-        // The threshold classifies release only; capture is requested immediately on down.
+        // Capture starts on down; every ordinary up ends the same held capture.
         // Stable pointerInput keys prevent a recording-state recomposition from canceling the gesture.
         Modifier.pointerInput(description, micTouch != null) {
             awaitEachGesture {
@@ -331,8 +331,7 @@ private fun HardwareKey(
                         if (!change.pressed) {
                             change.consume()
                             released = true
-                            currentMicTouch?.invoke(if (change.uptimeMillis - down.uptimeMillis >= viewConfiguration.longPressTimeoutMillis)
-                                MicTouch.LongUp else MicTouch.ShortUp)
+                            currentMicTouch?.invoke(MicTouch.Up)
                             break
                         }
                         // An ancestor may have consumed movement later in the same event.

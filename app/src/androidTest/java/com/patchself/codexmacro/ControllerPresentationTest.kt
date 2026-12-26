@@ -154,7 +154,7 @@ class ControllerPresentationTest {
         composeRule.onNodeWithContentDescription("Accept").assertIsEnabled()
     }
 
-    @Test fun microphoneToggleIgnoresCanceledTouchesAndNeverClaimsDiscardOrBuzzDuringCapture() {
+    @Test fun microphoneHoldReleasesCanceledTouchesAndNeverClaimsDiscardOrBuzzDuringCapture() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val state = ControllerState(phase = ControllerPhase.CONNECTED,
             readiness = ControllerReadiness(bluetoothLinked = true, nativeControlReady = true, keyboardReady = true, receiverLinked = true))
@@ -169,8 +169,8 @@ class ControllerPresentationTest {
                         onKey = { key, action, _ ->
                             events += "$key:$action"
                         },
-                        onMicToggle = {
-                            val action = if (mic.value.keyHeld) 0 else 1
+                        onMicTouch = { touch ->
+                            val action = if (touch == MicTouch.Down) 1 else 0
                             events += "ACT10:$action"
                             mic.value = MicPresentation(phase = if (action == 1) MicPhase.RecordingPhone else MicPhase.Idle,
                                 keyHeld = action == 1)
@@ -214,10 +214,10 @@ class ControllerPresentationTest {
         composeRule.runOnIdle { assertTrue(haptics.value) }
         val micKey = composeRule.onNodeWithContentDescription("Mic")
         micKey.performTouchInput { down(center); cancel() }
-        composeRule.runOnIdle { assertTrue(events.isEmpty()) }
+        composeRule.runOnIdle { assertEquals(listOf("ACT10:1", "ACT10:0"), events); events.clear() }
         micKey.performTouchInput { down(center); moveTo(Offset(width * 2f, height * 2f), 120); up() }
-        composeRule.runOnIdle { assertTrue(events.isEmpty()) }
-        micKey.performTouchInput { click() }
+        composeRule.runOnIdle { assertEquals(listOf("ACT10:1", "ACT10:0"), events); events.clear() }
+        micKey.performTouchInput { down(center) }
         composeRule.onNodeWithText(context.getString(R.string.phone_mic_recording_short), useUnmergedTree = true).assertIsDisplayed()
         assertEquals(context.getString(R.string.phone_mic_recording), micKey.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
         composeRule.onAllNodesWithContentDescription("Cancel", substring = false).assertCountEquals(0)
@@ -225,23 +225,12 @@ class ControllerPresentationTest {
             assertEquals(listOf("ACT10:1"), events)
             assertEquals(1, gateChecks)
         }
-        micKey.performTouchInput { down(center); cancel() }
-        composeRule.runOnIdle { assertEquals(listOf("ACT10:1"), events) }
-        micKey.performTouchInput { click() }
-        composeRule.runOnIdle {
-            assertEquals(listOf("ACT10:1", "ACT10:0"), events)
-            assertEquals(1, gateChecks)
-        }
-        // Opening in-app Settings must release a latched mic before the
-        // dialog hides the stop target; an Activity pause is not required.
-        composeRule.runOnIdle { events.clear() }
-        micKey.performTouchInput { click() }
-        composeRule.onNodeWithText(context.getString(R.string.action_settings)).performClick()
+        micKey.performTouchInput { up() }
         composeRule.runOnIdle {
             assertEquals(listOf("ACT10:1", "ACT10:0"), events)
             assertTrue(!mic.value.keyHeld)
+            events.clear()
         }
-        composeRule.onNodeWithText(context.getString(R.string.action_done)).performScrollTo().performClick()
         composeRule.runOnIdle {
             mic.value = MicPresentation(phase = MicPhase.RecordingHeadset)
             events.clear()
@@ -260,7 +249,7 @@ class ControllerPresentationTest {
         assertTrue(audioDetail.contains(context.getString(R.string.phone_mic_headset_error)))
     }
 
-    @Test fun micStartsOnDownAndClassifiesOnlyReleaseThroughProductionKey() {
+    @Test fun micStartsOnDownAndAlwaysFinishesOnReleaseThroughProductionKey() {
         val state = ControllerState(phase = ControllerPhase.CONNECTED,
             readiness = ControllerReadiness(bluetoothLinked = true, nativeControlReady = true,
                 keyboardReady = true, receiverLinked = true))
@@ -278,13 +267,10 @@ class ControllerPresentationTest {
                     onKey = { id, action, _ -> events += "$id:$action" },
                     onShortcut = { _, _ -> }, onJoystick = { _, _ -> }, onCycleLayer = {},
                     micPresentation = mic.value,
-                    onMicToggle = { change(if (mic.value.keyHeld) "stop" else "start", !mic.value.keyHeld) },
                     onMicTouch = { touch ->
                         when (touch) {
-                            MicTouch.Down -> gesture.down(mic.value.keyHeld,
-                                { change("start", true); true }, { change("stop", false) })
-                            MicTouch.ShortUp -> gesture.up(false) { change("stop", false) }
-                            MicTouch.LongUp -> gesture.up(true) { change("stop", false) }
+                            MicTouch.Down -> gesture.down(mic.value.keyHeld) { change("start", true); true }
+                            MicTouch.Up -> gesture.up { change("stop", false) }
                             MicTouch.Cancel -> gesture.cancel { change("abort", false) }
                         }
                     },
@@ -295,11 +281,7 @@ class ControllerPresentationTest {
         key.performTouchInput { down(center) }
         composeRule.runOnIdle { assertEquals(listOf("start"), events) }
         key.performTouchInput { advanceEventTime(50); up() }
-        composeRule.runOnIdle { assertEquals(listOf("start"), events); assertTrue(mic.value.keyHeld) }
-        key.performTouchInput { down(center) }
-        composeRule.runOnIdle { assertEquals(listOf("start", "stop"), events) }
-        key.performTouchInput { advanceEventTime(1000); up() }
-        composeRule.runOnIdle { assertEquals(listOf("start", "stop"), events); events.clear() }
+        composeRule.runOnIdle { assertEquals(listOf("start", "stop"), events); assertTrue(!mic.value.keyHeld); events.clear() }
 
         key.performTouchInput { down(center) }
         composeRule.runOnIdle { assertEquals(listOf("start"), events) }
@@ -312,6 +294,6 @@ class ControllerPresentationTest {
         composeRule.runOnIdle { assertEquals(listOf("start", "abort"), events); events.clear() }
         key.performTouchInput { click() }
         composeRule.onNodeWithText(InstrumentationRegistry.getInstrumentation().targetContext.getString(R.string.action_settings)).performClick()
-        composeRule.runOnIdle { assertEquals(listOf("start", "abort"), events); assertTrue(!mic.value.keyHeld) }
+        composeRule.runOnIdle { assertEquals(listOf("start", "stop"), events); assertTrue(!mic.value.keyHeld) }
     }
 }

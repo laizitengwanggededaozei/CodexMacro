@@ -40,7 +40,7 @@ android {
         minSdk = 28
         targetSdk = 37
         // 4 was shipped in beta.1 and beta.2. Never reuse a published code.
-        versionCode = providers.gradleProperty("codexMacroFixtureVersionCode").orNull?.toInt() ?: 8
+        versionCode = providers.gradleProperty("codexMacroFixtureVersionCode").orNull?.toInt() ?: 9
         versionName = "0.3.0-beta.5"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
