@@ -85,51 +85,15 @@ grep -Fxq 'OK (1 test)' "$out/stable-prefix.txt"
 if grep -Eq 'INSTRUMENTATION_FAILED|FAILURES!!!|^INSTRUMENTATION_STATUS_CODE: -|^I+$' "$out/stable-prefix.txt"; then exit 1; fi
 grep -F 'before_release_chars=' "$out/stable-prefix-timing.txt"
 
-# Isolated A/B after all original production regression gates pass. Official 160ms archive
-# digest independently published in Open-Skydive packaging docs; verify the upstream bytes.
-model160=sherpa-onnx-x-asr-160ms-streaming-zipformer-transducer-zh-en-punct-int8-2026-06-05
-sha160=8a6fca056e1a342546edd78be4d50274e2c01898e7b8ae8fc336f6410319c399
-archive160="$work/160.tar.bz2"
-curl --fail --location --retry 1 --retry-max-time 180 --connect-timeout 20 --max-time 180 --max-filesize 152043520 \
-    --output "$archive160" "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/$model160.tar.bz2"
-test "$(stat -c%s "$archive160")" -le 152043520
-printf '%s  %s\n' "$sha160" "$archive160" | sha256sum -c -
-mkdir "$work/160"
-python3 - "$archive160" "$work/160" "$model160" <<'PY'
-import pathlib, shutil, sys, tarfile
-archive, work, model = sys.argv[1:]
-wanted = {f'{model}/{name}': name for name in ('encoder.int8.onnx','decoder.onnx','joiner.int8.onnx','tokens.txt')}
-seen = set()
-total = 0
-with tarfile.open(archive, 'r:bz2') as tar:
-    for item in tar:
-        name = item.name.removeprefix('./')
-        if name not in wanted:
-            continue
-        assert item.isfile() and name not in seen and item.size > 0
-        total += item.size
-        assert total <= 210 * 1024 * 1024
-        with tar.extractfile(item) as src, (pathlib.Path(work) / wanted[name]).open('wb') as dst:
-            shutil.copyfileobj(src, dst)
-        seen.add(name)
-assert seen == set(wanted)
-PY
-adb shell run-as "$pkg" mkdir -p no_backup/xasr-ab-160
-for f in encoder.int8.onnx decoder.onnx joiner.int8.onnx tokens.txt; do
-    timeout 90 adb shell -T "run-as $pkg sh -c 'cat > no_backup/xasr-ab-160/$f'" < "$work/160/$f"
-    file_sha=$(sha256sum "$work/160/$f" | cut -d' ' -f1)
-    device_sha=$(adb shell run-as "$pkg" sha256sum "no_backup/xasr-ab-160/$f" | tr -d '\r' | cut -d' ' -f1)
-    test "$file_sha" = "$device_sha"
-    printf 'chunk=160 file=%s sha=%s\n' "$f" "$file_sha" >> "$out/xasr-ab-receipt.txt"
-done
+# Same pinned model only; test-only decoding configuration A/B.
 timeout 30 adb shell -T "run-as $pkg sh -c 'cat > no_backup/xasr-ab-second.wav'" < "$work/xasr-ab-second.wav"
 second_sha=$(sha256sum "$work/xasr-ab-second.wav" | cut -d' ' -f1)
 device_second_sha=$(adb shell run-as "$pkg" sha256sum no_backup/xasr-ab-second.wav | tr -d '\r' | cut -d' ' -f1)
 test "$second_sha" = "$device_second_sha"
-printf 'archive160_sha256=%s\narchive480_sha256=%s\nfixture0_sha256=%s\nfixture1_sha256=%s\n' "$sha160" "$sha" "$wav_sha" "$second_sha" >> "$out/xasr-ab-receipt.txt"
+printf 'archive480_sha256=%s\nfixture0_sha256=%s\nfixture1_sha256=%s\n' "$sha" "$wav_sha" "$second_sha" >> "$out/xasr-ab-receipt.txt"
 timeout 240 adb shell am instrument -w -e xasrAB true -e class "$pkg.audio.asr.XasrChunkABTest" \
     "$pkg.test/androidx.test.runner.AndroidJUnitRunner" | tr -d '\r' | tee "$out/xasr-ab-test.txt"
 grep -Fxq 'OK (1 test)' "$out/xasr-ab-test.txt"
 if grep -Eq 'INSTRUMENTATION_FAILED|FAILURES!!!|^INSTRUMENTATION_STATUS_CODE: -|^I+$' "$out/xasr-ab-test.txt"; then exit 1; fi
 adb logcat -d -s XasrAB:I '*:S' | tee "$out/xasr-ab-timing.txt"
-test "$(grep -c 'first_audio_ms=' "$out/xasr-ab-timing.txt")" -eq 4
+test "$(grep -c 'first_audio_ms=' "$out/xasr-ab-timing.txt")" -eq 12
