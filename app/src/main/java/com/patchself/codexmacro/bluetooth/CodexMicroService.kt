@@ -533,6 +533,13 @@ class CodexMicroService : Service(), MicTransport {
             handler.post {
                 if (epoch != transportEpoch) return@post
                 traceLink("service added uuid=${service?.uuid} status=$status")
+                service?.characteristics?.forEach { ch ->
+                    traceLink("diag attr service=${service.uuid} serviceInstance=${service.instanceId} ${diagChar(ch)} props=${ch.properties} perms=${ch.permissions}")
+                    ch.descriptors.forEach { desc ->
+                        val ref = if (desc.uuid == reportReferenceUuid) desc.value?.takeIf { it.size == 2 } else null
+                        traceLink("diag descriptor ownerInstance=${ch.instanceId} uuid=${desc.uuid} perms=${desc.permissions} reportId=${ref?.get(0)?.toInt()?.and(255) ?: -1} reportType=${ref?.get(1)?.toInt()?.and(255) ?: -1}")
+                    }
+                }
                 if (status != BluetoothGatt.GATT_SUCCESS) {
                     fail(getString(R.string.service_registration_failed, status))
                     return@post
@@ -589,6 +596,7 @@ class CodexMicroService : Service(), MicTransport {
             characteristic: BluetoothGattCharacteristic,
         ) {
             if (epoch != transportEpoch) return
+            traceLink("diag charRead req=$requestId ${diagChar(characteristic)} offset=$offset bond=${device.bondState}")
             if (characteristic.uuid == reportMapUuid || characteristic.uuid == pnpIdUuid) {
                 traceLink("discovery read uuid=${characteristic.uuid} offset=$offset")
             }
@@ -614,6 +622,10 @@ class CodexMicroService : Service(), MicTransport {
             value: ByteArray,
         ) {
             if (epoch != transportEpoch) return
+            if (characteristic.service?.uuid == hidServiceUuid) {
+                val mode = if (characteristic.uuid == protocolModeUuid && value.size == 1) (value[0].toInt() and 255) else -1
+                traceLink("diag charWrite req=$requestId ${diagChar(characteristic)} offset=$offset len=${value.size} prepared=$preparedWrite responseNeeded=$responseNeeded bond=${device.bondState} protocolMode=$mode")
+            }
             if (characteristic === micCommand) {
                 val bytes = value.copyOf()
                 val requestServer = gattServer
@@ -708,7 +720,7 @@ class CodexMicroService : Service(), MicTransport {
                     val peer = hostAdmission.candidate(device.address)
                     val valid = peer != null && pairingAuthorized(device) &&
                         !preparedWrite && offset == 0 && bytes.size == 1 && (bytes[0].toInt() and 0xE0) == 0
-                    val responded = !responseNeeded || gattServer?.sendResponse(device, requestId,
+                    val responded = !responseNeeded || diagResponse(device, requestId,
                         if (valid) BluetoothGatt.GATT_SUCCESS else BluetoothGatt.GATT_REQUEST_NOT_SUPPORTED, 0, null) == true
                     if (valid && responded) {
                         val bits = bytes[0].toInt() and 0x1f
@@ -741,13 +753,13 @@ class CodexMicroService : Service(), MicTransport {
                     // Discovery/control-mode writes by an unclaimed peer do not
                     // change the admitted host's shared characteristics.
                     if (current) characteristic.value = bytes
-                    if (responseNeeded) gattServer?.sendResponse(device, requestId,
+                    if (responseNeeded) diagResponse(device, requestId,
                         if (valid) BluetoothGatt.GATT_SUCCESS else BluetoothGatt.GATT_REQUEST_NOT_SUPPORTED, 0, null)
                 }
                 return
             }
             if (responseNeeded) {
-                gattServer?.sendResponse(device, requestId, BluetoothGatt.GATT_REQUEST_NOT_SUPPORTED, 0, null)
+                diagResponse(device, requestId, BluetoothGatt.GATT_REQUEST_NOT_SUPPORTED, 0, null)
             }
         }
 
@@ -756,12 +768,12 @@ class CodexMicroService : Service(), MicTransport {
                 if (epoch != transportEpoch) return@post
                 val prepared = preparedFor(device)
                 if (prepared == null) {
-                    gattServer?.sendResponse(device, requestId, BluetoothGatt.GATT_REQUEST_NOT_SUPPORTED, 0, null)
+                    diagResponse(device, requestId, BluetoothGatt.GATT_REQUEST_NOT_SUPPORTED, 0, null)
                     return@post
                 }
                 val output = prepared.toByteArray()
                 prepared.reset()
-                gattServer?.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, 0, null)
+                diagResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, 0, null)
                 if (execute && output.isNotEmpty()) processOutputReport(device, output)
             }
         }
@@ -773,6 +785,7 @@ class CodexMicroService : Service(), MicTransport {
             descriptor: BluetoothGattDescriptor,
         ) {
             if (epoch != transportEpoch) return
+            traceLink("diag descRead req=$requestId uuid=${descriptor.uuid} ${diagChar(descriptor.characteristic)} offset=$offset bond=${device.bondState}")
             if (descriptor.uuid == clientConfigUuid) {
                 handler.post {
                     if (epoch != transportEpoch) return@post
@@ -799,6 +812,7 @@ class CodexMicroService : Service(), MicTransport {
             value: ByteArray,
         ) {
             if (epoch != transportEpoch) return
+            traceLink("diag descWrite req=$requestId uuid=${descriptor.uuid} ${diagChar(descriptor.characteristic)} offset=$offset len=${value.size} prepared=$preparedWrite responseNeeded=$responseNeeded bond=${device.bondState}")
             if (descriptor.uuid == clientConfigUuid && offset == 0 && !preparedWrite) {
                 val enabled = value.contentEquals(BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)
                 if (descriptor.characteristic === micNotify) {
@@ -829,7 +843,7 @@ class CodexMicroService : Service(), MicTransport {
                     handleNativeSubscription(device, requestId, descriptor, responseNeeded, received)
                 }
             } else if (responseNeeded) {
-                gattServer?.sendResponse(device, requestId, BluetoothGatt.GATT_REQUEST_NOT_SUPPORTED, 0, null)
+                diagResponse(device, requestId, BluetoothGatt.GATT_REQUEST_NOT_SUPPORTED, 0, null)
             }
         }
     }
@@ -1674,8 +1688,9 @@ class CodexMicroService : Service(), MicTransport {
         val report = nativeReport(descriptor.characteristic)
         val enabled = value.contentEquals(BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)
         val disabled = value.contentEquals(BluetoothGattDescriptor.DISABLE_NOTIFICATION_VALUE)
+        traceLink("diag subscription req=$requestId role=${report?.name ?: "unknown"} enabled=$enabled disabled=$disabled candidate=${hostAdmission.candidate(device.address) != null} pairingAuthorized=${pairingAuthorized(device)} current=${nativeLink.isCurrent(device.address)}")
         fun reject() {
-            if (responseNeeded) gattServer?.sendResponse(device, requestId, BluetoothGatt.GATT_REQUEST_NOT_SUPPORTED, 0, null)
+            if (responseNeeded) diagResponse(device, requestId, BluetoothGatt.GATT_REQUEST_NOT_SUPPORTED, 0, null)
         }
         if (report == null || (!enabled && !disabled)) { reject(); return }
         if (!nativeLink.isCurrent(device.address)) {
@@ -1685,7 +1700,7 @@ class CodexMicroService : Service(), MicTransport {
             // is also not proof; record only this candidate's own subscription.
             if (report == NativeControlLink.Report.Battery || disabled) {
                 peer.subscription(report, enabled)
-                if (responseNeeded) gattServer?.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, 0, null)
+                if (responseNeeded) diagResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, 0, null)
                 return
             }
             if (!hostAdmission.hidSubscription(device.address, report, enabled, pairingAuthorized(device))) {
@@ -1694,7 +1709,10 @@ class CodexMicroService : Service(), MicTransport {
             }
             activateHost(device)
         }
-        val replies = nativeLink.subscribe(device.address, report, enabled) ?: return
+        val replies = nativeLink.subscribe(device.address, report, enabled) ?: run {
+            traceLink("diag subscription noReply req=$requestId role=${report.name}")
+            return
+        }
         descriptor.value = value
         persistNativeSubscriptions(device)
         if(!enabled && report == NativeControlLink.Report.Keyboard) abortHidText()
@@ -1704,7 +1722,7 @@ class CodexMicroService : Service(), MicTransport {
             micFailureListener?.invoke()
         }
         traceLink("subscription report=${report.name.lowercase()} enabled=$enabled")
-        if (responseNeeded) gattServer?.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, 0, null)
+        if (responseNeeded) diagResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, 0, null)
         if (controllerStarted) updateHostPhase()
         replies.forEach(::enqueueControlJson)
     }
@@ -1854,7 +1872,7 @@ class CodexMicroService : Service(), MicTransport {
     ) {
         val prepared = preparedFor(device)
         if (prepared == null) {
-            if (responseNeeded) gattServer?.sendResponse(device, requestId, BluetoothGatt.GATT_REQUEST_NOT_SUPPORTED, 0, null)
+            if (responseNeeded) diagResponse(device, requestId, BluetoothGatt.GATT_REQUEST_NOT_SUPPORTED, 0, null)
             return
         }
         var status = BluetoothGatt.GATT_SUCCESS
@@ -1870,7 +1888,7 @@ class CodexMicroService : Service(), MicTransport {
         } else if (nativeLink.isCurrent(device.address)) {
             outputReport?.value = value
         }
-        if (responseNeeded) gattServer?.sendResponse(device, requestId, status, offset, value)
+        if (responseNeeded) diagResponse(device, requestId, status, offset, value)
         if (!preparedWrite && status == BluetoothGatt.GATT_SUCCESS) processOutputReport(device, value)
     }
 
@@ -2202,12 +2220,34 @@ class CodexMicroService : Service(), MicTransport {
         else -> characteristic.value ?: byteArrayOf()
     }
 
+    /** Staging-only GATT metadata: no addresses, identities, report payloads, or user text. */
+    private fun diagChar(ch: BluetoothGattCharacteristic?): String {
+        val role = when {
+            ch == null -> "none"
+            ch === keyboardInputReport -> "keyboardInput"
+            ch === keyboardLedOutputReport -> "keyboardLedOutput"
+            ch === inputReport -> "vendorInput"
+            ch === outputReport -> "vendorOutput"
+            ch === unicodeInputReport -> "unicodeInput"
+            ch === batteryLevel -> "battery"
+            else -> "other"
+        }
+        return "charUuid=${ch?.uuid} charInstance=${ch?.instanceId} role=$role"
+    }
+
+    private fun diagResponse(device: BluetoothDevice, requestId: Int, status: Int, offset: Int, value: ByteArray?): Boolean? {
+        val t = SystemClock.elapsedRealtime()
+        val sent = gattServer?.sendResponse(device, requestId, status, offset, value)
+        traceLink("diag response req=$requestId status=$status offset=$offset len=${value?.size ?: 0} sent=$sent elapsedMs=${SystemClock.elapsedRealtime() - t}")
+        return sent
+    }
+
     private fun sendReadResponse(device: BluetoothDevice, requestId: Int, offset: Int, value: ByteArray) {
         if (offset > value.size) {
-            gattServer?.sendResponse(device, requestId, BluetoothGatt.GATT_INVALID_OFFSET, offset, null)
+            diagResponse(device, requestId, BluetoothGatt.GATT_INVALID_OFFSET, offset, null)
             return
         }
-        gattServer?.sendResponse(
+        diagResponse(
             device,
             requestId,
             BluetoothGatt.GATT_SUCCESS,
