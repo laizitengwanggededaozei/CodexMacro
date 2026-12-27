@@ -21,8 +21,19 @@ class CodexRpcEngine(
     private val onThreadLights: (List<Pair<Int, ThreadLight>>) -> Unit,
     private val onLightingConfig: (LightingSide?, LightingSide?) -> Unit,
 ) {
+    // An arbitrary JSON object or unknown method is not evidence that a Codex
+    // host handshake succeeded. Still send the original error response.
+    fun isSupportedRequest(request: JsonObject): Boolean = when (requestMethod(request)) {
+        "sys.version", "device.status", "v.oai.thstatus", "v.oai.rgbcfg",
+        "lights.preview", "host.focused_app" -> true
+        else -> false
+    }
+
+    private fun requestMethod(request: JsonObject): String? =
+        (request["method"] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
+
     fun handle(request: JsonObject): String? {
-        val method = (request["method"] as? JsonPrimitive)?.contentOrNull
+        val method = requestMethod(request)
         val id = request["id"] ?: JsonNull
         return when (method) {
             "sys.version" -> response(id, buildJsonObject { put("version", firmwareVersion) })

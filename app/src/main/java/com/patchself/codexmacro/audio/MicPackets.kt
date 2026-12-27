@@ -9,6 +9,7 @@ internal object MicPackets {
     const val END = 3
     const val CANCEL = 4
     const val HEADER = 9
+    const val MIN_LINK_PAYLOAD = 120
     fun packet(type: Int, session: Int, sequence: Int = 0, frames: List<ByteArray> = emptyList()): ByteArray {
         require(type in START..CANCEL && (type == DATA) == frames.isNotEmpty())
         require(frames.size <= 4 && frames.all { it.isNotEmpty() && it.size <= 480 })

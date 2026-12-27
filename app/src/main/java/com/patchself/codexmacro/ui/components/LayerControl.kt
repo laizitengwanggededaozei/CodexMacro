@@ -18,8 +18,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -42,7 +40,7 @@ fun LayerControl(
 ) {
     val layer = activeLayer.coerceIn(0, 5)
     val indicators = layerIndicatorStates(layer)
-    val haptics = LocalHapticFeedback.current
+    val haptics = LocalControllerHaptics.current
     val layerDescription = stringResource(R.string.layer_description, layer + 1)
     val layerStateDescription = stringResource(R.string.layer_state_description, layer + 1, 6)
     Box(
@@ -54,7 +52,7 @@ fun LayerControl(
                 if (!enabled) disabled()
             }
             .clickable(enabled = enabled, role = Role.Button) {
-                haptics.performHapticFeedback(HapticFeedbackType.KeyboardTap)
+                haptics.play(HapticCue.Key)
                 onCycleLayer()
             },
         contentAlignment = Alignment.Center,

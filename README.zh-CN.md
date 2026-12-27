@@ -2,41 +2,48 @@
   <img src="docs/assets/codex-macro-mark.svg" width="88" alt="Codex Macro"/>
   <h1>Codex Macro</h1>
   <p><b>让手机成为你的 Codex 小键盘。</b></p>
-  <p>轻点切换会话 · 长按说话 · 继续创造。</p>
+  <p>切换会话 · 本地语音 · 继续创造。</p>
   <p><a href="README.md">English</a> · 简体中文</p>
-  <p><a href="https://github.com/laizitengwanggededaozei/CodexMacro/releases/tag/v0.3.0-beta.3#中文"><b>↓ 下载 Windows 测试版</b></a> &nbsp;·&nbsp; <a href="https://github.com/Patchself/CodexMacro">原始项目</a></p>
+  <p><a href="https://github.com/laizitengwanggededaozei/CodexMacro/releases/download/v0.3.0-beta.6/CodexMacro-0.3.0-beta.6-Android.apk"><b>↓ 下载 Android APK</b></a> &nbsp;·&nbsp; <a href="https://github.com/laizitengwanggededaozei/CodexMacro/releases/tag/v0.3.0-beta.6">v0.3.0-beta.6 · 公开预览版</a></p>
 </div>
 
-## 小小的控制器，大大的工作流
+把 Android 手机变成 ChatGPT 桌面版 Codex Micro 的无线控制器。语音在手机端离线识别，文字通过蓝牙输入 Windows；无需安装电脑端 EXE、虚拟声卡或额外远程服务。
 
-将 Android 手机变成 ChatGPT 桌面版 **Codex Micro** 的无线控制器。不用再买一个小键盘。
+## 核心功能
 
-- **六个智能体键**：一键切换会话，一眼看到工作状态。
-- **快捷操作**：确认、拒绝、分叉、发送，触手可及。
-- **长按说话**：使用手机内置麦克风，同一蓝牙连接传输语音（Windows 测试版）。
-- **只配对一次**：无需额外 Wi-Fi、IP 地址或音频配对码。
+- **控制 Codex**：六个智能体／会话键、状态指示、四列键阵、旋钮、摇杆、自定义层，以及确认、拒绝和分叉操作。
+- **本地语音**：按住麦克风键说话；X-ASR 支持中英混合识别。手机显示实际识别的文字，稳定文字同时输入 Windows 当前焦点。
+- **停止或直接发送**：松手完成草稿；也可在录音期间主动按 Codex 键，结束听写并在文字传输完成后请求发送。普通松手不会自动发送消息。
+- **快捷编辑**：独立预测采纳／Tab 和清空键。清空向当前焦点发送 Ctrl+A、Backspace。
 
-## 试试看
+## 安装与使用
 
-1. [下载手机 APK 和 Windows 接收器](https://github.com/laizitengwanggededaozei/CodexMacro/releases/tag/v0.3.0-beta.3#中文)。
-2. 打开手机上的 Codex Macro，授予蓝牙权限，在 Windows 蓝牙设置里配对。
-3. 启动接收器。缺少 VB-CABLE 时，点击「下载并安装 VB-CABLE」，按照原厂安装程序提示操作。已安装无需重复安装，也可从[官网](https://vb-audio.com/Cable/)手动安装。
-4. 在 Windows 和 ChatGPT 的麦克风设置中选择 **CABLE Output**，长按手机语音键，出现收音提示后说话，松开结束。
+1. 下载 [Android APK](https://github.com/laizitengwanggededaozei/CodexMacro/releases/download/v0.3.0-beta.6/CodexMacro-0.3.0-beta.6-Android.apk)（Android 9 及以上），按需授予蓝牙与麦克风权限。
+2. 启动 Codex Macro，在 Windows 蓝牙设置中按手机原有蓝牙名称配对。打开支持 Codex Micro 的 ChatGPT 桌面版，查看控制与键盘就绪状态。
+3. 首次使用语音时，按提示同意下载约 134 MB 的 X-ASR 模型，建议预留约 400 MB 空间；模型不是 APK 的一部分。下载完成后即可离线识别。
+4. Windows 需为当前登录用户一次启用内置 Unicode HexNumpad。在命令提示符或 PowerShell 执行：
+   ```cmd
+   reg add "HKCU\Control Panel\Input Method" -v EnableHexNumpad -t REG_SZ -d 1
+   ```
+   重启 Windows 使设置生效。参考 [QMK Unicode 配置指南](https://docs.qmk.fm/features/unicode)。
+5. 聚焦目标编辑框，按住麦克风键说话，松手完成草稿；核对后再发送。
 
-手机语音需要 Android 10 或以上、支持 Opus 编码与 BLE 外设，以及具备蓝牙 LE 和 Codex Micro 功能的 Windows 电脑。手机语音仍需接收器与 VB-CABLE。Android APK 现使用长期正式签名。从 beta.1 或 beta.2 升级需一次性卸载重装，旧设置可能丢失；后续保持相同签名和递增版本号即可覆盖升级。Windows EXE 仍未签名，可信签名审核中。
+## 使用说明
 
-## 一起把它变得更好
+- 传输结束前保持目标编辑框的焦点。清空和语音文字输入作用于 Windows 当前焦点，不是受保护的 Codex 专属输入框；手机无法确认电脑实际输入内容或焦点。
+- 语音在手机端识别，只追加稳定文字，不传输录音，也不回改已输入前缀。中断时部分文字可能保留，请核对后再操作；失败后不会自动发送或重试。
+- 应用通过标准键盘 LED 状态识别 Num Lock，必要时请求恢复；无法确认时请按提示操作。语音支持非控制 BMP 字符，每次采音最多 120 秒。
+- Windows HexNumpad 的兼容性因应用与键盘配置而异。原生按键需桌面版支持 Codex Micro；若更新后无法配对，可在 Windows 中忘记本手机并重新配对。本版输出文字而非 Windows 麦克风音频。
+- beta.3 起使用兼容的长期签名，可覆盖安装；beta.1／beta.2 需一次性卸载重装，可能丢失本地设置。
 
-已在 Redmi K70 至尊版与 Windows 上验证原生智能体按键和连续 BLE 数据传输，双端构建与自动测试已通过。官方下载、文件完整性和 Windows 驱动签名验证已通过；**首次安装界面、权限提示和真实语音转写仍需实机验收。** 不同手机和蓝牙适配器的兼容性可能不同。
+本项目为非官方公开预览版，不代表稳定版或通用设备兼容承诺。
 
-遇到问题，欢迎[提交 Issue](https://github.com/laizitengwanggededaozei/CodexMacro/issues/new)。告诉我们手机型号、Android 版本、Windows 版本和遇到的现象就好。请勿附上私人录音、密钥或聊天内容。
+[反馈问题](https://github.com/laizitengwanggededaozei/CodexMacro/issues/new) · [更新说明](docs/release-notes/v0.3.0-beta.6.md) · [开发文档](docs/development.md) · [第三方许可](THIRD_PARTY_NOTICES.md)
 
-源码及构建参见 [0.3.0 测试版源码](https://github.com/laizitengwanggededaozei/CodexMacro/tree/v0.3.0-beta.3) 和[音频集成说明](https://github.com/laizitengwanggededaozei/CodexMacro/blob/v0.3.0-beta.3/docs/audio-integration.md)。原版 macOS 用法及完整控制说明参见 [Patchself/CodexMacro](https://github.com/Patchself/CodexMacro)。
+反馈请描述应用版本与问题现象，不要提交私人设备标识、对话、录音、本地路径或凭据。
 
-开发、验证与发布流程：[开发维护说明](docs/development.md)（英文）。
+## 致谢与许可
 
-## 致谢
+基于 [Patchself/CodexMacro](https://github.com/Patchself/CodexMacro) 和 [imliubo/codex-micro-4-core2](https://github.com/imliubo/codex-micro-4-core2)，语音识别使用 [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) 与 [X-ASR](https://github.com/Gilgamesh-J/X-ASR)。感谢原作者。
 
-基于 [Patchself/CodexMacro](https://github.com/Patchself/CodexMacro) 与参考协议 [imliubo/codex-micro-4-core2](https://github.com/imliubo/codex-micro-4-core2)，感谢原作者。
-
-本项目非官方，与 OpenAI、Work Louder、Google 或 Apple 无隶属或背书关系。桌面客户端更新可能影响兼容性。[LGPL-3.0-only](LICENSE)。
+本项目非官方，与 OpenAI、Work Louder、Google 或 Apple 无隶属或背书关系。[LGPL-3.0-only](LICENSE)。

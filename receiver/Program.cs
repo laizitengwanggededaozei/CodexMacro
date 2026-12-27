@@ -10,7 +10,7 @@ internal static class Program
         if (args.Contains("--self-test")) { ReceiverSelfTest.Run().GetAwaiter().GetResult(); return 0; }
         if (args.Contains("--verify-driver-package")) return VerifyDriverPackage().GetAwaiter().GetResult();
         using var mutex = new Mutex(true, @"Local\CodexMacroAudioReceiver", out bool first);
-        if (!first) { MessageBox.Show("CodexMacro audio receiver is already running."); return 0; }
+        if (!first) { MessageBox.Show("CodexMacro receiver is already running."); return 0; }
         ApplicationConfiguration.Initialize();
         Application.Run(new ReceiverForm());
         return 0;
@@ -42,7 +42,7 @@ internal sealed class ReceiverForm : Form
     private readonly System.Windows.Forms.Timer driverCheck = new() { Interval = 5000 };
     private readonly Panel driverSetup = new() { AutoSize = true, Visible = false };
     private readonly Label driverResult = new() { AutoSize = true, MaximumSize = new Size(386, 0), Visible = false };
-    private readonly Button install = new() { Text = "下载并安装 VB-CABLE", AutoSize = true };
+    private readonly Button install = new() { Text = "安装原生音频驱动（VB-CABLE）", AutoSize = true };
     private readonly Button cancelDownload = new() { Text = "取消下载", AutoSize = true, Visible = false };
     private readonly ProgressBar downloadProgress = new() { Width = 360, Height = 16, Visible = false };
     private CancellationTokenSource? downloadCancellation;
@@ -50,16 +50,16 @@ internal sealed class ReceiverForm : Form
 
     public ReceiverForm()
     {
-        Text = "CodexMacro 音频接收器";
+        Text = "CodexMacro 接收器";
         ClientSize = new Size(420, 164);
         var panel = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = new Padding(18) };
         Controls.Add(panel);
         panel.Controls.Add(new Label { AutoSize = true, Font = new Font(FontFamily.GenericSansSerif, 13, FontStyle.Bold), Text = Environment.MachineName });
         panel.Controls.Add(status);
         panel.Controls.Add(new Label { AutoSize = true, Text = "已配对蓝牙手机自动连接。无需网络或配对码。" });
-        panel.Controls.Add(new Label { AutoSize = true, Text = "Windows 输入：CABLE Output (VB-Audio Virtual Cable)" });
+        panel.Controls.Add(new Label { AutoSize = true, Text = "原生音频输入（可选）：CABLE Output" });
         var setup = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false };
-        setup.Controls.Add(new Label { AutoSize = true, Text = "未检测到 VB-CABLE。请先安装官方虚拟声卡。" });
+        setup.Controls.Add(new Label { AutoSize = true, Text = "本地转写免驱动，原生音频需 VB-CABLE。" });
         setup.Controls.Add(new Label { AutoSize = true, Text = "VB-CABLE 来源：VB-Audio · Donationware（捐赠软件）" });
         var official = new LinkLabel { AutoSize = true, Text = "官网 / 手动安装 / 支持作者" };
         official.LinkClicked += (_, _) => {

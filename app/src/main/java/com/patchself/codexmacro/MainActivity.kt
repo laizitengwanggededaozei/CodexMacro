@@ -3,6 +3,9 @@ package com.patchself.codexmacro
 import android.Manifest
 import android.app.AlertDialog
 import com.patchself.codexmacro.audio.PhoneMic
+import com.patchself.codexmacro.audio.asr.XasrWarmModel
+import com.patchself.codexmacro.bluetooth.XasrTextLink
+import com.patchself.codexmacro.bluetooth.HidNumLockGate
 import android.app.Activity
 import android.bluetooth.BluetoothAdapter
 import android.content.ComponentName
@@ -19,15 +22,39 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import com.patchself.codexmacro.bluetooth.CodexMicroService
 import com.patchself.codexmacro.bluetooth.ControllerSettings
 import com.patchself.codexmacro.protocol.ControllerState
 import com.patchself.codexmacro.ui.CodexMicroApp
+import com.patchself.codexmacro.ui.MicPhase
+import com.patchself.codexmacro.ui.MicPresentation
+import com.patchself.codexmacro.ui.MicTouch
+import com.patchself.codexmacro.ui.MicGesture
+import com.patchself.codexmacro.ui.SpeechSendKey
 import com.patchself.codexmacro.ui.theme.CodexMacroTheme
+
+/** UI-only speech preview; clear is admitted only when capture/transport are idle. */
+internal class MicPreviewState {
+    private data class Result(val text: String, val final: Boolean)
+    private var result by mutableStateOf(Result("", false))
+    val text get() = result.text
+    val final get() = result.final
+
+    fun update(text: String, final: Boolean) { result = Result(text, final) }
+    fun reset() = update("", false)
+
+    fun clearIfAccepted(busy: Boolean, request: () -> Boolean): Boolean {
+        if (busy || !request()) return false
+        reset()
+        return true
+    }
+}
 
 class MainActivity : ComponentActivity() {
     private val boundService = mutableStateOf<CodexMicroService?>(null)
@@ -35,7 +62,12 @@ class MainActivity : ComponentActivity() {
     private var pendingStart = false
     private lateinit var phoneMic: PhoneMic
     private val micStatus = mutableStateOf("idle")
+    private val micPreview = MicPreviewState()
+    private val micGesture = MicGesture()
+    private val speechSendKey = SpeechSendKey()
     private var micPress = false
+    private val micHeld = mutableStateOf(false)
+    private val hapticsEnabled = mutableStateOf(true)
     private val micPermissions = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
         micStatus.value = if (it) "idle" else "permission"
     }
@@ -47,6 +79,7 @@ class MainActivity : ComponentActivity() {
         }
 
         override fun onServiceDisconnected(name: ComponentName?) {
+            cancelMic()
             boundService.value = null
             isBound = false
         }
@@ -66,7 +99,19 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        phoneMic = PhoneMic(this) { micStatus.value = it }
+        phoneMic = PhoneMic(this) {
+            micStatus.value = it
+            if (it !in listOf("connecting", "recording", "headset_recording", "draining")) {
+                micGesture.reset()
+                micPress = false
+                micHeld.value = false
+            }
+        }
+        phoneMic.onLocalPreview = micPreview::update
+        phoneMic.selectProductVoice()
+        // Warm an already-installed model; no download occurs without an explicit user action.
+        XasrWarmModel.select(this)
+        hapticsEnabled.value = getSharedPreferences("controller_ui", MODE_PRIVATE).getBoolean("haptics_enabled", true)
         enableEdgeToEdge()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             window.isNavigationBarContrastEnforced = false
@@ -87,32 +132,106 @@ class MainActivity : ComponentActivity() {
                 } else {
                     ControllerSettings()
                 }
+                val warm by XasrWarmModel.state.collectAsState()
+                val localPeer = if (service != null) {
+                    val available by service.hidTextTransport.available.collectAsState()
+                    available
+                } else false
+                val textState = if (service != null) {
+                    val stage by service.hidTextTransport.state.collectAsState()
+                    stage
+                } else XasrTextLink.State.Idle
+                LaunchedEffect(localPeer, settings.activeLayer) {
+                    if (!localPeer || settings.activeLayer != 0) cancelMic()
+                }
+                val textProgress = if (service != null) {
+                    val progress by service.hidTextProgress.collectAsState()
+                    progress
+                } else null
+                val lockStatus = if (service != null) {
+                    val lock by service.hidLockStatus.collectAsState()
+                    lock
+                } else HidNumLockGate.Status.Unknown
+                LaunchedEffect(lockStatus) {
+                    if (micStatus.value == "asr_numlock_unknown" && lockStatus in setOf(HidNumLockGate.Status.On, HidNumLockGate.Status.Off)) micStatus.value = "idle"
+                }
+                val localDetail = localMicDetail(warm, localPeer, textState, textProgress, lockStatus)
+                val presentation = MicPresentation(
+                    phase = when (micStatus.value) {
+                        "connecting" -> MicPhase.Connecting
+                        "recording" -> MicPhase.RecordingPhone
+                        "headset_recording" -> MicPhase.RecordingHeadset
+                        "draining" -> MicPhase.Draining
+                        "pair", "asr_pair" -> MicPhase.Pair
+                        "permission" -> MicPhase.Permission
+                        "error", "asr_unconfirmed", "asr_blocked", "asr_numlock_unknown", "asr_send_withheld" -> MicPhase.Error
+                        "headset_error" -> MicPhase.HeadsetError
+                        else -> MicPhase.Idle
+                    },
+                    phoneInput = true,
+                    keyHeld = micHeld.value,
+                    localMode = true,
+                    localReady = localPeer,
+                    localDetail = localDetail,
+                    previewText = micPreview.text,
+                )
                 CodexMicroApp(
-                    state = if (micStatus.value != "idle") state.copy(message = micMessage(micStatus.value)) else state,
+                    state = state,
+                    micPresentation = presentation,
+                    hapticsEnabled = hapticsEnabled.value,
+                    liveHapticsAllowed = {
+                        hapticsEnabled.value && !micHeld.value && micStatus.value !in
+                            listOf("connecting", "recording", "headset_recording", "draining")
+                    },
+                    onHapticsChange = { enabled ->
+                        hapticsEnabled.value = enabled
+                        getSharedPreferences("controller_ui", MODE_PRIVATE).edit().putBoolean("haptics_enabled", enabled).apply()
+                    },
                     settings = settings,
-                    onSettingsChange = { service?.updateSettings(it) },
+                    onSettingsChange = { if (it.activeLayer != settings.activeLayer) cancelMic(); service?.updateSettings(it) },
                     onStart = {
                         pendingStart = true
                         ensureReadyAndStart()
                     },
-                    onStop = { phoneMic.cancel(); service?.stopController() },
+                    onStop = { cancelMic(); micStatus.value = "idle"; service?.stopController() },
                     onOpenBluetoothSettings = {
                         startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
                     },
                     onKey = { key, action, agent ->
-                        if (key == "ACT10" && (phoneMic.enabled || micPress)) {
-                            if (action == 1) {
-                                micPress = true
-                                if (requestMicPermissions() && service != null) {
-                                    phoneMic.press(service) { act -> service.sendKey(key, act, agent) }
-                                }
-                            } else if (action == 0) { micPress = false; phoneMic.release() }
-                        } else service?.sendKey(key, action, agent)
+                        if (!speechSendKey.consume(key, action, phoneMic.isBusy) {
+                            val send = service?.prepareSpeechSend() ?: { false }
+                            if (phoneMic.releaseAndSend(send)) {
+                                micGesture.reset()
+                                micPress = false
+                                micHeld.value = false
+                            }
+                        }) service?.sendKey(key, action, agent)
                     },
+                    onMicTouch = { touch ->
+                        when (touch) {
+                            MicTouch.Down -> micGesture.down(micHeld.value) { startMic(service); micHeld.value }
+                            MicTouch.Up -> micGesture.up(::stopMic)
+                            MicTouch.Cancel -> micGesture.cancel { cancelMic() }
+                        }
+                    },
+                    onMicCancel = { cancelMic() },
                     onOpenMicSettings = { openMicSettings() },
                     onShortcut = { binding, pressed -> service?.sendShortcut(binding, pressed) },
+                    onAcceptPrediction = { service?.acceptPrediction() },
+                    hidClear = true,
+                    onClearComposer = {
+                        // PhoneMic retains its process-wide lease until the decoder's
+                        // mailbox and transport are torn down, not merely until release.
+                        val busy = phoneMic.isBusy || micHeld.value || micStatus.value in
+                            listOf("connecting", "recording", "headset_recording", "draining")
+                        if (micPreview.clearIfAccepted(busy) { service?.clearFocusedByHid() == true }) {
+                            if (micStatus.value in listOf("asr_blocked", "asr_unconfirmed", "asr_send_withheld")) micStatus.value = "idle"
+                        }
+                    },
+                    onCancelPrediction = { service?.cancelPrediction() },
                     onJoystick = { angle, distance -> service?.sendJoystick(angle, distance) },
-                    onCycleLayer = { service?.cycleLayer() },
+                    onJoystickPulse = { angle -> service?.sendJoystickPulse(angle) },
+                    onCycleLayer = { cancelMic(); service?.cycleLayer() },
                 )
             }
         }
@@ -123,14 +242,19 @@ class MainActivity : ComponentActivity() {
         bindControllerService()
     }
 
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus) cancelMic()
+    }
+
     override fun onPause() {
-        phoneMic.cancel()
+        boundService.value?.cancelPrediction()
+        cancelMic()
         super.onPause()
     }
 
     override fun onStop() {
-        phoneMic.cancel()
-        micPress = false
+        cancelMic()
         if (isBound) {
             unbindService(serviceConnection)
             isBound = false
@@ -139,13 +263,40 @@ class MainActivity : ComponentActivity() {
         super.onStop()
     }
 
-    private fun micMessage(status: String): String = getString(when (status) {
-        "connecting" -> R.string.phone_mic_connecting
-        "recording" -> R.string.phone_mic_recording
-        "pair" -> R.string.phone_mic_pair
-        "permission" -> R.string.phone_mic_permission
-        else -> R.string.phone_mic_error
-    })
+    private fun startMic(service: CodexMicroService?) {
+        if (micHeld.value) return
+        service?.cancelPrediction()
+        if (service == null || service.settings.value.activeLayer != 0 || micStatus.value == "draining") return
+        if (phoneMic.isBusy) { micStatus.value = "error"; return }
+        if (XasrWarmModel.state.value.phase != XasrWarmModel.Phase.Ready) {
+            when (XasrWarmModel.state.value.phase) {
+                XasrWarmModel.Phase.DownloadRequired, XasrWarmModel.Phase.Error, XasrWarmModel.Phase.Idle -> offerLocalDownload()
+                else -> Unit
+            }
+            return
+        }
+        val selected = service.hidTextTransport
+        if (!selected.available.value) { micStatus.value = "asr_pair"; return }
+        if (!requestMicPermissions()) { micStatus.value = "permission"; return }
+        if (phoneMic.pressLocal(service, selected)) {
+            micPreview.reset() // Only an admitted new capture replaces the previous preview.
+            micPress = true
+            micHeld.value = true
+        }
+    }
+
+    private fun stopMic() {
+        micHeld.value = false
+        if (micPress) { micPress = false; phoneMic.release() }
+    }
+
+    private fun cancelMic(removeOwnedText: Boolean = false) {
+        micGesture.reset()
+        micPreview.reset()
+        micPress = false
+        micHeld.value = false
+        if (::phoneMic.isInitialized) phoneMic.cancel(removeOwnedText)
+    }
 
     private fun requestMicPermissions(): Boolean {
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) return true
@@ -154,16 +305,57 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun openMicSettings() {
-        phoneMic.cancel()
-        val choices = arrayOf(getString(R.string.phone_mic_host), getString(R.string.phone_mic_phone))
-        AlertDialog.Builder(this).setTitle(R.string.phone_mic_settings)
-            .setSingleChoiceItems(choices, if (phoneMic.enabled) 1 else 0) { dialog, which ->
-                dialog.dismiss()
-                phoneMic.enabled = which == 1
-                micStatus.value = "idle"
-                if (phoneMic.enabled) requestMicPermissions()
+        cancelMic()
+        val warm = XasrWarmModel.state.value
+        when (warm.phase) {
+            XasrWarmModel.Phase.Idle, XasrWarmModel.Phase.DownloadRequired, XasrWarmModel.Phase.Error -> offerLocalDownload()
+            else -> AlertDialog.Builder(this).setTitle(R.string.asr_local_mode)
+                .setMessage(if (warm.phase == XasrWarmModel.Phase.Ready) getString(if (boundService.value?.stableGreedyHidEnabled == true) R.string.asr_stream_model_ready_explanation else R.string.asr_model_ready_explanation)
+                    else localMicDetail(warm, false, XasrTextLink.State.Idle))
+                .setPositiveButton(android.R.string.ok, null).show()
+        }
+    }
+
+    private fun offerLocalDownload() {
+        AlertDialog.Builder(this).setTitle(R.string.asr_local_mode)
+            .setMessage(R.string.asr_download_explanation)
+            .setPositiveButton(R.string.asr_download_action) { _, _ ->
+                XasrWarmModel.select(this, download = true)
             }
             .setNegativeButton(android.R.string.cancel, null).show()
+    }
+
+    private fun localMicDetail(warm: XasrWarmModel.Snapshot, peer: Boolean,
+        text: XasrTextLink.State, progress: Int? = null,
+        lock: HidNumLockGate.Status = boundService.value?.hidLockStatus?.value ?: HidNumLockGate.Status.Unknown): String = when {
+        lock == HidNumLockGate.Status.RestoreUnconfirmed -> getString(R.string.asr_numlock_restore_unknown)
+        micStatus.value == "asr_numlock_unknown" -> getString(R.string.asr_numlock_unknown)
+        lock == HidNumLockGate.Status.Acquiring -> getString(R.string.asr_numlock_acquiring)
+        lock == HidNumLockGate.Status.Restoring -> getString(R.string.asr_numlock_restoring)
+        micStatus.value == "permission" -> getString(R.string.status_mic_permission)
+        micStatus.value == "headset_error" -> getString(R.string.phone_mic_headset_error)
+        micStatus.value == "asr_control_busy" -> getString(R.string.asr_control_busy)
+        micStatus.value == "asr_blocked" && micPreview.final && micPreview.text.isBlank() -> getString(R.string.asr_empty_result)
+        micStatus.value == "asr_blocked" -> getString(if (boundService.value?.stableGreedyHidEnabled == true) R.string.asr_hid_stream_blocked else R.string.asr_hid_blocked)
+        micStatus.value == "asr_send_withheld" -> getString(R.string.asr_send_withheld)
+        micStatus.value == "asr_unconfirmed" -> getString(R.string.asr_hid_unconfirmed)
+        micStatus.value == "error" -> getString(R.string.phone_mic_error)
+        micStatus.value == "draining" -> if (text == XasrTextLink.State.Finishing && progress != null)
+            getString(R.string.asr_hid_sending_progress, progress)
+        else getString(if (text == XasrTextLink.State.Finishing) R.string.asr_hid_sending else R.string.asr_finishing)
+        micStatus.value in listOf("recording", "headset_recording") -> getString(R.string.asr_recording)
+        micStatus.value == "connecting" -> getString(R.string.asr_connecting)
+        warm.phase == XasrWarmModel.Phase.Downloading -> warm.percent?.let { getString(R.string.asr_progress, it) }
+            ?: getString(R.string.asr_downloading)
+        warm.phase in setOf(XasrWarmModel.Phase.Checking, XasrWarmModel.Phase.Warming) -> getString(R.string.asr_warming)
+        warm.phase == XasrWarmModel.Phase.Error -> getString(R.string.asr_setup_error)
+        warm.phase != XasrWarmModel.Phase.Ready -> getString(R.string.asr_download_required)
+        text == XasrTextLink.State.Blocked -> getString(if (boundService.value?.stableGreedyHidEnabled == true) R.string.asr_hid_stream_blocked else R.string.asr_hid_blocked)
+        text == XasrTextLink.State.Unconfirmed -> getString(R.string.asr_hid_unconfirmed)
+        !peer -> getString(R.string.asr_hid_waiting)
+        lock == HidNumLockGate.Status.Unknown -> getString(R.string.asr_numlock_unknown)
+        text == XasrTextLink.State.Finished -> getString(R.string.asr_hid_finished)
+        else -> getString(R.string.asr_ready)
     }
 
     private fun ensureReadyAndStart() {

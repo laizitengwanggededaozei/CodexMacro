@@ -3,7 +3,8 @@ package com.patchself.codexmacro
 import android.Manifest
 import android.bluetooth.BluetoothManager
 import android.os.Build
-import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
@@ -40,6 +41,8 @@ class BleControllerSmokeTest {
 
         val adapter = context.getSystemService(BluetoothManager::class.java).adapter
         val originalName = adapter.name
+        fun pcState(): String? = composeRule.onAllNodesWithContentDescription(context.getString(R.string.status_pc_label))
+            .fetchSemanticsNodes().singleOrNull()?.config?.get(SemanticsProperties.StateDescription)
         composeRule.onNodeWithText("Settings").performClick()
         composeRule.onNodeWithText("Stable connection mode").performClick()
         composeRule.onNodeWithText("Done").performClick()
@@ -47,24 +50,22 @@ class BleControllerSmokeTest {
         try {
             composeRule.onNodeWithText("Start").performClick()
             composeRule.waitUntil(timeoutMillis = 15_000) {
-                composeRule.onAllNodesWithText("PAIRING").fetchSemanticsNodes().isNotEmpty() ||
-                    composeRule.onAllNodesWithText("CONNECTED").fetchSemanticsNodes().isNotEmpty()
+                pcState() == context.getString(R.string.phase_advertising)
             }
-            assertEquals("Codex Micro", adapter.name)
+            assertEquals(originalName, adapter.name)
 
             composeRule.onNodeWithText("Stop").performClick()
             composeRule.waitUntil(timeoutMillis = 10_000) {
-                composeRule.onAllNodesWithText("OFFLINE").fetchSemanticsNodes().isNotEmpty()
+                pcState() == context.getString(R.string.phase_offline)
             }
-            composeRule.onNodeWithText("OFFLINE").assertIsDisplayed()
-            assertEquals("Codex Micro", adapter.name)
+            assertEquals(context.getString(R.string.phase_offline), pcState())
+            assertEquals(originalName, adapter.name)
 
             composeRule.onNodeWithText("Start").performClick()
             composeRule.waitUntil(timeoutMillis = 10_000) {
-                composeRule.onAllNodesWithText("PAIRING").fetchSemanticsNodes().isNotEmpty() ||
-                    composeRule.onAllNodesWithText("CONNECTED").fetchSemanticsNodes().isNotEmpty()
+                pcState() == context.getString(R.string.phase_advertising)
             }
-            assertEquals("Codex Micro", adapter.name)
+            assertEquals(originalName, adapter.name)
         } finally {
             val stopNodes = composeRule.onAllNodesWithText("Stop").fetchSemanticsNodes()
             if (stopNodes.isNotEmpty()) composeRule.onNodeWithText("Stop").performClick()

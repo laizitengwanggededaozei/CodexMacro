@@ -2,41 +2,48 @@
   <img src="docs/assets/codex-macro-mark.svg" width="88" alt="Codex Macro"/>
   <h1>Codex Macro</h1>
   <p><b>Your phone. Your Codex controls.</b></p>
-  <p>Tap to switch agents · Hold to talk · Keep building.</p>
+  <p>Switch agents · Speak locally · Keep building.</p>
   <p>English · <a href="README.zh-CN.md">简体中文</a></p>
-  <p><a href="https://github.com/laizitengwanggededaozei/CodexMacro/releases/tag/v0.3.0-beta.3"><b>↓ Download Windows Beta</b></a> &nbsp;·&nbsp; <a href="https://github.com/Patchself/CodexMacro">Original project</a></p>
+  <p><a href="https://github.com/laizitengwanggededaozei/CodexMacro/releases/download/v0.3.0-beta.6/CodexMacro-0.3.0-beta.6-Android.apk"><b>↓ Download Android APK</b></a> &nbsp;·&nbsp; <a href="https://github.com/laizitengwanggededaozei/CodexMacro/releases/tag/v0.3.0-beta.6">v0.3.0-beta.6 · Public prerelease</a></p>
 </div>
 
-## A little controller for a big workflow
+Turn your Android phone into a wireless controller for the Codex Micro integration in ChatGPT Desktop. Dictate locally on the phone and type into Windows over Bluetooth, without installing a companion EXE, virtual audio cable or extra remote service.
 
-Turn an Android phone into a companion for the **Codex Micro** integration in ChatGPT Desktop. No extra keypad needed.
+## What it does
 
-- **Six agent keys:** switch between sessions and see their status at a glance.
-- **Quick actions:** approve, decline, fork, and send from the familiar controller layout.
-- **Push to talk:** use your phone's built-in microphone over the same Bluetooth connection (Windows beta).
-- **One pairing:** no separate Wi-Fi connection, IP address, or audio pairing code.
+- **Control Codex:** six agent/session keys, status indicators, four-column keyboard, dial, joystick, custom layers, approve, decline and fork.
+- **Speak:** hold the microphone key. X-ASR recognizes Chinese and English offline after the initial model download. See the actual recognized text on the phone while stable text is typed into the focused Windows input.
+- **Stop or send:** release the microphone to complete the draft, or deliberately press Codex while recording to finish dictation and request Send after text delivery. Normal release never sends a message automatically.
+- **Edit quickly:** dedicated prediction/Tab and Clear keys. Clear sends Ctrl+A and Backspace to the current focus.
 
-## Try it
+## Get started
 
-1. Download the [Android APK and Windows receiver](https://github.com/laizitengwanggededaozei/CodexMacro/releases/tag/v0.3.0-beta.3).
-2. Open Codex Macro on Android, grant Bluetooth permission, and pair it in Windows Bluetooth settings.
-3. Start the receiver. If VB-CABLE is missing, click **Download and install VB-CABLE** and follow the original installer. Existing drivers are reused. The [official site](https://vb-audio.com/Cable/) remains a manual fallback.
-4. In Windows and ChatGPT's microphone settings, choose **CABLE Output**. Hold the mic key on your phone, speak when it shows recording, and release.
+1. Install the [Android APK](https://github.com/laizitengwanggededaozei/CodexMacro/releases/download/v0.3.0-beta.6/CodexMacro-0.3.0-beta.6-Android.apk) (Android 9 or later). Grant Bluetooth and microphone permissions when requested.
+2. Start Codex Macro. Pair its original phone Bluetooth name in Windows Bluetooth settings; open ChatGPT Desktop with Codex Micro support. Check the app's control and keyboard readiness.
+3. For local dictation, download the approximately 134 MB X-ASR model when prompted. Allow about 400 MB of free storage; the model is not bundled in the APK. Recognition then runs offline.
+4. Enable Windows' built-in Unicode HexNumpad for the current signed-in user. In Command Prompt or PowerShell, run:
+   ```cmd
+   reg add "HKCU\Control Panel\Input Method" -v EnableHexNumpad -t REG_SZ -d 1
+   ```
+   Restart Windows to apply the setting. See [QMK's Unicode setup guide](https://docs.qmk.fm/features/unicode).
+5. Focus the intended editable input. Hold the microphone to speak, release to finish the draft, then verify the text before sending.
 
-Uses Android 10+ for phone audio (Opus encoder and BLE peripheral support required), a Windows PC with Bluetooth LE, and ChatGPT Desktop with Codex Micro support. VB-CABLE and the receiver are still required for phone audio. The Android APK now uses a persistent release signing identity. Upgrading from beta.1 or beta.2 requires a one-time uninstall and reinstall; local settings may be lost. Future updates should use the same signing identity and increasing version codes. The Windows EXE remains unsigned while trusted signing is under review.
+## Usage notes
 
-## Beta, with room to grow
+- Keep the intended input focused until delivery completes. Clear and keyboard text act on the current Windows focus, not a protected Codex-only text field. Keyboard delivery cannot confirm the actual contents or focus of the desktop application.
+- The controller appends stable text, not audio. It does not rewrite a previously typed prefix. If a transfer is interrupted, some text may remain; check the draft and do not blindly retry. There is no automatic send or retry after a failed transfer.
+- The app reads Num Lock through the standard keyboard LED state. It requests restoration when necessary; if the state cannot be confirmed, follow the app's instructions. Supported voice input uses non-control BMP text; each capture is limited to 120 seconds.
+- Windows HexNumpad support varies by application and keyboard configuration. Native controls require desktop Codex Micro support, and other host configurations may behave differently. If pairing fails after an update, forget this phone in Windows Bluetooth settings and pair again. Voice output is text, not a Windows microphone endpoint.
+- Compatible persistently signed releases from beta.3 can update in place. Upgrading from beta.1 or beta.2 requires a one-time uninstall and reinstall, which may remove local settings.
 
-Native agent keys and continuous BLE notifications have been tested on a Redmi K70 Ultra with Windows. Android and Windows builds and automated tests passed. The official driver download, integrity and Windows signature checks passed; **the initial installer UI/UAC and real phone-microphone transcription still need device testing.** Compatibility varies with the phone and Bluetooth adapter.
+This is an unofficial public prerelease, not a stable compatibility guarantee.
 
-Found a rough edge? An [issue](https://github.com/laizitengwanggededaozei/CodexMacro/issues/new) with your Android version, phone model, Windows version and what happened is plenty. Please don't include private recordings, API keys or conversation contents.
+[Report an issue](https://github.com/laizitengwanggededaozei/CodexMacro/issues/new) · [Release notes](docs/release-notes/v0.3.0-beta.6.md) · [Developer documentation](docs/development.md) · [License and notices](THIRD_PARTY_NOTICES.md)
 
-For source and build instructions, see the [0.3.0 beta source](https://github.com/laizitengwanggededaozei/CodexMacro/tree/v0.3.0-beta.3) and its [audio integration notes](https://github.com/laizitengwanggededaozei/CodexMacro/blob/v0.3.0-beta.3/docs/audio-integration.md). For the original macOS controller and complete control guide, see [Patchself/CodexMacro](https://github.com/Patchself/CodexMacro).
+Please describe the issue and app version without sharing private device identifiers, conversations, recordings, local paths or credentials.
 
-Developer build, verification and release workflow: [Development and delivery](docs/development.md).
+## Credits and license
 
-## Credits
+Based on [Patchself/CodexMacro](https://github.com/Patchself/CodexMacro) and [imliubo/codex-micro-4-core2](https://github.com/imliubo/codex-micro-4-core2). Local recognition uses [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) and [X-ASR](https://github.com/Gilgamesh-J/X-ASR). Thanks to the original authors.
 
-Built on [Patchself/CodexMacro](https://github.com/Patchself/CodexMacro) and the reference protocol [imliubo/codex-micro-4-core2](https://github.com/imliubo/codex-micro-4-core2). Thank you to the original authors.
-
-Unofficial and experimental. Not affiliated with or endorsed by OpenAI, Work Louder, Google, or Apple. Desktop updates may affect compatibility. [LGPL-3.0-only](LICENSE).
+Unofficial; not affiliated with or endorsed by OpenAI, Work Louder, Google or Apple. [LGPL-3.0-only](LICENSE).
