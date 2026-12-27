@@ -115,6 +115,7 @@ class CodexMicroService : Service(), MicTransport {
     private var hidNextSendAt = 0L
     private val hidPacer = Runnable { pumpNotifications() }
     private var hidActive = false
+    private var hidSessionSerial = 0L
     // Stable greedy prefixes are appended through the ordinary keyboard.
     internal var stableGreedyHidEnabled = true
     private var hidStreaming = false
@@ -171,6 +172,7 @@ class CodexMicroService : Service(), MicTransport {
                 return false
             }
             hidActive = true
+            hidSessionSerial++
             hidSessionPeer = connectedDevice?.address
             hidTextDispatched = false
             hidTerminalAfterRestore = null
@@ -908,6 +910,31 @@ class CodexMicroService : Service(), MicTransport {
         unregisterReceiver(nativeBondReceiver)
         unregisterReceiver(batteryReceiver)
         super.onDestroy()
+    }
+
+    /**
+     * Capture explicit send intent against this live HID draft and native peer.
+     * The closure is consumed once, after all text/lock reports have completed.
+     * GATT acknowledgement cannot prove desktop focus or application consumption.
+     */
+    internal fun prepareSpeechSend(): (() -> Boolean)? {
+        if (Looper.myLooper() != handler.looper || !hidActive || !hidEligible() ||
+            !_state.value.readiness.nativeControlReady || _settings.value.activeLayer != 0) return null
+        val serial = hidSessionSerial
+        val generation = nativeReportGeneration
+        val peer = connectedDevice?.address ?: return null
+        var consumed = false
+        return send@{
+            if (consumed) return@send false
+            consumed = true
+            if (Looper.myLooper() != handler.looper || hidActive || hidSessionSerial != serial ||
+                nativeReportGeneration != generation || connectedDevice?.address != peer ||
+                hidState.value != XasrTextLink.State.Finished || !hidEligible() ||
+                !_state.value.readiness.nativeControlReady || _settings.value.activeLayer != 0) return@send false
+            sendKey("ACT12", 1)
+            sendKey("ACT12", 0)
+            true
+        }
     }
 
     fun sendKey(key: String, action: Int, agent: Int? = null) {

@@ -3,6 +3,7 @@ package com.patchself.codexmacro.audio.asr
 import android.os.Build
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performTouchInput
@@ -18,6 +19,7 @@ import com.patchself.codexmacro.protocol.ControllerReadiness
 import com.patchself.codexmacro.protocol.ControllerState
 import com.patchself.codexmacro.ui.MicroBoard
 import com.patchself.codexmacro.ui.MicGesture
+import com.patchself.codexmacro.ui.SpeechSendKey
 import com.patchself.codexmacro.ui.MicTouch
 import com.patchself.codexmacro.ui.MicPresentation
 import com.patchself.codexmacro.ui.MicPhase
@@ -278,6 +280,155 @@ class LocalAsrMicTest {
             ui.waitUntil(5000) { !mic.isBusy }
             assertEquals(0, aborts.get())
             assertEquals(0, nativeEvents.get())
+        } finally { ui.runOnIdle { mic.cancel() } }
+    }
+
+    @Test fun codexPressEndsCaptureAndSendsExactlyOnceOnlyAfterFinalReceipt() {
+        assumeTrue(Build.HARDWARE.startsWith("ranchu") &&
+            InstrumentationRegistry.getArguments().getString("virtualMic") == "true")
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val link = object : MicTransport {
+            override val state = MutableStateFlow(ControllerState(phase = ControllerPhase.CONNECTED,
+                readiness = ControllerReadiness(bluetoothLinked = true, nativeControlReady = true, keyboardReady = true)))
+            override val micPayloadLimit = 0
+            override val micEpoch = 0
+            override var micAckListener: ((ByteArray) -> Unit)? = null
+            override var micFailureListener: (() -> Unit)? = null
+            override fun enqueueMic(value: ByteArray): Boolean = error("Local only")
+            override fun clearMicQueue() = Unit
+        }
+        val events = CopyOnWriteArrayList<String>()
+        val frames = AtomicInteger()
+        val result = "结尾不能丢"
+        var recognized = result
+        var samePeer = true
+        val text = object : XasrTransport {
+            override val requiresReceiverLink = false
+            override val available = MutableStateFlow(true)
+            override val state = MutableStateFlow(XasrTextLink.State.Idle)
+            override fun begin(): Boolean { state.value = XasrTextLink.State.Recording; return true }
+            override fun offer(text: String, final: Boolean): Boolean {
+                if (final) {
+                    events += "final:$text"
+                    state.value = XasrTextLink.State.Finishing
+                }
+                return true
+            }
+            override fun cancel() { state.value = XasrTextLink.State.Cancelled }
+            override fun abort() { state.value = XasrTextLink.State.Unconfirmed }
+        }
+        val lease = object : LocalRecognitionLease {
+            override fun newSession(onText: (String, Boolean) -> Unit): LocalRecognitionStream =
+                object : LocalRecognitionStream {
+                    override fun acceptPcm16(samples: ShortArray, count: Int, sampleRate: Int) { frames.incrementAndGet() }
+                    override fun finish() { onText(recognized, true) }
+                    override fun close() = Unit
+                }
+            override fun close() = Unit
+        }
+        val phase = mutableStateOf(MicPhase.Idle)
+        val active = mutableStateOf(false)
+        val gesture = MicGesture()
+        val router = SpeechSendKey()
+        val mic = PhoneMic(context, { status ->
+            phase.value = when (status) {
+                "connecting" -> MicPhase.Connecting
+                "recording" -> MicPhase.RecordingPhone
+                "draining" -> MicPhase.Draining
+                "idle" -> MicPhase.Idle
+                else -> MicPhase.Error
+            }
+            if (phase.value in listOf(MicPhase.Idle, MicPhase.Error)) { gesture.reset(); active.value = false }
+        }, { bytes, offset, count ->
+            Thread.sleep(20)
+            bytes.fill(0, offset, offset + count)
+            count
+        })
+        ui.setContent {
+            CodexMacroTheme {
+                MicroBoard(link.state.value, ControllerSettings(),
+                    mic = MicPresentation(localMode = true, localReady = true, keyHeld = active.value, phase = phase.value),
+                    onKey = { key, action, _ ->
+                        if (!router.consume(key, action, mic.isBusy) {
+                            if (mic.releaseAndSend {
+                                if (!samePeer) false else {
+                                    check(text.state.value == XasrTextLink.State.Finished)
+                                    events += "send:down"; events += "send:up"; true
+                                }
+                            }) { gesture.reset(); active.value = false }
+                        }) events += "native:$key:$action"
+                    },
+                    onMicTouch = { event -> when(event) {
+                        MicTouch.Down -> gesture.down(active.value) {
+                            active.value = mic.pressLocal(link, text, lease)
+                            active.value
+                        }
+                        MicTouch.Up -> gesture.up { active.value = false; mic.release() }
+                        MicTouch.Cancel -> gesture.cancel { active.value = false; mic.cancel() }
+                    } },
+                    onShortcut = { _, _ -> }, onJoystick = { _, _ -> }, onCycleLayer = {})
+            }
+        }
+        val micKey = ui.onNodeWithContentDescription("Mic")
+        val sendKey = ui.onNodeWithContentDescription("Codex")
+        try {
+            val micCenter = micKey.fetchSemanticsNode().boundsInRoot.center
+            val sendCenter = sendKey.fetchSemanticsNode().boundsInRoot.center
+            val root = ui.onRoot()
+            fun begin() {
+                val baseline = frames.get()
+                root.performTouchInput { down(0, micCenter) }
+                ui.waitUntil(5000) { frames.get() > baseline && phase.value == MicPhase.RecordingPhone }
+            }
+            fun directSend() {
+                // Keep the actual mic pointer held and press the independent Codex key.
+                root.performTouchInput { down(1, sendCenter); up(1) }
+                ui.waitUntil(5000) { text.state.value == XasrTextLink.State.Finishing }
+                assertEquals(listOf("final:$recognized"), events.toList())
+                // A duplicate while draining and the real mic-up must never send again.
+                root.performTouchInput { down(1, sendCenter); up(1); up(0) }
+                assertEquals(listOf("final:$recognized"), events.toList())
+            }
+            begin(); directSend()
+            ui.runOnIdle { text.state.value = XasrTextLink.State.Finished }
+            ui.waitUntil(5000) { !mic.isBusy }
+            assertEquals(listOf("final:$result", "send:down", "send:up"), events.toList())
+            events.clear()
+
+            // Normal stop: only the draft, no automatic submission.
+            begin()
+            root.performTouchInput { up(0) }
+            ui.waitUntil(5000) { text.state.value == XasrTextLink.State.Finishing }
+            ui.runOnIdle { text.state.value = XasrTextLink.State.Finished }
+            ui.waitUntil(5000) { !mic.isBusy }
+            assertEquals(listOf("final:$result"), events.toList())
+            events.clear()
+
+            // Terminal failure and explicit lifecycle cancellation never submit.
+            begin(); directSend()
+            ui.runOnIdle { text.state.value = XasrTextLink.State.Unconfirmed }
+            ui.waitUntil(5000) { !mic.isBusy }
+            assertEquals(listOf("final:$result"), events.toList()); events.clear()
+            begin(); directSend()
+            ui.runOnIdle { mic.cancel(); text.state.value = XasrTextLink.State.Finished }
+            ui.waitUntil(5000) { !mic.isBusy }
+            assertEquals(listOf("final:$result"), events.toList()); events.clear()
+
+            // Even a false terminal success cannot submit a blank result or stale peer.
+            recognized = " "
+            begin(); directSend()
+            ui.runOnIdle { text.state.value = XasrTextLink.State.Finished }
+            ui.waitUntil(5000) { !mic.isBusy }
+            assertEquals(listOf("final: "), events.toList()); events.clear()
+            recognized = result; samePeer = false
+            begin(); directSend()
+            ui.runOnIdle { text.state.value = XasrTextLink.State.Finished }
+            ui.waitUntil(5000) { !mic.isBusy }
+            assertEquals(listOf("final:$result"), events.toList()); events.clear()
+
+            // Normal idle Codex button retains its original down/up path.
+            sendKey.performTouchInput { click() }
+            assertEquals(listOf("native:ACT12:1", "native:ACT12:0"), events.toList())
         } finally { ui.runOnIdle { mic.cancel() } }
     }
 

@@ -185,6 +185,7 @@
     <string name="asr_hid_waiting">Waiting for Bluetooth keyboard · Check pairing</string>
     <string name="asr_hid_blocked">Not typed · Limit 512 supported characters; no emoji or control characters</string>
     <string name="asr_hid_unconfirmed">Input interrupted · A partial prefix may remain; check the computer before retrying</string>
+    <string name="asr_send_withheld">Send not dispatched · Check the PC draft before sending again</string>
     <string name="asr_hid_finished">Key reports sent · Check PC text</string>
     <string name="asr_hid_sending">Typing on computer · Keep input focused…</string>
     <string name="asr_model_ready_explanation">The speech model is ready. Hold to speak; release to finish. Recognition is local. Windows requires EnableHexNumpad once (see setup in README); no receiver EXE or virtual audio is needed. Up to 512 supported BMP characters per recording. Keep the target input focused while typing; check its text afterwards. Never submitted automatically.</string>

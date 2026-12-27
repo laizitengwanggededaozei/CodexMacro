@@ -63,4 +63,19 @@ class MicGestureTest {
         assertEquals(emptyList<String>(), h.events)
         assertEquals(true, h.active)
     }
+    @Test fun speechSendOwnsBothEdgesEvenAfterCaptureFinishes() {
+        val key = SpeechSendKey()
+        var requests = 0
+        val request = { requests++; Unit }
+        assertEquals(false, key.consume("ACT12", 1, false, request))
+        assertEquals(false, key.consume("ACT12", 0, false, request))
+        assertEquals(true, key.consume("ACT12", 1, true, request))
+        assertEquals(true, key.consume("ACT12", 1, true, request))
+        assertEquals(1, requests)
+        assertEquals(true, key.consume("ACT12", 0, false, request))
+        assertEquals(false, key.consume("ACT12", 1, false, request))
+        assertEquals(false, key.consume("ACT12", 0, false, request))
+        assertEquals(false, key.consume("ACT08", 1, true, request))
+        assertEquals(1, requests)
+    }
 }

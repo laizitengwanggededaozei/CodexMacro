@@ -36,6 +36,7 @@ import com.patchself.codexmacro.ui.MicPhase
 import com.patchself.codexmacro.ui.MicPresentation
 import com.patchself.codexmacro.ui.MicTouch
 import com.patchself.codexmacro.ui.MicGesture
+import com.patchself.codexmacro.ui.SpeechSendKey
 import com.patchself.codexmacro.ui.theme.CodexMacroTheme
 
 /** UI-only speech preview; clear is admitted only when capture/transport are idle. */
@@ -63,6 +64,7 @@ class MainActivity : ComponentActivity() {
     private val micStatus = mutableStateOf("idle")
     private val micPreview = MicPreviewState()
     private val micGesture = MicGesture()
+    private val speechSendKey = SpeechSendKey()
     private var micPress = false
     private val micHeld = mutableStateOf(false)
     private val hapticsEnabled = mutableStateOf(true)
@@ -162,7 +164,7 @@ class MainActivity : ComponentActivity() {
                         "draining" -> MicPhase.Draining
                         "pair", "asr_pair" -> MicPhase.Pair
                         "permission" -> MicPhase.Permission
-                        "error", "asr_unconfirmed", "asr_blocked", "asr_numlock_unknown" -> MicPhase.Error
+                        "error", "asr_unconfirmed", "asr_blocked", "asr_numlock_unknown", "asr_send_withheld" -> MicPhase.Error
                         "headset_error" -> MicPhase.HeadsetError
                         else -> MicPhase.Idle
                     },
@@ -195,7 +197,16 @@ class MainActivity : ComponentActivity() {
                     onOpenBluetoothSettings = {
                         startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
                     },
-                    onKey = { key, action, agent -> service?.sendKey(key, action, agent) },
+                    onKey = { key, action, agent ->
+                        if (!speechSendKey.consume(key, action, phoneMic.isBusy) {
+                            val send = service?.prepareSpeechSend() ?: return@consume
+                            if (phoneMic.releaseAndSend(send)) {
+                                micGesture.reset()
+                                micPress = false
+                                micHeld.value = false
+                            }
+                        }) service?.sendKey(key, action, agent)
+                    },
                     onMicTouch = { touch ->
                         when (touch) {
                             MicTouch.Down -> micGesture.down(micHeld.value) { startMic(service); micHeld.value }
@@ -326,6 +337,7 @@ class MainActivity : ComponentActivity() {
         micStatus.value == "asr_control_busy" -> getString(R.string.asr_control_busy)
         micStatus.value == "asr_blocked" && micPreview.final && micPreview.text.isBlank() -> getString(R.string.asr_empty_result)
         micStatus.value == "asr_blocked" -> getString(if (boundService.value?.stableGreedyHidEnabled == true) R.string.asr_hid_stream_blocked else R.string.asr_hid_blocked)
+        micStatus.value == "asr_send_withheld" -> getString(R.string.asr_send_withheld)
         micStatus.value == "asr_unconfirmed" -> getString(R.string.asr_hid_unconfirmed)
         micStatus.value == "error" -> getString(R.string.phone_mic_error)
         micStatus.value == "draining" -> if (text == XasrTextLink.State.Finishing && progress != null)

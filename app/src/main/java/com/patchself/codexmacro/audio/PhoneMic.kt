@@ -107,6 +107,8 @@ class PhoneMic internal constructor(private val context: Context, private val st
             if (recorderStopped.compareAndSet(false, true)) runCatching { capture.stop() }
         }
         var down = false // Main thread only
+        var sendAfterDraft: (() -> Boolean)? = null // Explicit, session-owned, main thread only.
+        var nonblankFinalOffered = false // Main thread only.
         var captureDeadline: Runnable? = null
         var drainDeadline: Runnable? = null
         var cleanupDeadline: Runnable? = null
@@ -182,6 +184,15 @@ class PhoneMic internal constructor(private val context: Context, private val st
         return true
     }
 
+    /** Explicit Codex press ends the same capture, but never sends until its final draft is drained. */
+    internal fun releaseAndSend(send: () -> Boolean): Boolean {
+        val s = active ?: return false
+        if (s.local == null || !s.held || s.cancelled || s.failed || s.readerClosing) return false
+        s.sendAfterDraft = send
+        release()
+        return true
+    }
+
     fun release() {
         val s = active ?: return
         if (!s.held) {
@@ -217,6 +228,7 @@ class PhoneMic internal constructor(private val context: Context, private val st
         val s = active ?: return
         s.captureDeadline?.let(main::removeCallbacks)
         s.cancelled = true
+        s.sendAfterDraft = null
         s.held = false
         if (s.local == null) {
             runCatching { s.service.clearMicQueue() }.onFailure { s.failed = true }
@@ -253,7 +265,7 @@ class PhoneMic internal constructor(private val context: Context, private val st
 
     // UI/GATT ownership can finish even when a cross-thread driver stop/release
     // is stuck. The separate resource latch retains the process-wide lease.
-    private fun finishMain(s: Session, result: String) {
+    private fun finishMain(s: Session, result: String, complete: Boolean = false) {
         if (active !== s) return
         s.captureDeadline?.let(main::removeCallbacks)
         s.drainDeadline?.let(main::removeCallbacks)
@@ -266,7 +278,15 @@ class PhoneMic internal constructor(private val context: Context, private val st
         active = null
         s.mainFinished()
         s.stamp("finished")
-        status(if (s.failed) s.failureStatus
+        val send = s.sendAfterDraft
+        s.sendAfterDraft = null
+        val sendWithheld = send != null && !s.cancelled && !s.failed && complete &&
+            (!s.nonblankFinalOffered ||
+                ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED ||
+                s.local?.transport?.state?.value != XasrTextLink.State.Finished ||
+                !runCatching { send() }.getOrDefault(false))
+        status(if (sendWithheld) "asr_send_withheld"
+            else if (s.failed) s.failureStatus
             else if (s.local != null && result in setOf("asr_unconfirmed", "asr_blocked")) result
             else if (s.cancelled) "idle" else result)
     }
@@ -356,10 +376,11 @@ class PhoneMic internal constructor(private val context: Context, private val st
                         } else {
                             // Preview stays observational, even if no stable text is offered.
                             runCatching { onLocalPreview?.invoke(update.preview, update.final) }
-                            if ((update.final || local.transport.requiresReceiverLink || stable != null) &&
-                                !runCatching { local.transport.offer(update.offered, update.final) }.getOrDefault(false)) {
-                                failed.set(true)
-                                local.transport.abort()
+                            if (update.final || local.transport.requiresReceiverLink || stable != null) {
+                                if (!runCatching { local.transport.offer(update.offered, update.final) }.getOrDefault(false)) {
+                                    failed.set(true)
+                                    local.transport.abort()
+                                } else if (update.final) s.nonblankFinalOffered = update.offered.isNotBlank()
                             }
                         }
                     }
@@ -797,7 +818,7 @@ class PhoneMic internal constructor(private val context: Context, private val st
             val routeClosed = runCatching { headset?.close() }.isSuccess
             runCatching { codec?.stop() }; runCatching { codec?.release() }
             if (released && routeClosed) s.resourcesFinished() else s.failed = true
-            main.post { finishMain(s, result) }
+            main.post { finishMain(s, result, complete) }
         }
     }
 }

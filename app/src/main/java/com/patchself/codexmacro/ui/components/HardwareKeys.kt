@@ -323,7 +323,9 @@ private fun HardwareKey(
                     currentMicTouch?.invoke(MicTouch.Down)
                     while (true) {
                         val event = awaitPointerEvent(PointerEventPass.Main)
-                        if (event.changes.any { it.id != down.id && it.pressed }) break
+                        if (event.changes.any { it.id != down.id && it.pressed &&
+                                it.position.x >= 0 && it.position.y >= 0 &&
+                                it.position.x < size.width && it.position.y < size.height }) break
                         val change = event.changes.firstOrNull { it.id == down.id } ?: break
                         val position = change.position
                         if (change.isConsumed || position.x < 0 || position.y < 0 ||

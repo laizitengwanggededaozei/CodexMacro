@@ -185,6 +185,7 @@
     <string name="asr_hid_waiting">等待蓝牙键盘，请检查配对</string>
     <string name="asr_hid_blocked">未输入：每次最多512个支持的字符，不支持表情或控制字符</string>
     <string name="asr_hid_unconfirmed">输入中断，电脑中可能已有部分文字；核对后再重试</string>
+    <string name="asr_send_withheld">未发送 · 请核对电脑草稿后再发送</string>
     <string name="asr_hid_finished">键盘报告已传输 · 核对电脑文字</string>
     <string name="asr_hid_sending">正在输入，保持电脑输入框焦点…</string>
     <string name="asr_model_ready_explanation">语音模型已就绪。按住说话，松手结束。手机本地识别。Windows 需一次启用 EnableHexNumpad（见 README 配置说明），无需接收器 EXE 或虚拟声卡。每次最多512个支持的字符；输入期间保持目标框焦点，完成后核对文字，不会自动发送。</string>
