@@ -139,7 +139,7 @@ class ControllerPresentationTest {
             composeRule.onNodeWithContentDescription("Accept").assertIsNotEnabled()
         }
         visible(context.getString(R.string.service_preparing))
-        stage(ControllerConnectionStage.Advertising, context.getString(R.string.service_pair_phone_name, "vivo X100s"))
+        stage(ControllerConnectionStage.Advertising, context.getString(R.string.service_pair_phone_name, "Demo Phone"))
         stage(ControllerConnectionStage.Pairing, context.getString(R.string.service_pair_in_progress))
         stage(ControllerConnectionStage.AwaitingHid, context.getString(R.string.service_waiting_encrypted_hid))
         stage(ControllerConnectionStage.AwaitingHid, context.getString(R.string.service_waiting_input_subscription),

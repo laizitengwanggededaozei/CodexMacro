@@ -6,7 +6,7 @@ Android 10+ with an Opus encoder, Windows 10/11 with a compatible BLE adapter an
 
 Audio stays on the encrypted, bonded BLE connection. The receiver waits until the mic session is started; it forwards decoded PCM to CABLE Input and does not save recordings. The existing vendor HID/key messages have priority. Opus at 16 kbps, up to four 20ms frames per notification, with bounded queues and explicit start/end acknowledgements. Capture starts locally on the user's tap as soon as the chosen source is ready. A session-only FIFO preserves up to 2.5 seconds of PCM while START and native mic-down are pending; it never overwrites early words, sends no DATA before the existing native admission, and cancels on overflow. No microphone capture while idle. The receiver drains queued PCM before the native microphone key is released. Link failure cancels the session, does not submit text, and reports an error.
 
-The PC receiver currently requires VB-CABLE because ordinary Android applications cannot expose a verified system-standard Bluetooth microphone on the tested Redmi. The app can still choose the computer's own microphone in Settings.
+The historical PC receiver uses VB-CABLE to present a Windows audio input. The current Android-only text-input mode does not expose a Windows microphone endpoint or require the receiver.
 
 Acceptance: real microphone speech recognition in Codex; second tap includes the last word; repeated native key presses and agent switches work; no audio capture when idle; disconnect/reconnect recovers. The codec/framing CI is not a substitute for physical-device acceptance. See [development.md](development.md) for exact-build evidence and release checks.
 

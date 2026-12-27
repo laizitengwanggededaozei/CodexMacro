@@ -1,6 +1,6 @@
 # Windows native Codex Micro compatibility
 
-Status: **historical diagnostic checklist**. Native agent switching and host status were observed on a Redmi K70 Ultra and Windows in the development phase. This is not a comprehensive acceptance result for every command or future build.
+Status: **historical diagnostic checklist**. The current Android-only product is documented in the [README](../README.md); compatibility depends on the connected desktop application and Bluetooth configuration.
 
 Baseline: upstream v0.1.1 commit `18b9b2d`. Retain Layer 1 Codex actions, custom keyboard layers and existing UI. A Windows Bluetooth pairing alone is not acceptance.
 
@@ -8,7 +8,7 @@ Baseline: upstream v0.1.1 commit `18b9b2d`. Retain Layer 1 Codex actions, custom
 
 Use a test chat, not a real pending approval or a production coding session.
 
-1. On Android grant Nearby devices. Start the controller and confirm it advertises as Codex Micro.
+1. On Android grant Nearby devices. Start the controller and look for the phone’s existing Bluetooth name (older builds may advertise as Codex Micro).
 2. On Windows use Settings > Bluetooth & devices > Add device > Bluetooth. If previously paired with this controller, forget only that stale pairing first; do not reset other devices.
 3. Open a current ChatGPT Desktop build with Micro support. Look for Settings > Codex Micro. Verify it detects the device and the Android controller reaches CONTROLS READY (called CONNECTED in older builds) on layer 1.
 4. Verify two-way task status for two test chats and manual task switching. Use an explicitly reviewed harmless approval prompt to test Approve and Decline separately. Test Send only with a harmless draft, and verify one press does not submit twice.

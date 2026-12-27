@@ -8,7 +8,7 @@ class BluetoothAdvertisingNameTest {
     @Test fun scanResponseUsesByteBudgetWithoutTruncating() {
         assertFalse(BluetoothAdvertisingName.canInclude(null))
         assertFalse(BluetoothAdvertisingName.canInclude(""))
-        assertTrue(BluetoothAdvertisingName.canInclude("vivo X100s"))
+        assertTrue(BluetoothAdvertisingName.canInclude("Demo Phone"))
         assertTrue(BluetoothAdvertisingName.canInclude("x".repeat(29)))
         assertFalse(BluetoothAdvertisingName.canInclude("x".repeat(30)))
         assertTrue(BluetoothAdvertisingName.canInclude("中".repeat(9) + "ab"))

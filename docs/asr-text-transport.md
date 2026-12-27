@@ -1,6 +1,8 @@
-# Local streaming text transport (v1 candidate)
+# Historical receiver text transport (v1 candidate)
 
-Native desktop dictation remains the default. Local recognition may use this optional text path only after the phone observes the receiver capability and the user explicitly starts a local recognition session. The receiver does not receive PCM for this mode and never sends a prompt.
+> **Historical compatibility only.** This document describes the earlier optional Windows receiver text transport, not the current Android-only local X-ASR/HID product. The current release does not require an EXE or virtual audio cable.
+
+This earlier receiver path required observed receiver capability and an explicitly started recognition session. The receiver did not receive PCM in this mode or submit a prompt.
 
 ## Bonded receiver lease
 

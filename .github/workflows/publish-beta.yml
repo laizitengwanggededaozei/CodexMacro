@@ -106,7 +106,7 @@ jobs:
           unzip -p "dist/CodexMacro-$version-Android.apk" assets/licenses/THIRD-PARTY-NOTICES.txt | cmp -s dist/THIRD-PARTY-NOTICES.txt -
           (cd dist; sha256sum *.apk > SHA256SUMS.txt)
           cp "docs/release-notes/$RELEASE_TAG.md" /tmp/beta/notes.md
-          printf '\n\nBuild provenance: [source %s](https://github.com/%s/tree/%s) · [successful CI run %s](https://github.com/%s/actions/runs/%s)\n\nAndroid signer SHA-256: %s. %s\n\nAndroid-only beta: no Windows receiver asset.\n\nReal-device acceptance is separate from CI.\n' "$SOURCE_COMMIT" "$GH_REPO" "$SOURCE_COMMIT" "$BUILD_RUN" "$GH_REPO" "$BUILD_RUN" "$EXPECTED_ANDROID_CERT" "$migration_note" >> /tmp/beta/notes.md
+          printf '\n\n[Source %s](https://github.com/%s/tree/%s)\n\nAndroid signer SHA-256: %s. %s\n\nAPK SHA-256: %s. See SHA256SUMS.txt.\n\nAndroid-only public prerelease.\n' "$SOURCE_COMMIT" "$GH_REPO" "$SOURCE_COMMIT" "$EXPECTED_ANDROID_CERT" "$migration_note" "$actual_android_sha" >> /tmp/beta/notes.md
       - name: Create an unpublished draft for human review
         shell: bash
         run: |
