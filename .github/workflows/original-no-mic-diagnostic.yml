@@ -1,0 +1,49 @@
+name: Original no-mic diagnostic
+on:
+  push:
+    branches: [diagnostics/original-no-mic-f28e45]
+permissions:
+  contents: read
+jobs:
+  debug:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Verify all original application source and resources are unchanged
+        shell: bash
+        run: |
+          set -euo pipefail
+          original=f28e45b46874344ae93eab2a5c8f1e8d99b85a13
+          git diff --exit-code "$original" HEAD -- app/src
+          test "$(git rev-parse "$original:app/src")" = "$(git rev-parse "HEAD:app/src")"
+          git diff --name-only "$original" HEAD | sort | diff -u - <(printf '%s\n' .github/workflows/original-no-mic-diagnostic.yml app/build.gradle.kts)
+          git diff "$original" HEAD -- app/build.gradle.kts
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: platform-tools
+      - name: Build original app with distinct diagnostic package
+        run: ./gradlew -Pandroid.builder.sdkDownload=true :app:assembleDebug
+      - name: Verify isolated debug package and no microphone permission
+        run: |
+          set -euo pipefail
+          apk=app/build/outputs/apk/debug/app-debug.apk
+          aapt="$(find "$ANDROID_HOME/build-tools" -name aapt | sort -V | tail -1)"
+          signer="$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)"
+          "$aapt" dump badging "$apk" | grep "package: name='com.patchself.codexmacro.originaldiag' versionCode='1' versionName='0.0.2'"
+          "$aapt" dump permissions "$apk" > /tmp/permissions.txt
+          if grep -F 'android.permission.RECORD_AUDIO' /tmp/permissions.txt; then exit 1; fi
+          "$signer" verify --print-certs "$apk"
+          sha256sum "$apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CodexMacro-original-no-mic-diagnostic
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error

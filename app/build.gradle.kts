@@ -47,6 +47,7 @@ android {
     }
 
     buildTypes {
+        debug { applicationIdSuffix = ".originaldiag" }
         release {
             if (hasReleaseSigning) {
                 signingConfig = signingConfigs.getByName("release")
