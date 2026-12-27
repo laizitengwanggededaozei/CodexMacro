@@ -17,7 +17,7 @@ android {
         targetCompatibility = JavaVersion.VERSION_11
     }
     // Bring in exact current production protocol and encoder at compile time.
-    sourceSets["main"].java.srcDir(layout.buildDirectory.dir("generated/productionSources"))
+    sourceSets["main"].java.srcDir(layout.buildDirectory.dir("generated/productionSources").get().asFile)
 }
 val productionSources = tasks.register<Sync>("copyProductionHidSources") {
     from(rootProject.file("app/src/main/java")) {
