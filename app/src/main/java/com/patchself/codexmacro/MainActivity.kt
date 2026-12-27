@@ -199,7 +199,7 @@ class MainActivity : ComponentActivity() {
                     },
                     onKey = { key, action, agent ->
                         if (!speechSendKey.consume(key, action, phoneMic.isBusy) {
-                            val send = service?.prepareSpeechSend() ?: return@consume
+                            val send = service?.prepareSpeechSend() ?: { false }
                             if (phoneMic.releaseAndSend(send)) {
                                 micGesture.reset()
                                 micPress = false
@@ -225,7 +225,7 @@ class MainActivity : ComponentActivity() {
                         val busy = phoneMic.isBusy || micHeld.value || micStatus.value in
                             listOf("connecting", "recording", "headset_recording", "draining")
                         if (micPreview.clearIfAccepted(busy) { service?.clearFocusedByHid() == true }) {
-                            if (micStatus.value in listOf("asr_blocked", "asr_unconfirmed")) micStatus.value = "idle"
+                            if (micStatus.value in listOf("asr_blocked", "asr_unconfirmed", "asr_send_withheld")) micStatus.value = "idle"
                         }
                     },
                     onCancelPrediction = { service?.cancelPrediction() },

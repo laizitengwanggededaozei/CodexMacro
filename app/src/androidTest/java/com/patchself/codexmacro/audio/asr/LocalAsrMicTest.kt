@@ -302,6 +302,7 @@ class LocalAsrMicTest {
         val result = "结尾不能丢"
         var recognized = result
         var samePeer = true
+        var canPrepareSend = true
         val text = object : XasrTransport {
             override val requiresReceiverLink = false
             override val available = MutableStateFlow(true)
@@ -350,12 +351,15 @@ class LocalAsrMicTest {
                     mic = MicPresentation(localMode = true, localReady = true, keyHeld = active.value, phase = phase.value),
                     onKey = { key, action, _ ->
                         if (!router.consume(key, action, mic.isBusy) {
-                            if (mic.releaseAndSend {
+                            val prepared: (() -> Boolean)? = if (canPrepareSend) ({
                                 if (!samePeer) false else {
                                     check(text.state.value == XasrTextLink.State.Finished)
                                     events += "send:down"; events += "send:up"; true
                                 }
-                            }) { gesture.reset(); active.value = false }
+                            }) else null
+                            if (mic.releaseAndSend(prepared ?: { false })) {
+                                gesture.reset(); active.value = false
+                            }
                         }) events += "native:$key:$action"
                     },
                     onMicTouch = { event -> when(event) {
@@ -423,6 +427,14 @@ class LocalAsrMicTest {
             recognized = result; samePeer = false
             begin(); directSend()
             ui.runOnIdle { text.state.value = XasrTextLink.State.Finished }
+            ui.waitUntil(5000) { !mic.isBusy }
+            assertEquals(listOf("final:$result"), events.toList()); events.clear()
+
+            // Native readiness can be lost just before a visible Codex press.
+            // Still stop capture and keep its valid draft, never replay on recovery.
+            samePeer = true; canPrepareSend = false
+            begin(); directSend()
+            ui.runOnIdle { canPrepareSend = true; text.state.value = XasrTextLink.State.Finished }
             ui.waitUntil(5000) { !mic.isBusy }
             assertEquals(listOf("final:$result"), events.toList()); events.clear()
 
