@@ -73,7 +73,8 @@ fun CodexMicroApp(
         showSettings = true
     }
     BackHandler(enabled = showLayerEditor, onBack = closeLayerEditor)
-    val mic = micPresentation
+    val mic = micPresentation.copy(previewDisplay = rememberSpeechReveal(
+        micPresentation.previewText, micPresentation.recording))
     val crossEligible = settings.activeLayer == 0 && state.readiness.nativeControlReady && !showSettings && !showLayerEditor && !mic.suppressHaptics
     val cancelPrediction by rememberUpdatedState(onCancelPrediction)
     val cross = remember(crossEligible) { BorrowedJoystick { cancelPrediction() } }

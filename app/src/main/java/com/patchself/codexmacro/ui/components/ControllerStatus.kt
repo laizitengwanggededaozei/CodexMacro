@@ -21,6 +21,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -30,10 +31,13 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.text
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -168,7 +172,8 @@ fun ControllerStatus(
                     // transcript is scrollable rather than elided, so long
                     // speech is still readable without moving the board.
                     SpeechPreview(it, Modifier.fillMaxWidth()
-                        .height(lineHeight * if (message == null) 2f else 1f), compact = true)
+                        .height(lineHeight * if (message == null) 2f else 1f), compact = true,
+                        displayed = mic.previewDisplay)
                 }
             }
         }
@@ -177,7 +182,9 @@ fun ControllerStatus(
 
 /** A quiet text surface, not a new controller key or a fake delivery result. */
 @Composable
-internal fun SpeechPreview(text: String, modifier: Modifier = Modifier, compact: Boolean = false) {
+internal fun SpeechPreview(text: String, modifier: Modifier = Modifier, compact: Boolean = false,
+    displayed: State<String>? = null,
+) {
     val scroll = rememberScrollState()
     // Follow incoming text only while already at the tail. A reader who scrolls
     // back to inspect earlier words keeps that position until returning to the end.
@@ -194,11 +201,14 @@ internal fun SpeechPreview(text: String, modifier: Modifier = Modifier, compact:
     }
     Box(modifier.testTag("speech-preview").verticalScroll(scroll)) {
         Text(
-            text = text,
+            text = displayed?.value ?: text,
             color = Color(0xFF181714),
             fontSize = if (compact) 11.sp else 16.sp,
             lineHeight = if (compact) 13.sp else 22.sp,
-            modifier = Modifier.fillMaxWidth(),
+            // Accessibility receives the canonical transcript, not each visual step.
+            modifier = Modifier.fillMaxWidth().clearAndSetSemantics {
+                this.text = AnnotatedString(text)
+            },
         )
     }
 }

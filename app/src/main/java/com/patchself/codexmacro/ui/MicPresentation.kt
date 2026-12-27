@@ -1,6 +1,7 @@
 package com.patchself.codexmacro.ui
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.ui.res.stringResource
 import com.patchself.codexmacro.R
 import com.patchself.codexmacro.protocol.ControllerState
@@ -16,6 +17,7 @@ data class MicPresentation(
     val localReady: Boolean = false,
     val localDetail: String? = null,
     val previewText: String = "",
+    val previewDisplay: State<String>? = null,
 ) {
     val recording: Boolean get() = phase == MicPhase.RecordingPhone || phase == MicPhase.RecordingHeadset
     val suppressHaptics: Boolean get() = keyHeld || phase in setOf(

@@ -145,6 +145,7 @@ for file in controller-portrait.png controller-portrait.txt; do
 done
 run_suite PredictionTabTest '4 tests' || failed=1
 run_suite ControllerPresentationTest '4 tests' || failed=1
+run_suite SpeechRevealRuntimeTest '1 test' || failed=1
 # The same app/test APK is exercised in the real tall, landscape, compact and larger-font viewports.
 run_controller_viewport() {
     local viewport=$1

@@ -139,7 +139,8 @@ internal fun LandscapeController(
                     vertical = true,
                 )
                 if (hasPreview) {
-                    SpeechPreview(mic.previewText, Modifier.fillMaxWidth().weight(1f).padding(top = 8.dp))
+                    SpeechPreview(mic.previewText, Modifier.fillMaxWidth().weight(1f).padding(top = 8.dp),
+                        displayed = mic.previewDisplay)
                 }
             }
         }
@@ -184,7 +185,8 @@ private fun ControllerBoard(
         onPreviewSpace?.let { report -> SideEffect { report(hasPreviewSpace) } }
         if (expandedPreview && hasPreviewSpace && mic.localMode && mic.previewText.isNotBlank()) {
             SpeechPreview(mic.previewText, Modifier.align(Alignment.TopCenter)
-                .width(boardWidth).height(previewHeight).padding(horizontal = 6.dp, vertical = 4.dp))
+                .width(boardWidth).height(previewHeight).padding(horizontal = 6.dp, vertical = 4.dp),
+                displayed = mic.previewDisplay)
         }
         MicroBoard(
             state = state,
