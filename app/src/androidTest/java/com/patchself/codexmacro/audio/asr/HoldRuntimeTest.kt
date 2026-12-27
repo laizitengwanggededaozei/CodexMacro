@@ -60,22 +60,6 @@ class HoldRuntimeTest {
         assertEquals(10, info.versionCode)
         assertEquals("0.3.0-beta.6", info.versionName)
         val original = readWavAs48k(File(context.noBackupFilesDir, "xasr-smoke.wav"))
-        // Avoid accidentally testing only silence. Put release in the acoustic
-        // tail by retaining all final energetic frames plus 40ms of context.
-        val energy = original.indices.step(1920).map { start ->
-            var sum = 0L
-            val end = minOf(start + 1920, original.size)
-            for (i in start until end step 2) {
-                val sample = ((original[i].toInt() and 255) or (original[i + 1].toInt() shl 8)).toShort().toInt()
-                sum += sample.toLong() * sample
-            }
-            sum
-        }
-        val peak = energy.max()
-        val lastVoiced = energy.indexOfLast { it > peak / 400 }
-        check(peak > 0L && lastVoiced >= 0)
-        val fixture = original.copyOf(minOf(original.size, (lastVoiced + 3) * 1920))
-        check(lastVoiced * 1920 >= fixture.size - 14_400) { "Release fixture lacks acoustic tail" }
         XasrWarmModel.select(context)
         eventually(30_000, "Actual installed X-ASR model is not ready") {
             XasrWarmModel.state.value.phase == XasrWarmModel.Phase.Ready
@@ -99,19 +83,40 @@ class HoldRuntimeTest {
             }
             return reference
         }
-        val reference = recognize(fixture)
+        val reference = recognize(original)
         assertTrue(reference.isNotBlank())
-        assertEquals("Trimmed trailing silence must not change the full reference", recognize(original), reference)
+        // Calibrate the endpoint by the actual recognizer, never by loudness:
+        // soft phonemes can be lost by even a seemingly silent amplitude trim.
+        // Keep a verified exact-full-text endpoint and converge on the final
+        // token boundary. Every trial uses the unchanged pinned decoder.
+        var lo = 0
+        var hi = original.size
+        while (hi - lo > 1920) {
+            val mid = ((lo + hi) / 4) * 2
+            if (recognize(original.copyOf(mid)) == reference) hi = mid else lo = mid
+        }
+        val endWithMargin = minOf(original.size, hi + 1920)
+        val end = if (recognize(original.copyOf(endWithMargin)) == reference) endWithMargin else hi
+        val fixture = original.copyOf(end)
+        assertEquals("Calibrated fixture must retain all original words", reference, recognize(fixture))
         // Require a positive control: this cutoff must actually lose text
         // in the same pinned recognizer before testing the release path.
         val candidateCuts = listOf(150, 170, 190, 210).map { ms ->
             (fixture.size - ms * 96).also { check(it > 0 && it % 2 == 0) }
         }
-        val cut = candidateCuts.firstOrNull { recognize(fixture.copyOf(it)) != reference }
-            ?: error("Public waveform has no text-changing 150–210ms acoustic-tail cut")
-        val cutReferenceDiffers = recognize(fixture.copyOf(cut)) != reference
-        assertTrue(cutReferenceDiffers)
-        Log.i("HoldRuntime", "tail_pcm_ms=${(fixture.size - cut) / 96} cut_reference_differs=$cutReferenceDiffers")
+        // Old reader can forward one in-flight 20ms callback. Require
+        // loss even after allowing that block, not only the exact cut.
+        var oldReference = ""
+        val cut = candidateCuts.firstOrNull {
+            oldReference = recognize(fixture.copyOf(it + 1920))
+            oldReference.length < reference.length && reference.startsWith(oldReference)
+        } ?: error("Public waveform has no suffix-changing 150–210ms acoustic-tail cut")
+        assertTrue(reference.startsWith(oldReference) && oldReference.length < reference.length)
+        val tailPeak = (cut until fixture.size step 2).maxOf { i ->
+            kotlin.math.abs(((fixture[i].toInt() and 255) or (fixture[i + 1].toInt() shl 8)).toShort().toInt())
+        }
+        Log.i("HoldRuntime", "tail_pcm_ms=${(fixture.size - cut) / 96} tail_peak=$tailPeak " +
+            "crop_pcm_bytes=${fixture.size} full_chars=${reference.length} truncated_with_inflight_chars=${oldReference.length}")
         val stopGate = CountDownLatch(1)
         val tailReads = AtomicInteger()
         val released = AtomicBoolean(false)
