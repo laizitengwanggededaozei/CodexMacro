@@ -42,7 +42,8 @@ interface MicTransport {
 }
 
 // Only the audio reader uses this monotonic window. Decoder padding is separate.
-internal const val LOCAL_TAIL_MS = 300L
+// Allow the last phoneme to reach AudioRecord even when release slightly precedes speech end.
+internal const val LOCAL_TAIL_MS = 600L
 internal const val MAX_CAPTURE_MS = 120_000L
 internal fun captureTailDeadline(captureLimit: Long, releaseTime: Long) =
     minOf(captureLimit, releaseTime + LOCAL_TAIL_MS)
