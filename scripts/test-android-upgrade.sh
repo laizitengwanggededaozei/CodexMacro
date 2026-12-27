@@ -58,17 +58,20 @@ emulator_started=true
 timeout 300 adb wait-for-device
 timeout 300 bash -c 'until [[ "$(adb shell getprop sys.boot_completed | tr -d "\r")" == 1 ]]; do sleep 2; done'
 adb shell input keyevent 82
-adb install "$work/old.apk"
+# This is a complete package-manager fixture, not a test of incremental
+# streaming/IncFS. Do not race adb's incremental install lifecycle against
+# the app-private marker reads.
+adb install --no-incremental "$work/old.apk"
 id=com.patchself.codexmacro
 adb shell "run-as $id mkdir -p files"
 adb shell "run-as $id sh -c 'echo retained-data > files/signing-fixture'"
 # Android itself, not only the script, must reject wrong-key replacement.
-wrong="$(adb install -r "$work/wrong.apk" 2>&1 || true)"
+wrong="$(adb install --no-incremental -r "$work/wrong.apk" 2>&1 || true)"
 grep -q 'INSTALL_FAILED_UPDATE_INCOMPATIBLE' <<< "$wrong"
 test "$(adb shell "run-as $id cat files/signing-fixture" | tr -d '\r')" = retained-data
-adb install -r "$work/new.apk"
+adb install --no-incremental -r "$work/new.apk"
 test "$(adb shell "run-as $id cat files/signing-fixture" | tr -d '\r')" = retained-data
-downgrade="$(adb install -r "$work/old.apk" 2>&1 || true)"
+downgrade="$(adb install --no-incremental -r "$work/old.apk" 2>&1 || true)"
 grep -q 'INSTALL_FAILED_VERSION_DOWNGRADE' <<< "$downgrade"
 test "$(adb shell "run-as $id cat files/signing-fixture" | tr -d '\r')" = retained-data
 echo "Android package-manager rejected different signer and downgrade; accepted same signer v5 -> current preserving app data."
