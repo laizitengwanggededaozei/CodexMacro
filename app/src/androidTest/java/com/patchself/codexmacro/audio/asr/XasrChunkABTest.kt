@@ -133,33 +133,3 @@ class XasrChunkABTest {
         error("Missing public PCM data")
     }
 }
-
-internal fun decodeWindowsHexReports(reports: List<ByteArray>): String {
-        val zero = ByteArray(8)
-        val alt = byteArrayOf(4,0,0,0,0,0,0,0)
-        assertArrayEquals(zero, reports.first())
-        return reports.drop(1).chunked(12).map { group ->
-            assertEquals(12, group.size)
-            assertArrayEquals(alt, group[0])
-            assertArrayEquals(byteArrayOf(4,0,0x57,0,0,0,0,0), group[1])
-            assertArrayEquals(alt, group[2])
-            var code = 0
-            for (i in 3..9 step 2) {
-                val r = group[i]
-                assertEquals(4, r[0].toInt())
-                assertTrue(r.drop(3).all { it == 0.toByte() })
-                val usage = r[2].toInt() and 255
-                val digit = when (usage) {
-                    0x62 -> 0
-                    in 0x59..0x61 -> usage - 0x59 + 1
-                    in 0x04..0x09 -> usage - 0x04 + 10
-                    else -> error("Not a HexNumpad digit")
-                }
-                code = code * 16 + digit
-                assertArrayEquals(alt, group[i + 1])
-            }
-            assertArrayEquals(zero, group[11])
-            code.toChar()
-        }.joinToString("")
-    
-}
