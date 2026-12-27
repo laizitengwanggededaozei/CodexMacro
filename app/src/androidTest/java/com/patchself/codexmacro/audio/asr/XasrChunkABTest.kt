@@ -61,6 +61,28 @@ class XasrChunkABTest {
                     val leaps = callbacks.zipWithNext().map { (a,b) -> (b.value.length-a.value.length).coerceAtLeast(0) }
                     val revisions = callbacks.zipWithNext().count { (a,b) -> !b.value.startsWith(a.value) }
                     val nonFinalPrefix = callbacks.count{ !final.startsWith(it.value) }
+                    // Retrospective replay of exactly those real callbacks through the production
+                    // append-only gate; a model whose prefix changes is NOT suitable to commit.
+                    val prefix = StableGreedyPrefix()
+                    var committed = ""
+                    var stableOffers = 0
+                    val compactReports = mutableListOf<ByteArray>()
+                    val stableExact = runCatching {
+                        for (partial in callbacks.map { it.value to false } + (final to true)) {
+                            val offered = prefix.accept(partial.first, partial.second)
+                            check(offered.startsWith(committed))
+                            val suffix = offered.substring(committed.length)
+                            if (suffix.isNotEmpty()) {
+                                compactReports += requireNotNull(com.patchself.codexmacro.bluetooth.HidUnicodeText.suffixPackets(suffix, compactReports.isEmpty(), compact = true))
+                                stableOffers++
+                            }
+                            committed = offered
+                        }
+                        check(committed == final)
+                        check(compactReports.map { it.toList() } ==
+                            requireNotNull(com.patchself.codexmacro.bluetooth.HidUnicodeText.suffixPackets(final, true, compact = true)).map { it.toList() })
+                        check(decodeWindowsHexReports(requireNotNull(com.patchself.codexmacro.bluetooth.HidUnicodeText.packets(final))) == final)
+                    }.isSuccess
                     val normRef = normalize(pair.second)
                     val normFinal = normalize(final)
                     val edits = distance(normRef,normFinal)
@@ -68,7 +90,7 @@ class XasrChunkABTest {
                         "first_audio_ms=${callbacks.first().audioMs} first_wall_ms=${callbacks.first().wallMs} " +
                         "partials=${callbacks.size} gap_median_ms=${gaps.getOrNull(gaps.size/2) ?: -1} gap_max_ms=${gaps.lastOrNull() ?: -1} " +
                         "max_char_leap=${leaps.maxOrNull() ?: -1} revision_count=$revisions nonfinal_prefix_count=$nonFinalPrefix " +
-                        "reference_edits=$edits reference_chars=${normRef.length} compute_ms=${computeNs/1000000} rtf=${computeNs/1000000.0/audioMs} " +
+                        "stable_exact=$stableExact stable_offers=$stableOffers reference_edits=$edits reference_chars=${normRef.length} compute_ms=${computeNs/1000000} rtf=${computeNs/1000000.0/audioMs} " +
                         "finish_wall_ms=${SystemClock.elapsedRealtime()-wallStart-audioMs}")
                     Log.i("XasrAB","fixture=${pair.first} chunk_ms=$chunk public_final=$final")
                     Log.i("XasrAB","fixture=${pair.first} chunk_ms=$chunk callback_audio_ms=${callbacks.map{it.audioMs}.joinToString(",")}")
