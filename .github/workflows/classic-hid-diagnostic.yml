@@ -24,7 +24,7 @@ jobs:
         run: |
           set -euo pipefail
           for f in protocol/CodexProtocol.kt bluetooth/HidUnicodeText.kt; do
-            cmp "app/src/main/java/com/patchself/codexmacro/$f" "classicdiag/build/generated/productionSources/com/patchself/codexmacro/$f"
+            cmp "app/src/main/java/com/patchself/codexmacro/$f" "classicdiag/src/main/java/com/patchself/codexmacro/$f"
           done
           apk=classicdiag/build/outputs/apk/debug/classicdiag-debug.apk
           aapt="$(find "$ANDROID_HOME/build-tools" -name aapt | sort -V | tail -1)"
