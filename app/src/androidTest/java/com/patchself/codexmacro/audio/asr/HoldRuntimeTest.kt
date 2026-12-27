@@ -117,6 +117,34 @@ class HoldRuntimeTest {
         }
         Log.i("HoldRuntime", "tail_pcm_ms=${(fixture.size - cut) / 96} tail_peak=$tailPeak " +
             "crop_pcm_bytes=${fixture.size} full_chars=${reference.length} truncated_with_inflight_chars=${oldReference.length}")
+        // Isolated staging comparison: hold the decoder/model/PCM reference constant.
+        // The release timestamp is relative to a verified full-text acoustic endpoint,
+        // not the WAV duration (which can include arbitrary trailing silence).
+        // Give the old 300ms design one extra in-flight 20ms block, so a loss is
+        // not merely an artefact of scheduling the last AudioRecord callback.
+        val calibratedEarlyMs = (fixture.size - (cut - 300 * 96)) / 96
+        val earlyMsCandidates = (listOf(0, 100, 200, 300, 400, 500) + calibratedEarlyMs).distinct()
+        var oldLosses = 0
+        for (earlyMs in earlyMsCandidates) {
+            val releasedAt = if (earlyMs == calibratedEarlyMs) cut - 300 * 96
+                else fixture.size - earlyMs * 96
+            require(releasedAt > 0 && releasedAt % 2 == 0)
+            val oldEnd = minOf(original.size, releasedAt + (300 + 20) * 96)
+            val fixedEnd = minOf(original.size, releasedAt + 600 * 96)
+            val old = recognize(original.copyOf(oldEnd))
+            val fixed = recognize(original.copyOf(fixedEnd))
+            val oldExact = old == reference
+            val fixedExact = fixed == reference
+            if (!oldExact) oldLosses++
+            Log.i("HoldRuntime", "tail_control early_ms=$earlyMs release_byte=$releasedAt " +
+                "old300_plus20_end_byte=$oldEnd fixed600_end_byte=$fixedEnd " +
+                "reference_chars=${reference.length} old_chars=${old.length} fixed_chars=${fixed.length} " +
+                "old_exact=$oldExact fixed_exact=$fixedExact")
+            assertTrue("600ms control failed complete reference at early=$earlyMs ms", fixedExact)
+            if (earlyMs == calibratedEarlyMs) assertFalse("Calibrated old 300ms plus in-flight block must actually lose reference suffix", oldExact)
+        }
+        assertTrue("No measurable recognition difference between tail controls", oldLosses > 0)
+        Log.i("HoldRuntime", "tail_control scenarios=${earlyMsCandidates.size} old_losses=$oldLosses fixed_losses=0")
         val stopGate = CountDownLatch(1)
         val tailReads = AtomicInteger()
         val released = AtomicBoolean(false)
