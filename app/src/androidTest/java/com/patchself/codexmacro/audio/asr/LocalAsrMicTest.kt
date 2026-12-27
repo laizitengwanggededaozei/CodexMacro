@@ -310,11 +310,13 @@ class LocalAsrMicTest {
         }
         val fed = AtomicInteger()
         val finishes = AtomicInteger()
+        val leakedMarker = AtomicBoolean(false)
         val lease = object : LocalRecognitionLease {
             override fun newSession(onText: (String, Boolean) -> Unit): LocalRecognitionStream =
                 object : LocalRecognitionStream {
                     override fun acceptPcm16(samples: ShortArray, count: Int, sampleRate: Int) {
                         fed.incrementAndGet()
+                        if (samples.any { it == 0x4545.toShort() }) leakedMarker.set(true)
                     }
                     override fun finish() { finishes.incrementAndGet(); onText("not allowed", true) }
                     override fun close() = Unit
@@ -335,7 +337,7 @@ class LocalAsrMicTest {
                 // be forwarded or initiate a second tail read.
                 check(allowReadReturn.await(3, TimeUnit.SECONDS))
             }
-            bytes.fill(0, offset, offset + count)
+            bytes.fill(if (released.get()) 0x45.toByte() else 0.toByte(), offset, offset + count)
             Thread.sleep(20)
             count
         })
@@ -355,6 +357,7 @@ class LocalAsrMicTest {
             }
             ui.waitUntil(5000) { !mic.isBusy }
             assertEquals("No tail after cancellation", 0, postCancelReads.get())
+            assertFalse("Cancelled in-flight PCM must never reach decoder", leakedMarker.get())
             assertEquals("No final decoder after cancellation", 0, finishes.get())
             assertEquals("No final HID offer after cancellation", 0, finals.get())
         } finally {

@@ -59,7 +59,23 @@ class HoldRuntimeTest {
         @Suppress("DEPRECATION")
         assertEquals(10, info.versionCode)
         assertEquals("0.3.0-beta.6", info.versionName)
-        val fixture = readWavAs48k(File(context.noBackupFilesDir, "xasr-smoke.wav"))
+        val original = readWavAs48k(File(context.noBackupFilesDir, "xasr-smoke.wav"))
+        // Avoid accidentally testing only silence. Put release in the acoustic
+        // tail by retaining all final energetic frames plus 40ms of context.
+        val energy = original.indices.step(1920).map { start ->
+            var sum = 0L
+            val end = minOf(start + 1920, original.size)
+            for (i in start until end step 2) {
+                val sample = ((original[i].toInt() and 255) or (original[i + 1].toInt() shl 8)).toShort().toInt()
+                sum += sample.toLong() * sample
+            }
+            sum
+        }
+        val peak = energy.max()
+        val lastVoiced = energy.indexOfLast { it > peak / 400 }
+        check(peak > 0L && lastVoiced >= 0)
+        val fixture = original.copyOf(minOf(original.size, (lastVoiced + 3) * 1920))
+        check(lastVoiced * 1920 >= fixture.size - 14_400) { "Release fixture lacks acoustic tail" }
         XasrWarmModel.select(context)
         eventually(30_000, "Actual installed X-ASR model is not ready") {
             XasrWarmModel.state.value.phase == XasrWarmModel.Phase.Ready
@@ -67,24 +83,35 @@ class HoldRuntimeTest {
 
         // Reference recognizes the complete public WAV with the same real pinned JNI
         // model and 20 ms framing, independently of the capture stop boundary.
-        var reference = ""
-        requireNotNull(XasrWarmModel.acquire()).use { lease ->
-            lease.newSession { value, final -> if (final) reference = value }.use { decoder ->
-                for (start in fixture.indices step 1920) {
-                    val frame = ByteArray(1920)
-                    fixture.copyInto(frame, 0, start, minOf(start + frame.size, fixture.size))
-                    val samples = ShortArray(960)
-                    ByteBuffer.wrap(frame).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(samples)
-                    decoder.acceptPcm16(samples, samples.size, 48000)
+        fun recognize(input: ByteArray): String {
+            var reference = ""
+            requireNotNull(XasrWarmModel.acquire()).use { lease ->
+                lease.newSession { value, final -> if (final) reference = value }.use { decoder ->
+                    for (start in input.indices step 1920) {
+                        val frame = ByteArray(1920)
+                        input.copyInto(frame, 0, start, minOf(start + frame.size, input.size))
+                        val samples = ShortArray(960)
+                        ByteBuffer.wrap(frame).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(samples)
+                        decoder.acceptPcm16(samples, samples.size, 48000)
+                    }
+                    decoder.finish()
                 }
-                decoder.finish()
             }
+            return reference
         }
+        val reference = recognize(fixture)
         assertTrue(reference.isNotBlank())
-        // Hold the final 160ms across the actual touch-up, mid PCM frame.
-        // The old capture loop could forward at most the in-flight block.
-        val cut = fixture.size - 15_360
-        check(cut > 0 && cut % 2 == 0)
+        assertEquals("Trimmed trailing silence must not change the full reference", recognize(original), reference)
+        // Require a positive control: this cutoff must actually lose text
+        // in the same pinned recognizer before testing the release path.
+        val candidateCuts = listOf(150, 170, 190, 210).map { ms ->
+            (fixture.size - ms * 96).also { check(it > 0 && it % 2 == 0) }
+        }
+        val cut = candidateCuts.firstOrNull { recognize(fixture.copyOf(it)) != reference }
+            ?: error("Public waveform has no text-changing 150–210ms acoustic-tail cut")
+        val cutReferenceDiffers = recognize(fixture.copyOf(cut)) != reference
+        assertTrue(cutReferenceDiffers)
+        Log.i("HoldRuntime", "tail_pcm_ms=${(fixture.size - cut) / 96} cut_reference_differs=$cutReferenceDiffers")
         val stopGate = CountDownLatch(1)
         val tailReads = AtomicInteger()
         val released = AtomicBoolean(false)
@@ -104,6 +131,8 @@ class HoldRuntimeTest {
         }
         val reports = CopyOnWriteArrayList<ByteArray>()
         val finalText = AtomicReference<String?>()
+        val releaseTime = java.util.concurrent.atomic.AtomicLong()
+        val finalTime = java.util.concurrent.atomic.AtomicLong()
         val aborts = AtomicInteger()
         val partialOffers = AtomicInteger()
         val text = object : XasrTransport {
@@ -119,6 +148,7 @@ class HoldRuntimeTest {
                     return false
                 }
                 finalText.set(text)
+                finalTime.set(SystemClock.elapsedRealtime())
                 reports.addAll(encoded)
                 state.value = XasrTextLink.State.Finishing
                 state.value = XasrTextLink.State.Finished
@@ -174,7 +204,7 @@ class HoldRuntimeTest {
             active.value = mic.pressLocal(link, text)
             return active.value
         }
-        fun stop() { stops.incrementAndGet(); active.value = false; mic.release(); released.set(true); stopGate.countDown() }
+        fun stop() { stops.incrementAndGet(); active.value = false; releaseTime.set(SystemClock.elapsedRealtime()); mic.release(); released.set(true); stopGate.countDown() }
 
         // The release MainActivity is the Activity host (not the absent debug-only
         // Compose testing Activity). Replace its content with the production
@@ -247,6 +277,8 @@ class HoldRuntimeTest {
             val actual = requireNotNull(finalText.get()) { "No final speech text was produced" }
             assertTrue("Real tail not fully read", capturedBytes.get() >= fixture.size && tailReads.get() >= 8)
             assertEquals("Release cut must match uninterrupted JNI reference", reference, actual)
+            val releaseToFinalMs = finalTime.get() - releaseTime.get()
+            assertTrue("Emulated capture→JNI→local HID offer exceeded 1500ms: $releaseToFinalMs", releaseToFinalMs in 0L..1500L)
             // Public upstream fixture: yesterday/星期三 and Monday/today.
             assertTrue("Release real capture lost Chinese", actual.contains("昨天") && actual.contains("星期三"))
             assertTrue("Release real capture lost English", actual.contains("Monday", true) && actual.contains("today", true))
@@ -262,7 +294,7 @@ class HoldRuntimeTest {
             assertEquals(actual, finalPreview.get())
             ui.onNodeWithText(actual, useUnmergedTree = true).assertIsDisplayed()
             Log.i("HoldRuntime", "gesture=hold preview_partials=${partialPreviews.get()} fixture_pcm_bytes=${fixture.size} " +
-                "final_chars=${actual.length} hid_reports=${reports.size} receiver_epoch=0 native_events=0")
+                "release_to_final_ms=$releaseToFinalMs final_chars=${actual.length} hid_reports=${reports.size} receiver_epoch=0 native_events=0")
         } finally {
             stopGate.countDown()
             ui.runOnIdle { mic.cancel() }
