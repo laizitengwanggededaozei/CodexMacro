@@ -107,11 +107,20 @@ class HoldRuntimeTest {
         // Old reader can forward one in-flight 20ms callback. Require
         // loss even after allowing that block, not only the exact cut.
         var oldReference = ""
-        val cut = candidateCuts.firstOrNull {
+        val oldImmediateCut = candidateCuts.firstOrNull {
             oldReference = recognize(fixture.copyOf(it + 1920))
             oldReference.length < reference.length && reference.startsWith(oldReference)
         } ?: error("Public waveform has no suffix-changing 150–210ms acoustic-tail cut")
         assertTrue(reference.startsWith(oldReference) && oldReference.length < reference.length)
+        // Move release back another 300ms. The old fixed 300ms cutoff plus its
+        // in-flight 20ms block now lands exactly at the proven suffix-loss boundary.
+        // Real production 600ms post-roll must capture this waveform intact.
+        val cut = oldImmediateCut - 300 * 96
+        require(cut > 0 && cut % 2 == 0)
+        assertEquals("Old 300ms plus in-flight control must lose the suffix", oldReference,
+            recognize(original.copyOf(cut + 320 * 96)))
+        val fixedReference = recognize(original.copyOf(minOf(original.size, cut + 600 * 96)))
+        assertEquals("600ms control must retain every original word", reference, fixedReference)
         val tailPeak = (cut until fixture.size step 2).maxOf { i ->
             kotlin.math.abs(((fixture[i].toInt() and 255) or (fixture[i + 1].toInt() shl 8)).toShort().toInt())
         }
@@ -280,7 +289,7 @@ class HoldRuntimeTest {
             assertEquals("Actual gesture callbacks", listOf(MicTouch.Down, MicTouch.Up), touchEvents.toList())
             assertEquals("Actual capture lifecycle", listOf("connecting", "recording", "draining", "idle"), states.toList())
             val actual = requireNotNull(finalText.get()) { "No final speech text was produced" }
-            assertTrue("Real tail not fully read", capturedBytes.get() >= fixture.size && tailReads.get() >= 8)
+            assertTrue("Real tail not fully read", capturedBytes.get() >= fixture.size && tailReads.get() >= (fixture.size - cut) / 1920)
             assertEquals("Release cut must match uninterrupted JNI reference", reference, actual)
             val releaseToFinalMs = finalTime.get() - releaseTime.get()
             assertTrue("Emulated capture→JNI→local HID offer exceeded 1500ms: $releaseToFinalMs", releaseToFinalMs in 0L..1500L)
