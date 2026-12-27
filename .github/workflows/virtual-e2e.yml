@@ -3,7 +3,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [main, 'codexmacro/xasr-ab-160-93a017']
+    branches: [main, 'codexmacro/xasr-blank-ab-93a017']
   workflow_dispatch:
 permissions:
   contents: read
