@@ -24,3 +24,5 @@ dependencyResolutionManagement {
 
 rootProject.name = "CodexMacro"
 include(":app")
+
+include(":classicdiag")
