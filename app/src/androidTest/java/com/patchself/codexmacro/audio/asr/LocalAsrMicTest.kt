@@ -280,4 +280,86 @@ class LocalAsrMicTest {
             assertEquals(0, nativeEvents.get())
         } finally { ui.runOnIdle { mic.cancel() } }
     }
+
+    @Test fun cancellingDuringLocalTailStopsCaptureWithoutFinalOrAnotherSession() {
+        assumeTrue(Build.HARDWARE.startsWith("ranchu") &&
+            InstrumentationRegistry.getArguments().getString("virtualMic") == "true")
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val link = object : MicTransport {
+            override val state = MutableStateFlow(ControllerState(phase = ControllerPhase.CONNECTED,
+                readiness = ControllerReadiness(bluetoothLinked = true, keyboardReady = true)))
+            override val micPayloadLimit = 0
+            override val micEpoch = 0
+            override var micAckListener: ((ByteArray) -> Unit)? = null
+            override var micFailureListener: (() -> Unit)? = null
+            override fun enqueueMic(value: ByteArray): Boolean = error("Local only")
+            override fun clearMicQueue() = Unit
+        }
+        val finals = AtomicInteger()
+        val text = object : XasrTransport {
+            override val requiresReceiverLink = false
+            override val available = MutableStateFlow(true)
+            override val state = MutableStateFlow(XasrTextLink.State.Idle)
+            override fun begin(): Boolean { state.value = XasrTextLink.State.Recording; return true }
+            override fun offer(text: String, final: Boolean): Boolean {
+                if (final) finals.incrementAndGet()
+                return true
+            }
+            override fun cancel() { state.value = XasrTextLink.State.Cancelled }
+            override fun abort() { state.value = XasrTextLink.State.Unconfirmed }
+        }
+        val fed = AtomicInteger()
+        val finishes = AtomicInteger()
+        val lease = object : LocalRecognitionLease {
+            override fun newSession(onText: (String, Boolean) -> Unit): LocalRecognitionStream =
+                object : LocalRecognitionStream {
+                    override fun acceptPcm16(samples: ShortArray, count: Int, sampleRate: Int) {
+                        fed.incrementAndGet()
+                    }
+                    override fun finish() { finishes.incrementAndGet(); onText("not allowed", true) }
+                    override fun close() = Unit
+                }
+            override fun close() = Unit
+        }
+        val released = AtomicBoolean(false)
+        val afterRelease = CountDownLatch(1)
+        val allowReadReturn = CountDownLatch(1)
+        val postCancelReads = AtomicInteger()
+        val cancelled = AtomicBoolean(false)
+        val states = CopyOnWriteArrayList<String>()
+        val mic = PhoneMic(context, { states.add(it) }, { bytes, offset, count ->
+            if (cancelled.get()) postCancelReads.incrementAndGet()
+            if (released.get()) {
+                afterRelease.countDown()
+                // Cancel while a boundary read is in flight. It must not
+                // be forwarded or initiate a second tail read.
+                check(allowReadReturn.await(3, TimeUnit.SECONDS))
+            }
+            bytes.fill(0, offset, offset + count)
+            Thread.sleep(20)
+            count
+        })
+        ui.setContent { }
+        try {
+            ui.runOnIdle { assertTrue(mic.pressLocal(link, text, lease)) }
+            ui.waitUntil(5000) { fed.get() >= 2 && "recording" in states }
+            ui.runOnIdle {
+                mic.release()
+                released.set(true)
+                assertTrue("Normal release never preserved tail", afterRelease.await(1, TimeUnit.SECONDS))
+                assertTrue(mic.isBusy)
+                mic.cancel()
+                cancelled.set(true)
+                assertTrue(mic.isBusy)
+                allowReadReturn.countDown()
+            }
+            ui.waitUntil(5000) { !mic.isBusy }
+            assertEquals("No tail after cancellation", 0, postCancelReads.get())
+            assertEquals("No final decoder after cancellation", 0, finishes.get())
+            assertEquals("No final HID offer after cancellation", 0, finals.get())
+        } finally {
+            allowReadReturn.countDown()
+            ui.runOnIdle { mic.cancel() }
+        }
+    }
 }

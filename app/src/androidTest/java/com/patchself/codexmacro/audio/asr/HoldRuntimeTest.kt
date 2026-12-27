@@ -31,6 +31,9 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.*
@@ -61,6 +64,30 @@ class HoldRuntimeTest {
         eventually(30_000, "Actual installed X-ASR model is not ready") {
             XasrWarmModel.state.value.phase == XasrWarmModel.Phase.Ready
         }
+
+        // Reference recognizes the complete public WAV with the same real pinned JNI
+        // model and 20 ms framing, independently of the capture stop boundary.
+        var reference = ""
+        requireNotNull(XasrWarmModel.acquire()).use { lease ->
+            lease.newSession { value, final -> if (final) reference = value }.use { decoder ->
+                for (start in fixture.indices step 1920) {
+                    val frame = ByteArray(1920)
+                    fixture.copyInto(frame, 0, start, minOf(start + frame.size, fixture.size))
+                    val samples = ShortArray(960)
+                    ByteBuffer.wrap(frame).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(samples)
+                    decoder.acceptPcm16(samples, samples.size, 48000)
+                }
+                decoder.finish()
+            }
+        }
+        assertTrue(reference.isNotBlank())
+        // Hold the final 160ms across the actual touch-up, mid PCM frame.
+        // The old capture loop could forward at most the in-flight block.
+        val cut = fixture.size - 15_360
+        check(cut > 0 && cut % 2 == 0)
+        val stopGate = CountDownLatch(1)
+        val tailReads = AtomicInteger()
+        val released = AtomicBoolean(false)
 
         val nativeEvents = AtomicInteger()
         val link = object : MicTransport {
@@ -126,11 +153,17 @@ class HoldRuntimeTest {
                 active.value = false
             }
         }, { bytes, offset, count ->
+            val start = capturedBytes.get()
+            if (start >= cut && !released.get()) {
+                check(stopGate.await(3, TimeUnit.SECONDS)) { "No release at capture boundary" }
+            }
             Thread.sleep(20)
-            val start = capturedBytes.getAndAdd(count)
-            bytes.fill(0, offset, offset + count)
-            if (start < fixture.size) fixture.copyInto(bytes, offset, start, minOf(start + count, fixture.size))
-            count
+            val n = if (start < cut) minOf(count, cut - start) else count
+            bytes.fill(0, offset, offset + n)
+            if (start < fixture.size) fixture.copyInto(bytes, offset, start, minOf(start + n, fixture.size))
+            capturedBytes.addAndGet(n)
+            if (start >= cut && start < fixture.size) tailReads.incrementAndGet()
+            n
         })
         mic.onLocalPreview = { text, final ->
             preview.value = text
@@ -141,7 +174,7 @@ class HoldRuntimeTest {
             active.value = mic.pressLocal(link, text)
             return active.value
         }
-        fun stop() { stops.incrementAndGet(); active.value = false; mic.release() }
+        fun stop() { stops.incrementAndGet(); active.value = false; mic.release(); released.set(true); stopGate.countDown() }
 
         // The release MainActivity is the Activity host (not the absent debug-only
         // Compose testing Activity). Replace its content with the production
@@ -187,15 +220,15 @@ class HoldRuntimeTest {
                 assertTrue("Connecting status missing before touch-up", "connecting" in states)
             }
 
-            // Wait for capture of the entire real public waveform; during this
+            // Wait for capture to reach the boundary just before the waveform ends; during this
             // interval Hold remains physically down while the ancestor changes
             // from idle to connecting to recording and the UI recomposes.
             ui.waitUntil(35_000) {
-                (capturedBytes.get() >= fixture.size + 3840 && "recording" in states) ||
+                (capturedBytes.get() >= cut && "recording" in states) ||
                     MicTouch.Cancel in touchEvents || phase.value == MicPhase.Error
             }
             assertFalse("Pointer cancelled during recording transition: $touchEvents, $states", MicTouch.Cancel in touchEvents)
-            assertTrue("Release capture did not consume fixture: $states", capturedBytes.get() >= fixture.size)
+            assertEquals("Tail must wait until physical release", cut, capturedBytes.get())
             assertTrue("Release must not send speculative text while recording", reports.isEmpty())
             ui.runOnIdle {
                 assertEquals("Recording unexpectedly stopped before intended release", 0, stops.get())
@@ -212,6 +245,8 @@ class HoldRuntimeTest {
             assertEquals("Actual gesture callbacks", listOf(MicTouch.Down, MicTouch.Up), touchEvents.toList())
             assertEquals("Actual capture lifecycle", listOf("connecting", "recording", "draining", "idle"), states.toList())
             val actual = requireNotNull(finalText.get()) { "No final speech text was produced" }
+            assertTrue("Real tail not fully read", capturedBytes.get() >= fixture.size && tailReads.get() >= 8)
+            assertEquals("Release cut must match uninterrupted JNI reference", reference, actual)
             // Public upstream fixture: yesterday/星期三 and Monday/today.
             assertTrue("Release real capture lost Chinese", actual.contains("昨天") && actual.contains("星期三"))
             assertTrue("Release real capture lost English", actual.contains("Monday", true) && actual.contains("today", true))
@@ -229,6 +264,7 @@ class HoldRuntimeTest {
             Log.i("HoldRuntime", "gesture=hold preview_partials=${partialPreviews.get()} fixture_pcm_bytes=${fixture.size} " +
                 "final_chars=${actual.length} hid_reports=${reports.size} receiver_epoch=0 native_events=0")
         } finally {
+            stopGate.countDown()
             ui.runOnIdle { mic.cancel() }
             XasrWarmModel.deselect()
         }

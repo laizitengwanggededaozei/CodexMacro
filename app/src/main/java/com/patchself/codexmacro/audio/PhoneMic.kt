@@ -41,6 +41,15 @@ interface MicTransport {
     fun clearMicQueue()
 }
 
+// Only the audio reader uses this monotonic window. Decoder padding is separate.
+internal const val LOCAL_TAIL_MS = 300L
+internal const val MAX_CAPTURE_MS = 120_000L
+internal fun captureTailDeadline(captureLimit: Long, releaseTime: Long) =
+    minOf(captureLimit, releaseTime + LOCAL_TAIL_MS)
+internal fun captureMayRead(now: Long, captureLimit: Long, held: Boolean, tailDeadline: Long,
+    cancelled: Boolean, failed: Boolean) =
+    !cancelled && !failed && now < captureLimit && (held || now < tailDeadline)
+
 /** Foreground-only microphone. The existing bonded GATT connection is the only transport. */
 class PhoneMic internal constructor(private val context: Context, private val status: (String) -> Unit,
     private val testRead: ((ByteArray, Int, Int) -> Int)?,
@@ -80,6 +89,11 @@ class PhoneMic internal constructor(private val context: Context, private val st
         fun stamp(stage: String) { Log.i("PhoneMic", "ptt=$id stage=$stage elapsedMs=${SystemClock.elapsedRealtime() - pressTime}") }
         val acknowledgements = LinkedBlockingQueue<Int>()
         @Volatile var held = true
+        @Volatile var hasPcm = false
+        @Volatile var readerClosing = false
+        @Volatile var tailDeadline = 0L
+        val captureLimit = pressTime + MAX_CAPTURE_MS
+        fun reading(now: Long) = captureMayRead(now, captureLimit, held, tailDeadline, cancelled || readerClosing, failed)
         @Volatile var cancelled = false
         @Volatile var failed = false
         @Volatile var failureStatus = "error"
@@ -155,7 +169,7 @@ class PhoneMic internal constructor(private val context: Context, private val st
                 }
             }
         }
-        main.postDelayed(s.captureDeadline!!, 120_000)
+        main.postDelayed(s.captureDeadline!!, MAX_CAPTURE_MS)
         try { Thread({ run(s) }, "ble-microphone").start() }
         catch (_: Exception) {
             s.failed = true
@@ -182,6 +196,10 @@ class PhoneMic internal constructor(private val context: Context, private val st
         }
         s.captureDeadline?.let(main::removeCallbacks)
         s.stamp("release")
+        // Normal release only, after actual local PCM begins. Publish the monotonic
+        // cutoff before releasing the held latch so the reader cannot see a gap.
+        if (s.local != null && s.hasPcm && !s.cancelled && !s.failed && !s.readerClosing)
+            s.tailDeadline = captureTailDeadline(s.captureLimit, SystemClock.elapsedRealtime())
         s.held = false
         status("draining")
         s.drainDeadline = Runnable {
@@ -198,8 +216,8 @@ class PhoneMic internal constructor(private val context: Context, private val st
     fun cancel(removeOwnedText: Boolean = false) {
         val s = active ?: return
         s.captureDeadline?.let(main::removeCallbacks)
-        s.held = false
         s.cancelled = true
+        s.held = false
         if (s.local == null) {
             runCatching { s.service.clearMicQueue() }.onFailure { s.failed = true }
             releaseNative(s)
@@ -411,6 +429,8 @@ class PhoneMic internal constructor(private val context: Context, private val st
         var reader: Thread? = null
         val prebuffer = PcmPrebuffer()
         fun stopReader(): Boolean {
+            s.readerClosing = true
+            s.tailDeadline = 0L
             s.held = false
             val worker = reader
             if (worker == null) return true
@@ -475,46 +495,49 @@ class PhoneMic internal constructor(private val context: Context, private val st
             }
             fun checkInput(): Boolean {
                 if (input == null || isExpectedHeadsetInput(input, capture.routedDevice?.let(::headsetEndpoint))) return true
-                if (s.held && !s.cancelled) throw HeadsetRouteException("Headset input changed while recording")
+                if (!s.cancelled && (s.held || s.tailDeadline != 0L)) throw HeadsetRouteException("Headset input changed while recording")
                 return false
             }
             fun permissionGranted() = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
             fun linkCurrent() = (if(s.local != null && !s.local.transport.requiresReceiverLink) true
                 else s.service.state.value.readiness.nativeControlReady && s.service.micEpoch == s.epoch) &&
                 (s.local == null || localCurrent(s.local))
-            fun canCapture() = s.held && !s.cancelled && linkCurrent()
+            fun canCapture() = s.reading(SystemClock.elapsedRealtime()) && linkCurrent()
             // Pull PCM continuously from the first verified sample. AudioRecord's
             // small hardware buffer cannot retain speech during a slow START ACK.
             reader = Thread({
                 var first = true
-                val limit = SystemClock.elapsedRealtime() + 120_000
                 try {
-                    while (canCapture() && SystemClock.elapsedRealtime() < limit) {
+                    while (canCapture()) {
                         if (!permissionGranted()) { prebuffer.fail(SecurityException("Microphone permission revoked")); break }
                         val frame = ByteArray(1920)
                         var count = 0
                         val frameDeadline = SystemClock.elapsedRealtime() + 1000
-                        while (count < frame.size && canCapture() && SystemClock.elapsedRealtime() < limit) {
+                        while (count < frame.size && canCapture()) {
+                            if (!permissionGranted()) throw SecurityException("Microphone permission revoked")
                             if (!checkInput()) break
                             val n = testRead?.invoke(frame, count, frame.size - count)
                                 ?: capture.read(frame, count, frame.size - count, AudioRecord.READ_NON_BLOCKING)
+                            if (s.cancelled || s.readerClosing || !linkCurrent()) break
+                            if (!permissionGranted()) throw SecurityException("Microphone permission revoked")
                             if (!checkInput()) break
-                            if (n < 0) { if (canCapture()) error("Microphone read failed"); break }
+                            if (n < 0) { if (canCapture() || (s.local != null && s.tailDeadline != 0L)) error("Microphone read failed"); break }
                             if (n == 0) {
                                 if (SystemClock.elapsedRealtime() >= frameDeadline) error("Microphone read timed out")
                                 Thread.sleep(5); continue
                             }
-                            if (first) { first = false; s.stamp("first_pcm") }
+                            if (first) { first = false; s.hasPcm = true; s.stamp("first_pcm") }
                             count += n
                         }
-                        if (s.cancelled || !linkCurrent()) break
+                        if (s.cancelled || s.readerClosing || !linkCurrent()) break
+                        if (!permissionGranted()) throw SecurityException("Microphone permission revoked")
                         if (count > 0) {
                             if (count < frame.size) frame.fill(0, count)
                             if (!prebuffer.offer(frame)) break
                         }
                     }
                 } catch (e: Exception) {
-                    if (canCapture()) {
+                    if (canCapture() || (s.local != null && s.tailDeadline != 0L && !s.cancelled && !s.readerClosing && linkCurrent())) {
                         if (e is HeadsetRouteException) s.failureStatus = "headset_error"
                         prebuffer.fail(e)
                     }
