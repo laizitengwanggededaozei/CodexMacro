@@ -9,7 +9,8 @@ class CaptureTailTest {
         val limit = press + MAX_CAPTURE_MS
         val release = 2000L
         val cutoff = captureTailDeadline(limit, release)
-        assertEquals(2300L, cutoff)
+        assertEquals(2600L, cutoff)
+        assertEquals(600L, cutoff - release)
         assertTrue(captureMayRead(release, limit, false, cutoff, false, false))
         assertTrue(captureMayRead(cutoff - 1, limit, false, cutoff, false, false))
         assertFalse(captureMayRead(cutoff, limit, false, cutoff, false, false))
