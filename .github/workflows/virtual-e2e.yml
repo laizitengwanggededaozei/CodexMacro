@@ -3,7 +3,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [main]
+    branches: [main, 'codexmacro/tail-control-7120323']
   workflow_dispatch:
 permissions:
   contents: read
