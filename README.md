@@ -51,4 +51,6 @@ Based on [Patchself/CodexMacro](https://github.com/Patchself/CodexMacro) and [im
 
 Unofficial; not affiliated with or endorsed by OpenAI, Work Louder, Google or Apple. [LGPL-3.0-only](LICENSE).
 
-**Maintainer's personal statement (not a license restriction):** Fuck you, Anthropic!
+**Maintainer's personal statement (not a license restriction):**
+
+<img src="docs/assets/maintainer-statement.svg" width="640" alt="Anthropic, fuck you!" />

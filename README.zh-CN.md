@@ -51,4 +51,6 @@
 
 本项目非官方，与 OpenAI、Work Louder、Google 或 Apple 无隶属或背书关系。[LGPL-3.0-only](LICENSE)。
 
-**Maintainer's personal statement (not a license restriction):** Fuck you, Anthropic!
+**Maintainer's personal statement (not a license restriction):**
+
+<img src="docs/assets/maintainer-statement.svg" width="640" alt="Anthropic, fuck you!" />
