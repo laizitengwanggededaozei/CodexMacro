@@ -11,6 +11,8 @@
 
 > [!IMPORTANT]
 > **v0.3.0-beta.6：vivo / iQOO 暂不适用。** 目前不推荐安装。受影响设备的 Windows BLE HID 连接约 30 秒反复断开：非本应用的 GATT 属性读取超时，键盘无法完成初始化。已向 vivo 反馈，暂无已验证的解决方案。[已知问题及进展](https://github.com/laizitengwanggededaozei/CodexMacro/issues/17)。
+>
+> **鸿蒙原生暂不支持。**
 
 ## 核心功能
 
