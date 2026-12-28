@@ -11,6 +11,8 @@ Turn your Android phone into a wireless controller for the Codex Micro integrati
 
 > [!IMPORTANT]
 > **v0.3.0-beta.6: vivo / iQOO compatibility is unresolved.** Installation is not recommended on these devices for now. On affected devices, Windows BLE HID repeatedly disconnects after about 30 seconds: a non-app GATT attribute read times out before keyboard setup completes. Reported to vivo; no verified workaround yet. [Known issue and updates](https://github.com/laizitengwanggededaozei/CodexMacro/issues/17).
+>
+> **Native HarmonyOS is not currently supported.**
 
 ## What it does
 
