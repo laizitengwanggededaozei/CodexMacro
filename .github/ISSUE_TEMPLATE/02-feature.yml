@@ -1,0 +1,31 @@
+name: "Feature request / 功能建议"
+description: "Suggest a useful improvement / 提出有实际用途的改进"
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        [Search existing issues / 查找已有建议](https://github.com/laizitengwanggededaozei/CodexMacro/issues)
+        Keep private information out of this public form. / 勿提交私人信息。
+  - type: textarea
+    id: problem
+    attributes:
+      label: "Problem or use case / 使用场景与痛点"
+      description: "What are you trying to do? / 你想完成什么？"
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: "Desired behavior / 期望效果"
+      description: "What outcome would solve the problem? / 怎样才算解决？"
+    validations:
+      required: true
+  - type: textarea
+    id: reference
+    attributes:
+      label: "Optional reference / 可选参考"
+      description: "Alternatives or examples, without private data. / 替代方案或案例，请勿包含隐私信息。"
+    validations:
+      required: false

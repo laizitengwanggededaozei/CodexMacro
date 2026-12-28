@@ -9,6 +9,9 @@
 
 把 Android 手机变成 ChatGPT 桌面版 Codex Micro 的无线控制器。语音在手机端离线识别，文字通过蓝牙输入 Windows；无需安装电脑端 EXE、虚拟声卡或额外远程服务。
 
+> [!IMPORTANT]
+> **v0.3.0-beta.6：vivo / iQOO 暂不适用。** 目前不推荐安装。受影响设备的 Windows BLE HID 连接约 30 秒反复断开：非本应用的 GATT 属性读取超时，键盘无法完成初始化。已向 vivo 反馈，暂无已验证的解决方案。[已知问题及进展](https://github.com/laizitengwanggededaozei/CodexMacro/issues/17)。
+
 ## 核心功能
 
 - **控制 Codex**：六个智能体／会话键、状态指示、四列键阵、旋钮、摇杆、自定义层，以及确认、拒绝和分叉操作。
@@ -38,9 +41,9 @@
 
 本项目为非官方公开预览版，不代表稳定版或通用设备兼容承诺。
 
-[反馈问题](https://github.com/laizitengwanggededaozei/CodexMacro/issues/new) · [更新说明](docs/release-notes/v0.3.0-beta.6.md) · [开发文档](docs/development.md) · [第三方许可](THIRD_PARTY_NOTICES.md)
+[反馈问题](https://github.com/laizitengwanggededaozei/CodexMacro/issues/new/choose) · [更新说明](docs/release-notes/v0.3.0-beta.6.md) · [开发文档](docs/development.md) · [第三方许可](THIRD_PARTY_NOTICES.md)
 
-反馈请描述应用版本与问题现象，不要提交私人设备标识、对话、录音、本地路径或凭据。
+请选择问题反馈或功能建议。同类 vivo / iQOO 现象请在 [#17](https://github.com/laizitengwanggededaozei/CodexMacro/issues/17) 补充。勿提交私人设备标识、对话、录音、本地路径或凭据。
 
 ## 致谢与许可
 

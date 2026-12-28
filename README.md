@@ -9,6 +9,9 @@
 
 Turn your Android phone into a wireless controller for the Codex Micro integration in ChatGPT Desktop. Dictate locally on the phone and type into Windows over Bluetooth, without installing a companion EXE, virtual audio cable or extra remote service.
 
+> [!IMPORTANT]
+> **v0.3.0-beta.6: vivo / iQOO compatibility is unresolved.** Installation is not recommended on these devices for now. On affected devices, Windows BLE HID repeatedly disconnects after about 30 seconds: a non-app GATT attribute read times out before keyboard setup completes. Reported to vivo; no verified workaround yet. [Known issue and updates](https://github.com/laizitengwanggededaozei/CodexMacro/issues/17).
+
 ## What it does
 
 - **Control Codex:** six agent/session keys, status indicators, four-column keyboard, dial, joystick, custom layers, approve, decline and fork.
@@ -38,9 +41,9 @@ Turn your Android phone into a wireless controller for the Codex Micro integrati
 
 This is an unofficial public prerelease, not a stable compatibility guarantee.
 
-[Report an issue](https://github.com/laizitengwanggededaozei/CodexMacro/issues/new) · [Release notes](docs/release-notes/v0.3.0-beta.6.md) · [Developer documentation](docs/development.md) · [License and notices](THIRD_PARTY_NOTICES.md)
+[Report an issue](https://github.com/laizitengwanggededaozei/CodexMacro/issues/new/choose) · [Release notes](docs/release-notes/v0.3.0-beta.6.md) · [Developer documentation](docs/development.md) · [License and notices](THIRD_PARTY_NOTICES.md)
 
-Please describe the issue and app version without sharing private device identifiers, conversations, recordings, local paths or credentials.
+Use the bug or feature request form. For the same vivo / iQOO symptoms, comment on [#17](https://github.com/laizitengwanggededaozei/CodexMacro/issues/17). Never share private identifiers, conversations, recordings, local paths or credentials.
 
 ## Credits and license
 

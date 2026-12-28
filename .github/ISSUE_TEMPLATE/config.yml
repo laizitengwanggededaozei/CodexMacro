@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: "Known issue / vivo・iQOO 蓝牙断连"
+    url: https://github.com/laizitengwanggededaozei/CodexMacro/issues/17
+    about: "Follow the existing issue or report the same symptoms. / 查看进展或补充相同现象。"
+  - name: "Current release / 当前公开预览版"
+    url: https://github.com/laizitengwanggededaozei/CodexMacro/releases/tag/v0.3.0-beta.6
+    about: "Download and setup / 下载及安装说明"

@@ -1,0 +1,69 @@
+name: "Bug report / 问题反馈"
+description: "Report a malfunction or device compatibility issue / 反馈故障或设备兼容问题"
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        [Latest release / 最新版](https://github.com/laizitengwanggededaozei/CodexMacro/releases/tag/v0.3.0-beta.6) · [Existing issues / 已有问题](https://github.com/laizitengwanggededaozei/CodexMacro/issues)
+        For the known vivo / iQOO disconnect, comment on [#17](https://github.com/laizitengwanggededaozei/CodexMacro/issues/17).
+        同类 vivo / iQOO 断连请在 [#17](https://github.com/laizitengwanggededaozei/CodexMacro/issues/17) 补充。
+        Public form. Do not include IMEI, MAC, serial numbers, accounts, recordings, conversations, credentials or unredacted logs.
+        此为公开表单。勿提交 IMEI、MAC、序列号、账号、录音、对话、凭据或未脱敏日志。
+  - type: input
+    id: app-version
+    attributes:
+      label: "App version / 应用版本"
+      placeholder: "v0.3.0-beta.6"
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: "Affected area / 问题类型"
+      options:
+        - "Bluetooth pairing or disconnect / 蓝牙配对或断连"
+        - "Codex controls or keyboard input / 控制或键盘输入"
+        - "Speech recognition or text delivery / 语音识别或文字上屏"
+        - "Installation, UI or other / 安装、界面或其他"
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: "Environment / 系统环境"
+      description: "Android/system version, Windows version and phone brand if relevant; model optional. Unknown is OK. / Android、系统、Windows 版本，相关时注明手机品牌；机型自愿填写，不清楚可写未知。"
+      placeholder: |
+        Android / system version:
+        Windows version:
+        Phone brand (optional):
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: "Steps to reproduce / 复现步骤"
+      description: "Include where the failure occurs and whether it repeats; for Bluetooth, note pairing/readiness and time to disconnect. / 描述故障环节和复现频率；蓝牙问题注明配对、就绪状态及断连时间。"
+      placeholder: |
+        1.
+        2.
+        3.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: "Expected and actual behavior / 预期与实际"
+      placeholder: |
+        Expected / 预期:
+        Actual / 实际:
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: "Optional evidence / 可选证据"
+      description: "Redacted error text or screenshot; last working version if known. / 脱敏后的错误文本或截图；如知道，注明最后正常版本。"
+    validations:
+      required: false
