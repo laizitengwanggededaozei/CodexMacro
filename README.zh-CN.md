@@ -50,3 +50,5 @@
 基于 [Patchself/CodexMacro](https://github.com/Patchself/CodexMacro) 和 [imliubo/codex-micro-4-core2](https://github.com/imliubo/codex-micro-4-core2)，语音识别使用 [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) 与 [X-ASR](https://github.com/Gilgamesh-J/X-ASR)。感谢原作者。
 
 本项目非官方，与 OpenAI、Work Louder、Google 或 Apple 无隶属或背书关系。[LGPL-3.0-only](LICENSE)。
+
+**Maintainer's personal statement (not a license restriction):** Fuck you, Claude.

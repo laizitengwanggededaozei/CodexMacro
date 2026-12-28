@@ -50,3 +50,5 @@ Use the bug or feature request form. For the same vivo / iQOO symptoms, comment 
 Based on [Patchself/CodexMacro](https://github.com/Patchself/CodexMacro) and [imliubo/codex-micro-4-core2](https://github.com/imliubo/codex-micro-4-core2). Local recognition uses [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) and [X-ASR](https://github.com/Gilgamesh-J/X-ASR). Thanks to the original authors.
 
 Unofficial; not affiliated with or endorsed by OpenAI, Work Louder, Google or Apple. [LGPL-3.0-only](LICENSE).
+
+**Maintainer's personal statement (not a license restriction):** Fuck you, Claude.
